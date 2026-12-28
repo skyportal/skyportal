@@ -1790,6 +1790,43 @@ def test_a_search_with_nothing_to_search_on_is_refused():
         run_tool("get_broker_alerts", {"broker_id": 2})
 
 
+def test_skymap_search_passes_dateobs_and_credible_level():
+    lsst_alert = {
+        "objectId": "171396288913342552",
+        "candidate": {
+            "candid": 999001,
+            "ra": 61.7,
+            "dec": -48.4,
+            "jd": 2461401.6,
+            "band": "i",
+            "psfFlux": 1285.3,
+            "psfFluxErr": 217.5,
+        },
+        "prv_candidates": [{"jd": 2461401.6}],
+    }
+    calls, content = run_tool(
+        "get_broker_alerts",
+        {
+            "broker_id": 2,
+            "dateobs": "2026-12-26T12:00:00",
+            "credible_level": 0.9,
+            "survey": "LSST",
+        },
+        [lsst_alert],
+    )
+    (method, path, query, _) = calls[0]
+    assert (method, path) == ("GET", "/api/brokers/2/alerts")
+    assert query == {
+        "dateobs": "2026-12-26T12:00:00",
+        "credible_level": 0.9,
+        "survey": "LSST",
+    }
+    (row,) = content
+    assert row["objectId"] == "171396288913342552"
+    assert row["psfFlux"] == 1285.3
+    assert row["psfFluxErr"] == 217.5
+
+
 def test_positions_go_to_the_broker_in_one_post_and_come_back_trimmed():
     positions = [
         {"name": "3C273", "ra": 187.27791, "dec": 2.05239},

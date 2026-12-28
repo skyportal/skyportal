@@ -19,6 +19,10 @@ FINK_REST_URL = {
     "LSST": "https://api.lsst.fink-portal.org",
 }
 FINK_TIMEOUT = 60  # seconds
+FINK_SKYMAP_MAX_SPAN_DAYS = 14.0
+FINK_SKYMAP_NSIDE = {"ZTF": 128, "LSST": 512}
+# Fink scans its map pixel by pixel: a larger region outlasts FINK_TIMEOUT.
+FINK_SKYMAP_MAX_AREA = {"ZTF": 525.0, "LSST": 30.0}  # deg2
 BACKFILL_LIMIT = 1000
 ROUTING_RESCAN_INTERVAL = 60  # seconds
 
@@ -183,6 +187,7 @@ def _normalize_fink_object(object_id, rows):
     prv = [
         {
             "jd": r.get("i:jd"),
+            "candid": r.get("i:candid"),
             "magpsf": r.get("i:magpsf"),
             "sigmapsf": r.get("i:sigmapsf"),
             "isdiffpos": r.get("i:isdiffpos"),
@@ -192,15 +197,18 @@ def _normalize_fink_object(object_id, rows):
         }
         for r in detections
     ]
+    candidate = {
+        "ra": latest.get("i:ra"),
+        "dec": latest.get("i:dec"),
+        "magpsf": latest.get("i:magpsf"),
+        "jd": latest.get("i:jd"),
+        "band": _FID_TO_BAND.get(latest.get("i:fid")),
+    }
+    if latest.get("i:candid") is not None:
+        candidate["candid"] = latest.get("i:candid")
     return {
         "objectId": object_id,
-        "candidate": {
-            "ra": latest.get("i:ra"),
-            "dec": latest.get("i:dec"),
-            "magpsf": latest.get("i:magpsf"),
-            "jd": latest.get("i:jd"),
-            "band": _FID_TO_BAND.get(latest.get("i:fid")),
-        },
+        "candidate": candidate,
         "prv_candidates": prv,
     }
 
@@ -233,9 +241,87 @@ def _normalize_fink_lsst(object_id, rows):
             "dec": latest.get("dec"),
             "jd": latest.get("jd"),
             "band": latest.get("band"),
+            **(
+                {"candid": latest.get("candid")}
+                if latest.get("candid") is not None
+                else {}
+            ),
         },
         "prv_candidates": prv,
     }
+
+
+def _normalize_fink_rows(rows, survey):
+    """Group raw Fink ZTF or LSST REST rows by object ID and normalize each."""
+    is_lsst = survey == "LSST"
+    oid_key = "r:diaObjectId" if is_lsst else "i:objectId"
+    candid_key = "r:diaSourceId" if is_lsst else "i:candid"
+    time_key = "r:midpointMjdTai" if is_lsst else "i:jd"
+    band_key = "r:band" if is_lsst else "i:fid"
+    normalize = _normalize_fink_lsst if is_lsst else _normalize_fink_object
+
+    by_obj: dict = {}
+    seen_rows: dict = {}
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        oid = row.get(oid_key)
+        if oid is None or oid == "":
+            continue
+        oid_str = str(oid)
+        dedup_key = (
+            row.get(candid_key)
+            if row.get(candid_key) is not None
+            else (row.get(time_key), row.get(band_key))
+        )
+        seen = seen_rows.setdefault(oid_str, set())
+        if dedup_key in seen:
+            continue
+        seen.add(dedup_key)
+        by_obj.setdefault(oid_str, []).append(row)
+
+    return [normalize(oid, rs) for oid, rs in by_obj.items()]
+
+
+def _localization_prob_map(localization, survey):
+    """Return a flat RING probability array sized for Fink's skymap endpoint."""
+    import healpy as hp
+    import numpy as np
+
+    prob = np.asarray(localization.flat_2d, dtype=np.float64)
+    if prob.size == 0:
+        return None
+    total = float(np.nansum(prob))
+    if not np.isfinite(total) or total <= 0:
+        return None
+    prob = np.where(np.isfinite(prob) & (prob > 0), prob, 0.0) / total
+    target_nside = FINK_SKYMAP_NSIDE.get(survey)
+    current_nside = hp.npix2nside(prob.size)
+    if target_nside is not None and current_nside > target_nside:
+        prob = hp.ud_grade(prob, target_nside, power=-2)
+        total = float(prob.sum())
+        if not np.isfinite(total) or total <= 0:
+            return None
+        prob = prob / total
+    return prob.astype(np.float32)
+
+
+def _prob_to_bayestar_b64(prob, dateobs_iso):
+    """Encode a flat RING PROB array as a base64 gzipped FITS skymap for Fink."""
+    import base64
+    import gzip
+    import io
+
+    from astropy.io import fits
+
+    hdu = fits.BinTableHDU.from_columns(
+        [fits.Column(name="PROB", format="E", array=prob)]
+    )
+    hdu.header["ORDERING"] = "RING"
+    hdu.header["DATE-OBS"] = dateobs_iso
+    buf = io.BytesIO()
+    fits.HDUList([fits.PrimaryHDU(), hdu]).writeto(buf)
+    return base64.b64encode(gzip.compress(buf.getvalue())).decode("ascii")
 
 
 def _in_jd_window(alerts, kwargs):
@@ -384,28 +470,117 @@ class FINKBROKER(BrokerAPI):
             return _in_jd_window([alert], kwargs)
         ra, dec = kwargs.get("ra"), kwargs.get("dec")
         if ra is not None and dec is not None:
-            rows = _fink_post(
-                broker,
-                "api/v1/conesearch",
-                {
-                    "ra": str(ra),
-                    "dec": str(dec),
-                    "radius": str(kwargs.get("radius", 5)),
-                },
-                kwargs,
-            )
-            oid_key = "r:diaObjectId" if survey == "LSST" else "i:objectId"
-            normalize = (
-                _normalize_fink_lsst if survey == "LSST" else _normalize_fink_object
-            )
-            by_obj: dict = {}
-            for r in rows or []:
-                oid = r.get(oid_key)
-                if oid:
-                    by_obj.setdefault(oid, []).append(r)
-            alerts = [normalize(oid, rs) for oid, rs in by_obj.items()]
+            radius = float(kwargs.get("radius", 5))
+            radius_units = str(kwargs.get("radius_units") or "arcsec").lower()
+            if radius_units in ("deg", "degree", "degrees"):
+                radius *= 3600.0
+            elif radius_units in ("arcmin", "arcminutes"):
+                radius *= 60.0
+            payload = {"ra": str(ra), "dec": str(dec), "radius": str(radius)}
+            # Undated, Fink ZTF reads each pixel's oldest alerts up to its limit.
+            if survey == "ZTF" and kwargs.get("jd_start") is not None:
+                payload["startdate"] = str(kwargs["jd_start"])
+                if kwargs.get("jd_end") is not None:
+                    payload["stopdate"] = str(kwargs["jd_end"])
+            rows = _fink_post(broker, "api/v1/conesearch", payload, kwargs)
+            alerts = _normalize_fink_rows(rows, survey)
             return _in_jd_window(alerts, kwargs)
         raise ValueError("Provide objectId, or ra+dec.")
+
+    @staticmethod
+    def query_skymap(broker, session, localization, **kwargs):
+        """Search Fink ZTF or LSST alerts inside a localization via ``/api/v1/skymap``.
+
+        Fink's endpoint scans ``[DATE-OBS - n_day_before, DATE-OBS - n_day_before + n_day_after]``
+        with ``n_day_after <= 14`` days, so wider ``[jd_start, jd_end]`` windows
+        are queried in contiguous 14-day slices and trimmed locally to the exact
+        JD window.
+        """
+        import healpy as hp
+        import numpy as np
+        from astropy.time import Time
+
+        credible_level = float(kwargs.get("credible_level", 0.9))
+        if not (0.0 < credible_level <= 1.0):
+            raise ValueError("credible_level must be in (0, 1].")
+
+        survey = _fink_survey(broker, kwargs)
+        prob = _localization_prob_map(localization, survey)
+        if prob is None:
+            return []
+        ranked = np.cumsum(np.sort(prob)[::-1], dtype=np.float64)
+        area = np.count_nonzero(ranked <= credible_level) * hp.nside2pixarea(
+            hp.npix2nside(prob.size), degrees=True
+        )
+        if area > FINK_SKYMAP_MAX_AREA[survey]:
+            raise NotImplementedError(
+                f"Fink cannot search {area:.0f} deg2 of {survey}, at most "
+                f"{FINK_SKYMAP_MAX_AREA[survey]:.0f} deg2."
+            )
+
+        jd_start = kwargs.get("jd_start")
+        jd_end = kwargs.get("jd_end")
+        event_jd = kwargs.get("event_jd")
+
+        windows = []
+        if jd_start is not None and jd_end is not None:
+            start = float(jd_start)
+            end = float(jd_end)
+            if end <= start:
+                return []
+            cursor = start
+            while cursor < end:
+                chunk_end = min(cursor + FINK_SKYMAP_MAX_SPAN_DAYS, end)
+                span = chunk_end - cursor
+                if (
+                    survey == "ZTF"
+                    and event_jd is not None
+                    and chunk_end > float(event_jd)
+                ):
+                    # Fink ZTF also filters (i:jd - i:jdstarthist) <= n_day_after;
+                    # keep n_day_after wide enough that multi-day transients are
+                    # not dropped during narrow incremental re-checks.
+                    n_day_after = min(
+                        FINK_SKYMAP_MAX_SPAN_DAYS,
+                        max(span, chunk_end - float(event_jd)),
+                    )
+                else:
+                    n_day_after = min(FINK_SKYMAP_MAX_SPAN_DAYS, max(span, 1e-3))
+                windows.append((Time(cursor, format="jd").isot, 0.0, n_day_after))
+                cursor = chunk_end
+        else:
+            dateobs = getattr(localization, "dateobs", None)
+            if dateobs is None:
+                raise ValueError(
+                    "Provide jd_start and jd_end, or a localization with dateobs."
+                )
+            dateobs_iso = (
+                dateobs.isoformat() if hasattr(dateobs, "isoformat") else str(dateobs)
+            )
+            n_day_before = min(max(float(kwargs.get("n_day_before", 1.0)), 0.0), 7.0)
+            n_day_after = min(
+                max(float(kwargs.get("n_day_after", 6.0)), 1e-3),
+                FINK_SKYMAP_MAX_SPAN_DAYS,
+            )
+            windows.append((dateobs_iso, n_day_before, n_day_after))
+
+        rows = []
+        for dateobs_iso, n_day_before, n_day_after in windows:
+            payload = {
+                "bayestar": _prob_to_bayestar_b64(prob, dateobs_iso),
+                "credible_level": credible_level,
+                "n_day_before": n_day_before,
+                "n_day_after": n_day_after,
+                "output-format": "json",
+            }
+            chunk_rows = _fink_post(broker, "api/v1/skymap", payload, kwargs)
+            if chunk_rows:
+                rows.extend(chunk_rows)
+
+        if kwargs.get("is_rock") is False:
+            rows = [r for r in rows if r.get("d:classification") != "Solar System MPC"]
+        alerts = _normalize_fink_rows(rows, survey)
+        return _in_jd_window(alerts, kwargs)
 
     @staticmethod
     def get_alert(broker, alert_id, session, **kwargs):
