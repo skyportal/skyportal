@@ -232,6 +232,11 @@ interface TrackVettingPanelProps {
   onToggleExcluded: (candid: string) => void;
 }
 
+export const turnAngle = (angles: number[]) => {
+  const diff = Math.abs((angles[0] ?? 0) - (angles[angles.length - 1] ?? 0));
+  return Math.min(diff, 360 - diff);
+};
+
 /**
  * Deciding whether a set of detections is one real moving object.
  *
@@ -268,10 +273,7 @@ const TrackVettingPanel = ({
   const faintest = Math.min(...measured.map((d) => d.snr));
   const offCentre = measured.filter((d) => d.centroid_offset_px > 1).length;
   const disagreeing = analysis.band_flux.filter((p) => !p.agrees).length;
-  const first = angles[0];
-  const last = angles[angles.length - 1];
-  const turn =
-    first !== undefined && last !== undefined ? Math.abs(first - last) : 0;
+  const turn = turnAngle(angles);
 
   const axis = {
     gridcolor: theme.palette.divider,

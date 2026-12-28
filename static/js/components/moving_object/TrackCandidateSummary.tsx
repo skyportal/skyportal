@@ -22,7 +22,7 @@ import {
 } from "../../ducks/moving_object_track";
 import KnownObjectChip, { sbdbUrl } from "./KnownObjectChip";
 import TrackMPCSubmit, { ITFChip, trackDoubts } from "./TrackMPCSubmit";
-import TrackVettingPanel from "./TrackVettingPanel";
+import TrackVettingPanel, { turnAngle } from "./TrackVettingPanel";
 
 export const MPC_SURVEYS = ["ZTF", "DECAM"];
 
@@ -124,11 +124,7 @@ const TrackCandidateSummary = ({
 
   const turn =
     geometry && geometry.position_angles.length > 1
-      ? Math.abs(
-          (geometry.position_angles[0] ?? 0) -
-            (geometry.position_angles[geometry.position_angles.length - 1] ??
-              0),
-        )
+      ? turnAngle(geometry.position_angles)
       : null;
 
   return (
