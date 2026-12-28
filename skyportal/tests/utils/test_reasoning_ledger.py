@@ -92,6 +92,46 @@ def test_extract_policy_handles_public_group_and_private_records():
     assert pol_priv["embargo_until"] == "2027-01-01T00:00:00Z"
 
 
+def test_extract_policy_reads_streams_as_the_groups_that_have_them():
+    def readers(record, **kwargs):
+        return extract_access_policy(
+            "get_photometry",
+            {},
+            record,
+            public_group_id=1,
+            stream_groups={10: {1, 2}, 20: {2, 3}},
+            programid_groups={1: {1, 2}, 2: {2, 3}},
+            **kwargs,
+        )["group_ids"]
+
+    point = {"mjd": 60000.1, "groups": [], "streams": []}
+    shared, public, private = [{"id": 4}], [{"id": 10}], [{"id": 20}]
+    assert readers({**point, "streams": private}) == [2, 3]
+    assert readers({**point, "streams": private, "groups": shared}) == [2, 3, 4]
+    assert readers({**point, "streams": private, "groups": [{"id": 1}]}) is None
+    assert readers({**point, "streams": private + public}) is None
+    assert readers({**point, "groups": shared}) == [4]
+    assert readers(point) == []
+    assert readers(
+        [{"mjd": 1, "mag": 18}], records=[{**point, "streams": private}]
+    ) == [
+        2,
+        3,
+    ]
+
+    assert readers({"candidate": {"programid": 2}}) == [2, 3]
+    assert readers({"candidate": {"programid": 1}}) is None
+
+    comment = {"text": "a", "hidden_stream_ids": None, "groups": [{"id": 1}]}
+    assert readers({**comment, "stream_ids": None}) is None
+    assert readers({**comment, "stream_ids": [10]}) is None
+    assert readers({**comment, "stream_ids": [20]}) == [2, 3]
+    assert readers({**comment, "stream_ids": [10, 20]}) == [2]
+    assert readers(
+        {**comment, "stream_ids": [20], "groups": [{"id": 2}, {"id": 4}]}
+    ) == [2]
+
+
 def test_merge_policies_intersects_groups_and_takes_latest_embargo():
     merged = merge_policies(
         [

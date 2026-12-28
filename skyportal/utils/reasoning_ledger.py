@@ -142,6 +142,38 @@ def _extract_stream_ids(record: dict[str, Any]) -> set[int]:
     return stream_ids
 
 
+def _extract_readers(
+    record: dict[str, Any],
+    public_group_id: int | None,
+    public_group_name: str | None,
+    stream_groups: dict[int, set[int]],
+    programid_groups: dict[int, set[int]],
+) -> set[int] | None:
+    """Return the groups whose members can read one record, or None if public."""
+    readers = _extract_group_set(record, public_group_id, public_group_name)
+    stream_ids = _extract_stream_ids(record)
+    programid = record.get("programid")
+    if isinstance(programid, int) and programid > 1:
+        readers = programid_groups.get(programid, set())
+    elif "mjd" in record and "streams" in record:
+        # Any one of a point's groups or streams is enough to read it.
+        if readers is None and record.get("groups"):
+            return None
+        readers = (readers or set()).union(
+            *(stream_groups.get(sid, set()) for sid in stream_ids)
+        )
+    elif "hidden_stream_ids" in record and stream_ids:
+        # A comment needs all of its streams, on top of one of its groups.
+        holders = set.intersection(
+            *(stream_groups.get(sid, set()) for sid in stream_ids)
+        )
+        if public_group_id not in holders:
+            readers = holders if readers is None else readers & holders
+    if readers is not None and public_group_id in readers:
+        return None
+    return readers
+
+
 def normalize_dateobs(value: Any) -> str:
     """Normalize a GCN event dateobs value so API, MCP, and DB lookups match."""
     dt = _parse_iso_dt(value)
@@ -256,8 +288,15 @@ def extract_access_policy(
     *,
     public_group_id: int | None = None,
     public_group_name: str | None = None,
+    stream_groups: dict[int, set[int]] | None = None,
+    programid_groups: dict[int, set[int]] | None = None,
+    records: Any = None,
 ) -> dict[str, Any]:
-    """Extract access restrictions and upstream dependencies from one tool call."""
+    """Extract access restrictions and upstream dependencies from one tool call.
+
+    ``records`` is the data the payload was computed from, when the payload itself
+    no longer says who can read it.
+    """
     restricted_group_sets: list[set[int]] = []
     stream_ids: set[int] = set()
     latest_embargo: datetime | None = None
@@ -271,7 +310,13 @@ def extract_access_policy(
         if not isinstance(node, dict):
             return
 
-        gset = _extract_group_set(node, public_group_id, public_group_name)
+        gset = _extract_readers(
+            node,
+            public_group_id,
+            public_group_name,
+            stream_groups or {},
+            programid_groups or {},
+        )
         if gset is not None:
             restricted_group_sets.append(gset)
         stream_ids.update(_extract_stream_ids(node))
@@ -286,7 +331,7 @@ def extract_access_policy(
                 walk(val)
 
     if tool_name not in _GROUP_LISTING_TOOLS:
-        walk(payload)
+        walk(payload if records is None else records)
 
     merged_groups: list[int] | None = None
     if restricted_group_sets:

@@ -752,13 +752,14 @@ async def get_source(
                 options=[
                     selectinload(Photometry.instrument).load_only(Instrument.name),
                     selectinload(Photometry.groups),
+                    selectinload(Photometry.streams),
                 ],
             ).where(Photometry.obj_id == obj_id)
         )
         photometry = photometry_result.unique().all()
         await load_readable_annotations(session, photometry)
         source_info["photometry"] = [
-            serialize(phot, "ab", "both") for phot in photometry
+            serialize(phot, "ab", "both", stream=True) for phot in photometry
         ]
         if deduplicate_photometry and len(source_info["photometry"]) > 0:
             df_phot = pd.DataFrame.from_records(source_info["photometry"])

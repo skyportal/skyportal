@@ -12,6 +12,8 @@ from baselayer.log import make_log
 
 from ..models.assistant import ReasoningDependency, ReasoningStep
 from ..models.group import Group
+from ..models.group_joins import GroupStream, GroupUser
+from ..models.stream import Stream
 from .reasoning_ledger import (
     GENESIS_HASH,
     canonical_hash,
@@ -102,12 +104,23 @@ async def check_trace_write_policy_async(
     incomplete = (not verify_hash_chain(step_dicts)) or any(
         s.status == "incomplete" for s in steps
     )
-    return check_write_policy(
+    allowed, resolved, refusal = check_write_policy(
         steps[-1].effective_policy,
         requested_group_ids,
         public_group_id=public_group_id,
         trace_incomplete=incomplete,
     )
+    if allowed and resolved and not requested_group_ids:
+        resolved = sorted(
+            await session.scalars(
+                sa.select(GroupUser.group_id).where(
+                    GroupUser.user_id == user_id, GroupUser.group_id.in_(resolved)
+                )
+            )
+        )
+        if not resolved:
+            return False, None, "None of your groups can read all the data used."
+    return allowed, resolved, refusal
 
 
 async def record_mcp_step_async(
@@ -118,6 +131,7 @@ async def record_mcp_step_async(
     tool_name: str,
     arguments: dict[str, Any],
     payload: Any,
+    records: Any = None,
     is_write: bool = False,
     ok: bool = True,
     artifact_type: str | None = None,
@@ -126,12 +140,26 @@ async def record_mcp_step_async(
 ) -> ReasoningStep:
     """Append one hash-chained ReasoningStep and its upstream dependencies."""
     public_group_id = await _public_group_id_async(session, public_group_name)
+    stream_groups: dict[int, set[int]] = {}
+    programid_groups: dict[int, set[int]] = {}
+    for stream_id, altdata, group_id in await session.execute(
+        sa.select(Stream.id, Stream.altdata, GroupStream.group_id).join(
+            GroupStream, GroupStream.stream_id == Stream.id
+        )
+    ):
+        stream_groups.setdefault(stream_id, set()).add(group_id)
+        if str((altdata or {}).get("collection")).startswith("ZTF"):
+            for programid in altdata.get("selector") or []:
+                programid_groups.setdefault(int(programid), set()).add(group_id)
     input_policy = extract_access_policy(
         tool_name,
         arguments,
         payload,
         public_group_id=public_group_id,
         public_group_name=public_group_name,
+        stream_groups=stream_groups,
+        programid_groups=programid_groups,
+        records=records,
     )
 
     await session.execute(_trace_lock(trace_id))

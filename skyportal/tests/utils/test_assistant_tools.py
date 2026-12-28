@@ -358,6 +358,7 @@ def test_forced_photometry_reads_request_and_results_via_api():
                         {"mjd": 60000.1, "filter": "ztfg", "flux": -1.0, "fluxerr": 2.0}
                     ]
                 },
+                [{"mjd": 60000.1, "streams": [{"id": 2}]}, {"mjd": 60001.1}],
             ]
         )
     )
@@ -370,8 +371,12 @@ def test_forced_photometry_reads_request_and_results_via_api():
         call("GET", "/api/followup_request/1", query={"includeObjThumbnails": False}),
         call("GET", "/api/allocation/7", query={"numPerPage": 1}),
         call("GET", "/api/followup_request/1/photometry", query={"limit": 50}),
+        call(
+            "GET", "/api/sources/source/photometry", query={"includeStreamInfo": True}
+        ),
     ]
     assert result["photometry"]["points"][0]["flux"] == -1.0
+    assert handler.policy_records == [{"mjd": 60000.1, "streams": [{"id": 2}]}]
 
 
 def test_localization_offsets_compare_each_error_circle_with_its_radius():

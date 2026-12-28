@@ -297,7 +297,8 @@ class CommentHandler(BaseHandler):
                 table, resource_id_col = mapping
 
                 stmt = table.select(
-                    session.user_or_token, options=[selectinload(table.author)]
+                    session.user_or_token,
+                    options=[selectinload(table.author), selectinload(table.groups)],
                 )
                 channel = query.channel
                 stmt = stmt.where(

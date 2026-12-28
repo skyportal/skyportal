@@ -1190,6 +1190,26 @@ def answer_message(message_id):
                         log(
                             f"triage of message {message_id} blocked by its data policy"
                         )
+                        blocked = {
+                            "user_id": requester_id,
+                            "text": f"The assistant triage of {context_id} was not "
+                            "posted: it used data its groups may not see.",
+                            "viewed": False,
+                        }
+                        # A scheduled triage is blocked again at every run.
+                        if not session.scalar(
+                            sa.select(UserNotification.id).filter_by(**blocked).limit(1)
+                        ):
+                            page = (
+                                "source" if context_type == "source" else "gcn_events"
+                            )
+                            session.add(
+                                UserNotification(
+                                    **blocked,
+                                    notification_type="assistant",
+                                    url=f"/{page}/{context_id}",
+                                )
+                            )
                 if notify and not failed:
                     # The bot comment is the durable record; a notification only
                     # fires when the triage flagged itself urgent, to avoid spam.

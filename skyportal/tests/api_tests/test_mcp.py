@@ -482,7 +482,8 @@ def test_mcp_tool_request_mapping():
     assert calls[0][1] == "/api/sources"
 
     calls, _ = run_tool("get_photometry", {"obj_id": "X", "format": "flux"})
-    assert calls == [("GET", "/api/sources/X/photometry", {"format": "flux"}, None)]
+    query = {"format": "flux", "includeStreamInfo": True}
+    assert calls == [("GET", "/api/sources/X/photometry", query, None)]
     calls, _ = run_tool("get_spectra", {"obj_id": "X"})
     assert calls[0][1] == "/api/sources/X/spectra"
 
