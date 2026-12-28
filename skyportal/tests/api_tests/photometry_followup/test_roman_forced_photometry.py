@@ -5,6 +5,7 @@ import pytest
 import sqlalchemy as sa
 
 from skyportal.facility_apis.roman import analysis_parameters, commit_photometry
+from skyportal.handlers.api.analysis import start_request_timeout_message
 from skyportal.models import (
     AnalysisService,
     DBSession,
@@ -172,6 +173,13 @@ def test_an_analysis_that_ends_without_photometry_is_an_error(
         "error: No Roman image covers this"
     )
 
+    # A service too slow to answer the start request can still send its results.
+    analysis.status_message = start_request_timeout_message(
+        analysis.analysis_service.url
+    )
+    session.commit()
+    assert commit_photometry(analysis_id, request, session) is None
+
     analysis.status = "completed"
     analysis.last_activity = utcnow_naive() - timedelta(hours=1)
     session.commit()
@@ -186,6 +194,13 @@ def test_an_analysis_that_ends_without_photometry_is_an_error(
         "error: the analysis timed out"
     )
     assert commit_photometry(-1, request, session) == "error: the analysis was deleted"
+
+    status, data = api(
+        "DELETE", f"followup_request/{request.id}", token=upload_data_token
+    )
+    assert status == 200, data
+    session.expire_all()
+    assert session.get(ObjAnalysis, analysis_id) is None
 
 
 def test_the_service_must_be_shared_with_the_requester(

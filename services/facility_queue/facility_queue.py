@@ -10,6 +10,7 @@ from astropy.time import Time, TimeDelta
 from requests.auth import HTTPBasicAuth
 
 from baselayer.app.env import load_env
+from baselayer.app.flow import Flow
 from baselayer.app.models import init_db
 from baselayer.log import make_log
 from skyportal.models import (
@@ -359,6 +360,12 @@ def service():
                         else:
                             req.status = status
                         record_status(session, req, followup_request, status)
+                        if status != "submitted":
+                            Flow().push(
+                                "*",
+                                "skyportal/REFRESH_SOURCE",
+                                payload={"obj_key": followup_request.obj.internal_key},
+                            )
                     else:
                         log(f"Job {req.id}: API for {instrument.name} unknown")
 

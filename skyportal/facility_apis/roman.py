@@ -60,13 +60,20 @@ def commit_photometry(analysis_id, request, session):
 
     Returns the status of the request, or None while the analysis is running.
     """
+    from ..handlers.api.analysis import start_request_timeout_message
     from ..handlers.api.photometry import commit_external_photometry
     from ..models import ObjAnalysis
 
     analysis = session.get(ObjAnalysis, analysis_id)
     if analysis is None:
         return "error: the analysis was deleted"
-    if analysis.status in RUNNING:
+    # The service may still have started: the webhook accepts its results too.
+    start_timed_out = (
+        analysis.status == "failure"
+        and analysis.status_message
+        == start_request_timeout_message(analysis.analysis_service.url)
+    )
+    if analysis.status in RUNNING or start_timed_out:
         if analysis.invalid_after is None or utcnow_naive() < analysis.invalid_after:
             return None
         return "error: the analysis timed out"
@@ -183,7 +190,7 @@ class ROMANAPI(FollowUpAPI):
             Database session for this transaction
         """
 
-        from ..models import FacilityTransactionRequest, FollowupRequest
+        from ..models import FacilityTransactionRequest, FollowupRequest, ObjAnalysis
 
         request = await session.scalar(
             sa.select(FollowupRequest)
@@ -196,6 +203,19 @@ class ROMANAPI(FollowUpAPI):
         last_modified_by_id = request.last_modified_by_id
         obj_internal_key = request.obj.internal_key
 
+        analyses = await session.scalars(
+            sa.select(ObjAnalysis).where(
+                ObjAnalysis.id.in_(
+                    sa.select(
+                        FacilityTransactionRequest.data["analysis_id"].as_integer()
+                    ).where(
+                        FacilityTransactionRequest.followup_request_id == request.id
+                    )
+                )
+            )
+        )
+        for analysis in analyses.unique().all():
+            await session.delete(analysis)
         await session.execute(
             sa.delete(FacilityTransactionRequest).where(
                 FacilityTransactionRequest.followup_request_id == request.id
