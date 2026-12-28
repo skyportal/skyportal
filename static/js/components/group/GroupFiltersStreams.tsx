@@ -260,6 +260,7 @@ const GroupFiltersStreams = ({
                         <Tooltip title="Delete">
                           <IconButton
                             size="small"
+                            color="error"
                             onClick={() => setFilterToDelete(filter)}
                             aria-label="delete filter"
                           >
