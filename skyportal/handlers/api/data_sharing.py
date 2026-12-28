@@ -7,6 +7,7 @@ from baselayer.log import make_log
 
 from ...models import Group, GroupPhotometry, GroupUser, Obj, Photometry, Spectrum
 from ...utils.naive_datetime import utcnow_naive
+from ...utils.sync_enqueue import enqueue_sync
 from ..base import BaseHandler
 
 log = make_log("api/data_sharing")
@@ -354,6 +355,7 @@ class SpectrumGroupsHandler(BaseHandler):
             if len(group_ids) <= 1:
                 return self.error("Refusing to remove a spectrum's only group.")
             spectrum.groups = [g for g in spectrum.groups if g.id != group_id]
+            await enqueue_sync(session, "spectrum", spectrum, [group_id])
             await session.commit()
 
         return self.success()

@@ -73,6 +73,19 @@ def peer_post(
     return _unwrap(resp)
 
 
+def peer_delete(peer, path: str, token: str | None = None) -> Any:
+    url = f"{peer.url.rstrip('/')}{path}"
+    try:
+        resp = requests.delete(
+            url,
+            headers=_headers(token if token is not None else peer.peer_token),
+            timeout=PEER_REQUEST_TIMEOUT,
+        )
+    except requests.exceptions.RequestException as exc:
+        raise PeerCallError(f"Could not reach peer: {exc}") from exc
+    return _unwrap(resp)
+
+
 # Blocking `requests` would stall the Tornado loop for up to the timeout;
 # handlers in async contexts should use these wrappers.
 async def peer_get_async(

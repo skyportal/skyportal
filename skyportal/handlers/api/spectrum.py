@@ -60,6 +60,7 @@ from ...models.schema import (
     SpectrumAsciiFilePostJSON,
     SpectrumPost,
 )
+from ...models.sync_copy import parse_sync_marker
 from ...utils.assignment_status import mark_assignments_observed
 from ...utils.data_access import (
     accessible_group_ids_async,
@@ -71,6 +72,7 @@ from ...utils.sync_marker import (
     SyncMarkerRefused,
     assert_marker_scoped_to_link,
     expect_marker_kind,
+    is_copy_of,
     refuse_own_marker,
     reject_edit_on_copy,
     require_bot_for_marker,
@@ -174,6 +176,24 @@ async def first_invalid_user_id(session, user_or_token, user_ids):
     return next((user_id for user_id in user_ids if user_id not in found), None)
 
 
+async def _push_spectra_refresh(session, obj_id):
+    # Re-fetch obj.internal_key for the refresh push (avoid lazy load).
+    obj = await session.scalar(sa.select(Obj).where(Obj.id == obj_id))
+    if obj is None:
+        return
+    flow = Flow()
+    flow.push(
+        "*",
+        "skyportal/REFRESH_SOURCE",
+        payload={"obj_key": obj.internal_key},
+    )
+    flow.push(
+        "*",
+        "skyportal/REFRESH_SOURCE_SPECTRA",
+        payload={"obj_internal_key": obj.internal_key},
+    )
+
+
 async def post_spectrum(data, user_id, session, sync=True):
     """Post spectrum to database.
     data: dict
@@ -256,8 +276,9 @@ async def post_spectrum(data, user_id, session, sync=True):
     if spec.type is None:
         spec.type = default_spectrum_type
     if spec.sync_marker is not None:
+        sender_url, _, kind, local_id = parse_sync_marker(spec.sync_marker)
         existing = await session.scalar(
-            sa.select(Spectrum).where(Spectrum.sync_marker == spec.sync_marker)
+            sa.select(Spectrum).where(is_copy_of(Spectrum, sender_url, kind, local_id))
         )
         if existing is not None:
             if existing.obj_id != spec.obj_id:
@@ -266,6 +287,46 @@ async def post_spectrum(data, user_id, session, sync=True):
                     f"not {spec.obj_id}."
                 )
             existing_id = existing.id
+            # Core statements: the copy may belong to the bot of another link.
+            values = {
+                field: getattr(spec, field)
+                for field in (
+                    "instrument_id",
+                    "observed_at",
+                    "wavelengths",
+                    "fluxes",
+                    "errors",
+                    "units",
+                    "origin",
+                    "type",
+                    "label",
+                    "altdata",
+                    "sync_marker",
+                )
+            }
+            if spec.altdata is None:
+                values["altdata"] = sa.null()
+            await session.execute(
+                sa.update(Spectrum).where(Spectrum.id == existing_id).values(values)
+            )
+            for role, external, people in (
+                (SpectrumPI, "external_pi", pis),
+                (SpectrumReducer, "external_reducer", reducers),
+                (SpectrumObserver, "external_observer", observers),
+            ):
+                await session.execute(
+                    sa.delete(role).where(role.spectr_id == existing_id)
+                )
+                for person in people:
+                    await session.execute(
+                        sa.insert(role.__table__).values(
+                            {
+                                "spectr_id": existing_id,
+                                "user_id": person.user_id,
+                                external: getattr(person, external),
+                            }
+                        )
+                    )
             await session.execute(
                 pg_insert(GroupSpectrum.__table__)
                 .values(
@@ -277,6 +338,7 @@ async def post_spectrum(data, user_id, session, sync=True):
                 .on_conflict_do_nothing()
             )
             await session.commit()
+            await _push_spectra_refresh(session, spec.obj_id)
             return existing_id
     else:
         existing = await find_identical_spectrum(session, spec)
@@ -308,22 +370,7 @@ async def post_spectrum(data, user_id, session, sync=True):
 
     await session.commit()
 
-    # Re-fetch obj.internal_key for the refresh push (avoid lazy load).
-    obj = await session.scalar(sa.select(Obj).where(Obj.id == spec.obj_id))
-
-    if obj is not None:
-        flow = Flow()
-        flow.push(
-            "*",
-            "skyportal/REFRESH_SOURCE",
-            payload={"obj_key": obj.internal_key},
-        )
-
-        flow.push(
-            "*",
-            "skyportal/REFRESH_SOURCE_SPECTRA",
-            payload={"obj_internal_key": obj.internal_key},
-        )
+    await _push_spectra_refresh(session, spec.obj_id)
 
     return spec.id
 
@@ -1077,6 +1124,9 @@ class SpectrumHandler(BaseHandler):
             for k in data:
                 setattr(spectrum, k, data[k])
 
+            await enqueue_sync(
+                session, "spectrum", spectrum, [g.id for g in spectrum.groups]
+            )
             await session.commit()
 
             obj = await session.scalar(sa.select(Obj).where(Obj.id == spectrum.obj_id))
@@ -1130,6 +1180,16 @@ class SpectrumHandler(BaseHandler):
             obj = await session.scalar(sa.select(Obj).where(Obj.id == spectrum.obj_id))
             obj_key = obj.internal_key if obj is not None else None
 
+            group_ids = (
+                await session.scalars(
+                    sa.select(GroupSpectrum.group_id).where(
+                        GroupSpectrum.spectr_id == spectrum.id
+                    )
+                )
+            ).all()
+            await enqueue_sync(
+                session, "spectrum", spectrum, group_ids, action="deleted"
+            )
             await session.delete(spectrum)
             await session.commit()
 
