@@ -18,6 +18,7 @@ __all__ = [
     "publish_plan",
     "run_m4opt",
     "schedule_rows",
+    "supports_mission_settings",
     "supports_ztf_settings",
 ]
 
@@ -64,6 +65,10 @@ def mission_for(instrument_name):
     """
     missions = _config().get("missions") or {}
     return missions.get(instrument_name)
+
+
+def supports_mission_settings(mission):
+    return mission in {"ztf", "rubin"} and _config().get("deployment") == "remote"
 
 
 def supports_ztf_settings(mission):
@@ -114,22 +119,49 @@ def write_skymap(skymap, path, event_time):
     return path
 
 
-def restrict_skymap(skymap, nside, integrated_probability=None, galactic_latitude=None):
-    """Zero the probability outside the credible region and near the Galactic
-    plane, as gwemopt does: M4OPT has no option for either."""
+def restrict_skymap(
+    skymap,
+    nside,
+    integrated_probability=None,
+    galactic_latitude=None,
+    max_dec=None,
+    max_area=None,
+):
+    """Zero probability outside the requested region before scheduling.
+
+    The area cap comes last, so it keeps the most probable pixels that the
+    declination, Galactic-plane and credible-level cuts leave. It does not
+    know what the telescope can observe: a remote worker applies it instead.
+    """
     credible_cut = integrated_probability is not None and integrated_probability < 100
-    if not credible_cut and not galactic_latitude:
+    dec_cut = max_dec is not None
+    area_cut = max_area is not None
+    if not (credible_cut or galactic_latitude or dec_cut or area_cut):
         return skymap
 
     hpx = HEALPix(nside, order="nested", frame=ICRS())
     flat = rasterize(skymap, hpx.level)
     keep = np.ones(len(flat), dtype=bool)
+    if galactic_latitude or dec_cut:
+        coords = hpx.healpix_to_skycoord(np.arange(hpx.npix))
+        if dec_cut:
+            keep &= coords.dec.deg <= max_dec
+        if galactic_latitude:
+            keep &= np.abs(coords.galactic.b.deg) > galactic_latitude
     if credible_cut:
         levels = find_greedy_credible_levels(np.asarray(flat["PROB"]))
         keep &= levels <= integrated_probability / 100
-    if galactic_latitude:
-        latitude = hpx.healpix_to_skycoord(np.arange(hpx.npix)).galactic.b
-        keep &= np.abs(latitude.deg) > galactic_latitude
+    if area_cut:
+        pixel_area_deg2 = hpx.pixel_area.to_value(u.deg**2)
+        max_pixels = max(0, int(max_area / pixel_area_deg2))
+        prob = np.asarray(flat["PROB"])
+        eligible = np.flatnonzero(keep & (prob > 0))
+        if len(eligible) > max_pixels:
+            order = np.argsort(prob[eligible])[::-1]
+            top = eligible[order[:max_pixels]]
+            area_keep = np.zeros(len(flat), dtype=bool)
+            area_keep[top] = True
+            keep &= area_keep
     flat["PROB"][~keep] = 0
     return derasterize(flat)
 
@@ -189,12 +221,16 @@ def run_m4opt(
     bandpasses=(),
     visits=None,
     exposure_time=None,
+    cadence_seconds=None,
     max_fields=None,
     integrated_probability=None,
     galactic_latitude=None,
+    max_dec=None,
+    max_area=None,
     maximum_airmass=None,
     allowed_field_ids=None,
     missing_quadrants=None,
+    fields=None,
     workdir=None,
 ):
     """Run `m4opt schedule` and return the schedule table it wrote.
@@ -204,17 +240,43 @@ def run_m4opt(
     upper bound: fewer are scheduled when the window cannot hold that many.
     """
     config = _config()
-    mission_settings = {
+    ztf_only_settings = {
         key: value
         for key, value in {
-            "maximum_airmass": maximum_airmass,
             "allowed_field_ids": allowed_field_ids,
             "missing_quadrants": missing_quadrants or None,
         }.items()
         if value is not None
     }
-    if mission_settings and not supports_ztf_settings(mission):
-        raise M4OPTError("ZTF airmass and field settings require a remote ZTF worker.")
+    if ztf_only_settings and not supports_ztf_settings(mission):
+        raise M4OPTError("ZTF field settings require a remote ZTF worker.")
+    worker_settings = supports_mission_settings(mission)
+    mission_settings = {
+        **ztf_only_settings,
+        **{
+            key: value
+            for key, value in {
+                "maximum_airmass": maximum_airmass,
+                "max_dec_deg": float(max_dec)
+                if max_dec is not None and worker_settings
+                else None,
+                "max_area_deg2": float(max_area)
+                if max_area is not None and worker_settings
+                else None,
+                "fields": [
+                    [field.field_id, float(field.ra), float(field.dec)]
+                    for field in fields
+                ]
+                if fields and worker_settings and mission != "ztf"
+                else None,
+            }.items()
+            if value is not None
+        },
+    }
+    if mission_settings and not worker_settings:
+        raise M4OPTError(
+            "Mission airmass and field settings require a remote ZTF or Rubin worker."
+        )
     delay = (start_time - event_time).to(u.s)
     deadline = (end_time - event_time).to(u.s)
     if deadline <= delay:
@@ -222,7 +284,12 @@ def run_m4opt(
 
     requested_fields = int(max_fields or config.get("max_fields", 50))
     skymap = restrict_skymap(
-        skymap, config.get("nside", 128), integrated_probability, galactic_latitude
+        skymap,
+        config.get("nside", 128),
+        integrated_probability,
+        galactic_latitude,
+        max_dec=max_dec,
+        max_area=None if worker_settings else max_area,
     )
 
     with tempfile.TemporaryDirectory(dir=workdir) as tmp:
@@ -250,6 +317,8 @@ def run_m4opt(
             command.extend(f"--bandpass={bandpass}" for bandpass in bandpasses)
             if visits:
                 command.append(f"--visits={int(visits)}")
+            if cadence_seconds is not None:
+                command.append(f"--cadence={float(cadence_seconds)}s")
             if exposure_time:
                 # A fixed exposure means the adaptive path is off, where M4OPT's
                 # open-source solver is weakest.
@@ -278,6 +347,11 @@ def run_m4opt(
                     "bandpasses": list(bandpasses),
                     "visits": int(visits) if visits else None,
                     "exposure_time": float(exposure_time) if exposure_time else None,
+                    **(
+                        {"cadence_seconds": float(cadence_seconds)}
+                        if cadence_seconds is not None
+                        else {}
+                    ),
                     "extra_args": config.get("extra_args") or [],
                     "timeout_seconds": int(config.get("subprocess_timeout", 3600)),
                     **mission_settings,
@@ -294,7 +368,7 @@ def run_m4opt(
                         response_data.get("applied_settings") or []
                     ):
                         raise M4OPTError(
-                            "The M4OPT worker did not apply the requested ZTF "
+                            "The M4OPT worker did not apply the requested mission "
                             "settings. Check the deployed worker image."
                         )
                     schedule_path.write_bytes(
@@ -359,6 +433,13 @@ def run_m4opt(
                 "likely outside the field of regard for the whole window, "
                 f"{start_time.iso} to {end_time.iso}."
             )
+        # Otherwise these are rows of M4OPT's own grid, not our field IDs.
+        if (
+            mission != "ztf"
+            and "fields" not in mission_settings
+            and "field_id" in table.colnames
+        ):
+            table.remove_column("field_id")
         return table
 
 
@@ -382,10 +463,10 @@ def read_schedule(path):
 def schedule_rows(table, fields, *, separation=None):
     """Pair each observation in an M4OPT schedule with the field it points at.
 
-    Yields `(field, obstime, exposure_time, bandpass)`. Missions with their own
-    sky grid identifiers report one per observation, which is the same number
-    SkyPortal stores and so joins exactly. Missions that generate their grid
-    geometrically report none, and those fall back to matching on position.
+    Yields `(field, obstime, exposure_time, bandpass)`. A schedule made on the
+    instrument's own fields reports the number SkyPortal stores and so joins
+    exactly. One made on a grid that M4OPT generates reports none, and falls
+    back to matching on position.
     """
     observations = table[table["action"] == "observe"]
     if len(observations) == 0:
@@ -528,6 +609,7 @@ def generate_m4opt_plan(session, plans, requests):
                 if ztf_settings
                 else None
             )
+            minimum_time_difference = payload.get("minimum_time_difference")
             job["table"] = run_m4opt(
                 job["localization"].table,
                 job["mission"],
@@ -538,13 +620,21 @@ def generate_m4opt_plan(session, plans, requests):
                 visits=payload.get("visits"),
                 max_fields=payload.get("max_fields"),
                 exposure_time=payload.get("exposure_time"),
+                cadence_seconds=(
+                    float(minimum_time_difference) * 60.0
+                    if minimum_time_difference is not None
+                    else None
+                ),
                 integrated_probability=payload.get("integrated_probability"),
                 galactic_latitude=payload.get("galactic_latitude", 10)
                 if payload.get("galactic_plane")
                 else None,
+                max_dec=payload.get("max_dec"),
+                max_area=payload.get("max_area"),
                 maximum_airmass=payload.get("maximum_airmass"),
                 allowed_field_ids=allowed_field_ids,
                 missing_quadrants=job["missing_quadrants"] if ztf_settings else None,
+                fields=job["fields"],
             )
 
         for job in jobs:

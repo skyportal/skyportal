@@ -79,12 +79,12 @@ def require_bot_for_marker(marker: str | None, bot_link: GroupSyncLink | None) -
         raise SyncMarkerRefused("Only a sync bot may post a record with a sync_marker.")
 
 
-# A comment or a spectrum brings its source along.
+# A comment, spectrum, or photometry point brings its source along.
 _KIND_TO_DATA_TYPES: dict[str, set[str]] = {
     "comment": {"comments"},
     "classification": {"classifications"},
     "filter": {"filters"},
-    "source": {"saved_sources", "comments", "spectra"},
+    "source": {"saved_sources", "comments", "spectra", "photometry"},
     "photometry": {"photometry"},
     "spectrum": {"spectra"},
 }

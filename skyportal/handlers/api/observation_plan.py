@@ -3881,6 +3881,17 @@ class DefaultObservationPlanRequestHandler(BaseHandler):
             else:
                 payload["queue_name"] = f"ToO_{str(utcnow_naive()).replace(' ', 'T')}"
 
+            if "night_offset" in payload:
+                night_offset = payload["night_offset"]
+                if (
+                    isinstance(night_offset, bool)
+                    or not isinstance(night_offset, int)
+                    or not 0 <= night_offset <= 30
+                ):
+                    return self.error(
+                        "night_offset must be an integer between 0 and 30"
+                    )
+
             # validate the payload
             try:
                 jsonschema.validate(payload, formSchema)

@@ -22,7 +22,9 @@ import { useGetGroupsQuery } from "../../../ducks/groups";
 import { useNotificationTarget } from "../../notifications/target";
 import { useGetAllocationsApiClassnameQuery } from "../../../ducks/allocations";
 import {
-  NOTIFY_ON_OPTIONS,
+  formatDecisionMode,
+  normalizeNotifyOnForPlan,
+  notifyOnOptionsForPlan,
   type NotifyOn,
   useDeleteCampaignPlanSubscriptionMutation,
   useGetCampaignPlanSubscriptionsQuery,
@@ -339,7 +341,8 @@ const CampaignOptions = () => {
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
       <Typography variant="caption" color="textSecondary">
-        Choose pass, fail, or both trigger alerts for each plan in your groups:
+        Choose pass/notify, fail, or all trigger alerts for each plan in your
+        groups:
       </Typography>
       {plans.map((plan) => (
         <Box
@@ -383,14 +386,22 @@ const CampaignOptions = () => {
               label={plan.mode}
             />
             <Chip size="small" variant="outlined" label={`v${plan.version}`} />
+            {formatDecisionMode(plan.decision_mode) && (
+              <Chip
+                size="small"
+                variant="outlined"
+                color="warning"
+                label={formatDecisionMode(plan.decision_mode)}
+              />
+            )}
             {!plan.enabled && (
               <Chip size="small" variant="outlined" label="disabled" />
             )}
           </Box>
           <SegmentedControl<NotifyOn>
             size="small"
-            value={plan.notify_on || "off"}
-            options={NOTIFY_ON_OPTIONS}
+            value={normalizeNotifyOnForPlan(plan.notify_on, plan.decision_mode)}
+            options={notifyOnOptionsForPlan(plan.decision_mode)}
             onChange={(value) => handleOutcomeChange(plan.plan_id, value)}
           />
         </Box>

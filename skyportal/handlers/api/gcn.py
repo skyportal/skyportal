@@ -3493,6 +3493,75 @@ async def add_default_gcn_tags_async(user, session, dateobs=None, localization=N
     return gcn_tags
 
 
+def default_plan_window(telescope, *, now=None, night_offset=0):
+    """Compute `(start_date, end_date, extended_to_next_night)` for a default plan.
+
+    `night_offset=0` schedules tonight (`[now, next_sunrise]`, extending across
+    the following night when less than an hour of nautical darkness remains).
+    `night_offset=N` (N >= 1) steps forward `N` sunrises from the end of Night 0
+    so each night of a multi-night ToO cadence gets its own `[sunrise_{N-1},
+    sunrise_N]` window.
+    """
+    if (
+        isinstance(night_offset, bool)
+        or not isinstance(night_offset, int)
+        or night_offset < 0
+    ):
+        raise ValueError("night_offset must be a non-negative integer")
+
+    now_dt = utcnow_naive() if now is None else now
+    now_time = (
+        Time.now() if now is None else Time(now_dt, format="datetime", scale="utc")
+    )
+
+    end_date = (
+        telescope.next_sunrise()
+        if now is None
+        else telescope.next_sunrise(time=now_time)
+    )
+    night_end = (
+        telescope.next_twilight_morning_nautical()
+        if now is None
+        else telescope.next_twilight_morning_nautical(time=now_time)
+    )
+    extended_to_next_night = (
+        end_date is not None
+        and night_end is not None
+        and (night_end > end_date or night_end.jd - now_time.jd < 1 / 24)
+    )
+    if extended_to_next_night:
+        end_date = telescope.next_sunrise(time=Time(end_date.jd + 1 / 24, format="jd"))
+
+    if night_offset == 0:
+        start_str = str(now_dt).replace("T", "")
+        if end_date is None:
+            end_str = str(now_dt + datetime.timedelta(days=1)).replace("T", "")
+        else:
+            end_str = Time(end_date, format="jd").iso
+        return start_str, end_str, extended_to_next_night
+
+    if end_date is not None:
+        night_start = end_date
+        night_stop = end_date
+        for _ in range(night_offset):
+            night_start = night_stop
+            night_stop = telescope.next_sunrise(
+                time=Time(night_stop.jd + 1 / 24, format="jd")
+            )
+            if night_stop is None:
+                break
+        if night_stop is not None:
+            return (
+                Time(night_start, format="jd").iso,
+                Time(night_stop, format="jd").iso,
+                extended_to_next_night,
+            )
+
+    start_str = str(now_dt + datetime.timedelta(days=night_offset)).replace("T", "")
+    end_str = str(now_dt + datetime.timedelta(days=night_offset + 1)).replace("T", "")
+    return start_str, end_str, extended_to_next_night
+
+
 def add_observation_plans(localization_id, user_id, parent_session=None):
     session = new_session() if parent_session is None else parent_session
 
@@ -3567,7 +3636,7 @@ def add_observation_plans(localization_id, user_id, parent_session=None):
             }
             gcn_observation_plans.append(gcn_observation_plan)
 
-        start_date = str(utcnow_naive()).replace("T", "")
+        now = utcnow_naive()
 
         for ii, gcn_observation_plan in enumerate(gcn_observation_plans):
             allocation_id = gcn_observation_plan["allocation_id"]
@@ -3578,29 +3647,32 @@ def add_observation_plans(localization_id, user_id, parent_session=None):
                 continue
 
             telescope = allocation.instrument.telescope
-            end_date = telescope.next_sunrise()
-            night_end = telescope.next_twilight_morning_nautical()
-            extended_to_next_night = (
-                end_date is not None
-                and night_end is not None
-                and (night_end > end_date or night_end.jd - Time.now().jd < 1 / 24)
-            )
-            if extended_to_next_night:
-                end_date = telescope.next_sunrise(
-                    time=Time(end_date.jd + 1 / 24, format="jd")
+            raw_night_offset = gcn_observation_plan["payload"].get("night_offset", 0)
+            if (
+                isinstance(raw_night_offset, bool)
+                or not isinstance(raw_night_offset, int)
+                or not 0 <= raw_night_offset <= 30
+            ):
+                log(
+                    f"Invalid night_offset {raw_night_offset!r} on default observation "
+                    f"plan {gcn_observation_plan['default']}; defaulting to 0"
                 )
-            if end_date is None:
-                end_date = str(utcnow_naive() + datetime.timedelta(days=1)).replace(
-                    "T", ""
-                )
+                night_offset = 0
             else:
-                end_date = Time(end_date, format="jd").iso
+                night_offset = raw_night_offset
+
+            start_date, end_date, extended_to_next_night = default_plan_window(
+                telescope, now=now, night_offset=night_offset
+            )
+            night_suffix = f"-N{night_offset}" if night_offset > 0 else ""
 
             payload = {
                 **gcn_observation_plan["payload"],
                 "start_date": start_date,
                 "end_date": end_date,
-                "queue_name": f"{allocation.instrument.name}-{start_date}-{ii}",
+                "queue_name": (
+                    f"{allocation.instrument.name}-{start_date}{night_suffix}-{ii}"
+                ),
             }
             if "default" in gcn_observation_plan:
                 payload["default"] = gcn_observation_plan["default"]

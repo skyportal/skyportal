@@ -322,6 +322,115 @@ def test_the_sky_map_keeps_only_the_requested_region():
     assert away["PROB"].sum() > 0
 
 
+def test_restrict_skymap_applies_max_dec_and_max_area():
+    from pathlib import Path
+
+    import numpy as np
+    from astropy.coordinates import ICRS
+    from astropy_healpix import HEALPix
+    from ligo.skymap.bayestar import rasterize
+    from ligo.skymap.io import read_sky_map
+
+    skymap = read_sky_map(
+        str(Path(__file__).parents[1] / "data" / "bayestar.fits.gz"), moc=True
+    )
+    hpx = HEALPix(64, order="nested", frame=ICRS())
+    coords = hpx.healpix_to_skycoord(np.arange(hpx.npix))
+    pixel_area_deg2 = hpx.pixel_area.to_value(u.deg**2)
+
+    capped = rasterize(
+        m4opt_plan.restrict_skymap(skymap, 64, max_dec=30.0, max_area=100.0),
+        hpx.level,
+    )
+    prob = np.asarray(capped["PROB"])
+    assert prob[coords.dec.deg > 30.0].sum() == 0
+    kept = prob > 0
+    assert kept.sum() * pixel_area_deg2 <= 100.0 + 1e-9
+    assert kept.sum() > 0
+
+    # Verify the kept pixels are the highest-probability ones under Dec <= 30°.
+    unrestricted = np.asarray(rasterize(skymap, hpx.level)["PROB"])
+    dropped_in_dec = (~kept) & (coords.dec.deg <= 30.0) & (unrestricted > 0)
+    if dropped_in_dec.any():
+        assert prob[kept].min() >= unrestricted[dropped_in_dec].max()
+
+
+@pytest.mark.parametrize("applied", [True, False])
+def test_remote_worker_applies_rubin_night1_settings(monkeypatch, applied):
+    import base64
+    from io import StringIO
+    from unittest.mock import Mock
+
+    import requests
+
+    _remote_worker(monkeypatch, 200, "")
+    monkeypatch.setattr(m4opt_plan, "restrict_skymap", lambda skymap, *a, **k: skymap)
+    table = schedule(
+        [("observe", 10.0, -20.0, 30.0)], bandpasses=["lsstg"], field_ids=[12]
+    )
+    stream = StringIO()
+    table.write(stream, format="ascii.ecsv")
+    response_data = {"schedule": base64.b64encode(stream.getvalue().encode()).decode()}
+    if applied:
+        response_data["applied_settings"] = [
+            "fields",
+            "max_area_deg2",
+            "max_dec_deg",
+            "maximum_airmass",
+        ]
+    response = Mock()
+    response.json.return_value = response_data
+    post = Mock(return_value=response)
+    monkeypatch.setattr(requests, "post", post)
+
+    event = Time("2026-01-01T00:00:00")
+    kwargs = {
+        "start_time": event,
+        "end_time": event + 6 * u.hour,
+        "event_time": event,
+        "bandpasses": ["lsstg", "lsstr", "lssti"],
+        "visits": 3,
+        "exposure_time": 30,
+        "cadence_seconds": 1800,
+        "maximum_airmass": 2.0,
+        "max_dec": 30.0,
+        "max_area": 1500.0,
+        "fields": [field(1, 10.0, -20.0, field_id=12)],
+    }
+    if applied:
+        result = m4opt_plan.run_m4opt(object(), "rubin", **kwargs)
+        assert list(result["field_id"]) == [12]
+    else:
+        with pytest.raises(m4opt_plan.M4OPTError, match="did not apply"):
+            m4opt_plan.run_m4opt(object(), "rubin", **kwargs)
+
+    sent = post.call_args.kwargs["json"]
+    assert sent["mission"] == "rubin"
+    assert sent["maximum_airmass"] == 2.0
+    assert sent["max_dec_deg"] == 30.0
+    assert sent["cadence_seconds"] == 1800.0
+    assert sent["max_area_deg2"] == 1500.0
+    assert sent["fields"] == [[12, 10.0, -20.0]]
+
+
+def test_rubin_rejects_ztf_only_field_settings(monkeypatch):
+    monkeypatch.setattr(
+        m4opt_plan,
+        "_config",
+        lambda: {"deployment": "remote", "endpoint": "http://worker:8080"},
+    )
+    event = Time("2026-01-01T00:00:00")
+    with pytest.raises(m4opt_plan.M4OPTError, match="remote ZTF worker"):
+        m4opt_plan.run_m4opt(
+            object(),
+            "rubin",
+            start_time=event,
+            end_time=event + 1 * u.hour,
+            event_time=event,
+            allowed_field_ids=[1],
+        )
+
+
 # --- generate_m4opt_plan: the driver that writes the plan --------------------
 
 
@@ -426,6 +535,31 @@ def test_driver_forwards_airmass_and_fields_with_references(planning, monkeypatc
 
     assert runner.call_args.kwargs["maximum_airmass"] == 2.0
     assert runner.call_args.kwargs["allowed_field_ids"] == [selected.field_id]
+
+
+def test_driver_forwards_cadence_max_dec_and_max_area(planning, monkeypatch):
+    from unittest.mock import Mock
+
+    planning.request.payload.update(
+        minimum_time_difference=30.0,
+        max_dec=30.0,
+        max_area=1500.0,
+        maximum_airmass=2.0,
+    )
+    monkeypatch.setattr(m4opt_plan, "mission_for", lambda name: "rubin")
+    monkeypatch.setattr(m4opt_plan, "_config", lambda: {"deployment": "remote"})
+    runner = Mock(return_value=planning.table)
+    monkeypatch.setattr(m4opt_plan, "run_m4opt", runner)
+
+    m4opt_plan.generate_m4opt_plan(
+        planning.session, [planning.plan], [planning.request]
+    )
+
+    assert runner.call_args.kwargs["cadence_seconds"] == 1800.0
+    assert runner.call_args.kwargs["max_dec"] == 30.0
+    assert runner.call_args.kwargs["max_area"] == 1500.0
+    assert runner.call_args.kwargs["maximum_airmass"] == 2.0
+    assert runner.call_args.kwargs["allowed_field_ids"] is None
 
 
 def test_an_unmapped_instrument_fails_the_request(planning, monkeypatch):
@@ -553,3 +687,80 @@ def test_a_window_that_schedules_nothing_blames_the_field_of_regard(monkeypatch)
     _empty_worker(monkeypatch)
     with pytest.raises(m4opt_plan.M4OPTError, match="field of regard"):
         _run(max_fields=4)
+
+
+def test_default_plan_window_steps_across_nights():
+    from datetime import datetime
+
+    from skyportal.handlers.api.gcn import default_plan_window
+
+    sunrises = [
+        Time("2026-09-05 11:00:00", format="iso", scale="utc"),
+        Time("2026-09-06 11:00:00", format="iso", scale="utc"),
+        Time("2026-09-07 11:00:00", format="iso", scale="utc"),
+        Time("2026-09-08 11:00:00", format="iso", scale="utc"),
+    ]
+
+    class FakeTelescope:
+        def __init__(self, twilight_lead_hours=1.0):
+            self.twilight_lead_hours = twilight_lead_hours
+
+        def next_sunrise(self, time=None):
+            t = Time.now() if time is None else time
+            for sr in sunrises:
+                if sr.jd > t.jd:
+                    return sr
+            return None
+
+        def next_twilight_morning_nautical(self, time=None):
+            sr = self.next_sunrise(time=time)
+            return (
+                None
+                if sr is None
+                else Time(sr.jd - self.twilight_lead_hours / 24, format="jd")
+            )
+
+    now = datetime(2026, 9, 5, 2, 0, 0)
+    tel = FakeTelescope()
+
+    start0, end0, ext0 = default_plan_window(tel, now=now, night_offset=0)
+    assert start0 == "2026-09-05 02:00:00"
+    assert end0 == sunrises[0].iso
+    assert not ext0
+
+    start1, end1, ext1 = default_plan_window(tel, now=now, night_offset=1)
+    assert start1 == sunrises[0].iso
+    assert end1 == sunrises[1].iso
+    assert not ext1
+
+    start2, end2, _ = default_plan_window(tel, now=now, night_offset=2)
+    assert start2 == sunrises[1].iso
+    assert end2 == sunrises[2].iso
+
+    # Near morning twilight (< 1 hr left), Night 0 extends to sunrise[1], so Night 1
+    # must step from sunrise[1] to sunrise[2] rather than duplicating Night 0.
+    late_now = datetime(2026, 9, 5, 9, 30, 0)
+    _, late_end0, late_ext0 = default_plan_window(tel, now=late_now, night_offset=0)
+    assert late_ext0
+    assert late_end0 == sunrises[1].iso
+    late_start1, late_end1, late_ext1 = default_plan_window(
+        tel, now=late_now, night_offset=1
+    )
+    assert late_ext1
+    assert late_start1 == sunrises[1].iso
+    assert late_end1 == sunrises[2].iso
+
+    # Space / polar telescope fallback (no sunrise): shift by whole days.
+    space_tel = SimpleNamespace(
+        next_sunrise=lambda time=None: None,
+        next_twilight_morning_nautical=lambda time=None: None,
+    )
+    s_start, s_end, s_ext = default_plan_window(space_tel, now=now, night_offset=3)
+    assert s_start == "2026-09-08 02:00:00"
+    assert s_end == "2026-09-09 02:00:00"
+    assert not s_ext
+
+    with pytest.raises(ValueError, match="non-negative integer"):
+        default_plan_window(tel, now=now, night_offset=-1)
+    with pytest.raises(ValueError, match="non-negative integer"):
+        default_plan_window(tel, now=now, night_offset=True)
