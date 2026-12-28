@@ -322,6 +322,24 @@ def event_matches(filter_, event, localization):
     return True
 
 
+_GRACEID_RE = re.compile(r"^(?:M?S)\d{6}[a-z]+$")
+
+
+def _event_graceid(event):
+    """Extract an LVK GraceDB ID from ``event.aliases`` or ``event.trigger_id``
+    without triggering a lazy load of ``event.gcn_notices``."""
+    for alias in getattr(event, "aliases", None) or ():
+        if not isinstance(alias, str) or "#" not in alias:
+            continue
+        prefix, value = alias.split("#", 1)
+        if prefix.upper() in ("IGWN", "LVC", "LVK", "GRACEDB") and value:
+            return value
+    trigger_id = getattr(event, "trigger_id", None)
+    if isinstance(trigger_id, str) and _GRACEID_RE.match(trigger_id):
+        return trigger_id
+    return None
+
+
 def filter_survey(filter_):
     """Survey a filter covers, from its stream's collection (ZTF_alerts -> ZTF)."""
     collection = ((filter_.stream.altdata or {}) if filter_.stream else {}).get(
@@ -870,20 +888,34 @@ async def process_event_filter(
         state.status = "skipped"
         state.last_queried = utcnow_naive()
         return 0
-    if cone is not None and cone[2] > float(conf(config, "max_radius_deg")):
+    max_radius = min(
+        float(conf(config, "max_radius_deg")),
+        filter_.broker.broker_class.max_cone_radius_deg,
+    )
+    if cone is not None and cone[2] > max_radius:
         cone = None
     # A localization no single cone bounds usefully is searched as its own
-    # region instead. Only the pipeline path can carry one, so a provider
-    # without filter support still has nothing to query with.
+    # region instead: Mongo brokers (BOOM) take a MOC stage in their pipeline,
+    # and brokers implementing ``query_skymap`` (e.g. Fink) accept the
+    # localization skymap directly.
+    implements = filter_.broker.broker_class.implements()
     moc = None
-    supports_moc = (
-        filter_.broker.broker_class.implements().get("filter_pipeline") == "mongo"
-    )
-    if cone is None and supports_moc:
+    supports_moc = implements.get("filter_pipeline") == "mongo"
+    supports_skymap = bool(implements.get("query_skymap"))
+    if cone is None and (supports_moc or supports_skymap):
         await load_skymap(session, localization)
-        moc = localization_moc(localization, credible_level=level)
+        if supports_moc:
+            moc = localization_moc(localization, credible_level=level)
 
-    if cone is None and moc is None:
+    use_skymap = (
+        cone is None
+        and moc is None
+        and supports_skymap
+        and localization.uniq is not None
+        and len(localization.uniq) > 0
+    )
+
+    if cone is None and moc is None and not use_skymap:
         state.status = "skipped"
         state.last_queried = utcnow_naive()
         return 0
@@ -937,7 +969,6 @@ async def process_event_filter(
     # so they already hold that stream.
     permissions = survey_permissions([filter_.stream] if filter_.stream else [])
 
-    implements = broker.broker_class.implements()
     detection = None if archival else association_detection(filter_)
     reuse_associations = detection is not None
     associations = {}
@@ -1048,6 +1079,40 @@ async def process_event_filter(
             f"{filter_.name} via {broker.name}: {len(alerts)} alert(s) for "
             f"{event.dateobs} using {cuts_source}"
         )
+    elif use_skymap:
+        try:
+            alerts = (
+                broker.broker_class.query_skymap(
+                    broker,
+                    session,
+                    localization,
+                    credible_level=min(level / 100.0, 1.0),
+                    jd_start=jd_start,
+                    jd_end=min(jd_end, float(Time.now().jd)),
+                    event_jd=event_jd,
+                    graceid=_event_graceid(event),
+                    survey=survey,
+                    permissions=permissions,
+                    is_rock=False,
+                )
+                or []
+            )
+        except NotImplementedError as e:
+            log(f"{filter_.name} via {broker.name}: skipping {event.dateobs}: {e}")
+            state.status = "skipped"
+            state.last_queried = utcnow_naive()
+            return 0
+        max_alerts = int(conf(config, "max_alerts"))
+        if len(alerts) > max_alerts:
+            log(
+                f"{filter_.name} via {broker.name}: keeping {max_alerts} of "
+                f"{len(alerts)} alerts for {event.dateobs}"
+            )
+            alerts = sorted(
+                alerts,
+                key=lambda alert: alert_jd(alert) or 0.0,
+                reverse=str(conf(config, "sort_order")) != "Ascending",
+            )[:max_alerts]
     else:
         # Fallback for providers with no filter support: an unfiltered positional
         # query. Correct, but noisier -- nothing rejects artifacts or asteroids.
@@ -1650,8 +1715,11 @@ async def run_cycle(config=None, user_id=1):
                 problem = "no broker set on the filter"
             elif not f.broker.active:
                 problem = f"broker {f.broker.name} is not active"
-            elif not f.broker.broker_class.implements().get("query_alerts"):
-                problem = f"broker {f.broker.name} does not implement query_alerts"
+            elif not (
+                f.broker.broker_class.implements().get("query_alerts")
+                or f.broker.broker_class.implements().get("query_skymap")
+            ):
+                problem = f"broker {f.broker.name} does not implement query_alerts or query_skymap"
             elif filter_survey(f) is None:
                 problem = (
                     "its stream names no survey "

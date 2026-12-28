@@ -1058,13 +1058,15 @@ def get_skymap_properties(localization):
     tags_list = []
     try:
         result = ligo.skymap.postprocess.crossmatch(
-            sky_map, contours=(0.9,), areas=(500,)
+            sky_map, contours=(0.5, 0.9), areas=(500,)
         )
     except Exception:
         return properties_dict, tags_list
-    area = result.contour_areas[0]
+    area_50, area = result.contour_areas
     prob = result.area_probs[0]
 
+    if not np.isnan(area_50):
+        properties_dict["area_50"] = area_50
     if not np.isnan(area):
         properties_dict["area_90"] = area
         thresholds = [200, 500, 1000]
