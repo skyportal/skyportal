@@ -18,6 +18,7 @@ from skyportal.models import (
     FacilityTransactionRequest,
     FollowupRequest,
 )
+from skyportal.utils.http import redact_text
 from skyportal.utils.naive_datetime import utcnow_naive
 
 env, cfg = load_env()
@@ -133,14 +134,13 @@ def service():
                     altdata = followup_request.allocation.altdata
 
                     if instrument.name == "ATLAS":
-                        from skyportal.facility_apis.atlas import commit_photometry
+                        from skyportal.facility_apis.atlas import (
+                            commit_photometry,
+                            queue_request_args,
+                        )
 
                         response = request_session.request(
-                            req.method,
-                            req.endpoint,
-                            json=req.data,
-                            params=req.params,
-                            headers=req.headers,
+                            **queue_request_args(req, altdata)
                         )
 
                         if response.status_code == 200:
@@ -201,19 +201,15 @@ def service():
                             record_status(session, req, followup_request, status)
 
                     elif instrument.name == "ZTF":
-                        from skyportal.facility_apis.ztf import commit_photometry
+                        from skyportal.facility_apis.ztf import (
+                            commit_photometry,
+                            queue_request_args,
+                        )
 
                         keys = ["ra", "dec", "jdstart", "jdend"]
 
                         response = request_session.request(
-                            req.method,
-                            req.endpoint,
-                            json=req.data,
-                            params=req.params,
-                            headers=req.headers,
-                            auth=HTTPBasicAuth(
-                                altdata["ipac_http_user"], altdata["ipac_http_password"]
-                            ),
+                            **queue_request_args(req, altdata)
                         )
 
                         if "Zero records returned" in str(response.text):
@@ -370,7 +366,10 @@ def service():
                         log(f"Job {req.id}: API for {instrument.name} unknown")
 
                 except Exception as e:
-                    log(f"Error processing follow-up request {req_id}: {str(e)}")
+                    # Connection errors quote the URL, which can hold a login.
+                    log(
+                        f"Error processing follow-up request {req_id}: {redact_text(str(e))}"
+                    )
                     try:
                         session.rollback()
                     except Exception:

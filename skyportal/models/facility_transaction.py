@@ -6,6 +6,7 @@ from sqlalchemy.orm import relationship
 
 from baselayer.app.models import Base
 
+from ..utils.http import redact
 from ..utils.naive_datetime import utcnow_naive
 
 
@@ -60,6 +61,11 @@ class FacilityTransaction(Base):
         doc="The User who initiated the transaction.",
         foreign_keys="FacilityTransaction.initiator_id",
     )
+
+    def to_dict(self):
+        # Stored rows can predate a redaction rule, so apply the rules on the way out too.
+        data = super().to_dict()
+        return data | {k: redact(data[k]) for k in ("request", "response") if k in data}
 
 
 class FacilityTransactionRequest(Base):
@@ -142,3 +148,9 @@ class FacilityTransactionRequest(Base):
         index=True,
         doc="The status of the request.",
     )
+
+    def to_dict(self):
+        # Stored rows can hold the credentials of their facility.
+        data = super().to_dict()
+        fields = ("endpoint", "data", "params", "headers")
+        return data | {k: redact(data[k]) for k in fields if k in data}
