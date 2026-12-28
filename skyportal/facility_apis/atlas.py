@@ -72,6 +72,80 @@ class ATLASRequest:
         return target
 
 
+def _parse_forced_photometry(content, request_id):
+    """Flux-space photometry payload of an ATLAS forced photometry result file."""
+    from ..models.photometry import PHOT_ZP
+    from ..models.schema import PHOT_DETECTION_THRESHOLD
+
+    # ATLAS response looks like
+    """
+ ###MJD          m      dm   uJy   duJy F err chi/N     RA       Dec        x        y     maj  min   phi  apfit mag5sig Sky   Obs
+ 59226.235875  16.177  0.012  1228   15 c  0  54.64 342.45960  51.26340  7768.79  7767.00 2.53 2.39 -63.4 -0.375 19.58 21.54 01a59226o0051c
+ 59228.242600  16.258  0.017  1140   20 c  0   7.87 342.45960  51.26340  2179.59  9252.78 3.41 3.09 -51.0 -0.396 19.28 21.28 02a59228o0102c
+ 59228.246262  16.582  0.021   846   18 c  0  28.37 342.45960  51.26340  2162.23  9213.32 3.53 3.25 -52.3 -0.366 19.14 21.26 02a59228o0110c
+ 59228.252679  16.451  0.019   954   18 c  0  13.76 342.45960  51.26340  2218.02  9291.76 3.34 3.03 -49.8 -0.389 19.17 21.24 02a59228o0124c
+ 59228.265532  17.223  0.049   469   23 c  0   3.90 342.45960  51.26340  2237.25  9167.94 4.31 3.88 -43.7 -0.473 18.95 21.20 02a59228o0152c
+     """
+
+    try:
+        df = pd.read_csv(StringIO(content.replace("###MJD", "mjd")), sep=r"\s+")
+    except Exception as e:
+        raise ValueError(f"Format of response not understood: {e}")
+
+    columns = {
+        "mjd": "mjd",
+        "RA": "ra",
+        "Dec": "dec",
+        "uJy": "flux",
+        "duJy": "fluxerr",
+        "mag5sig": "limiting_mag",
+        "chi/N": "chi",
+        "F": "filter",
+    }
+    if not set(columns).issubset(df.columns):
+        raise ValueError("Missing expected column")
+    df = df[list(columns)].rename(columns=columns)
+
+    # ATLAS forced photometry should only report "c" or "o"; drop any
+    # other rows instead of failing the whole batch on ingestion
+    known = df["filter"].isin(["c", "o"])
+    if not known.all():
+        log(
+            f"Discarding {(~known).sum()} ATLAS forced-photometry row(s) "
+            f"for request {request_id} with unrecognized filter(s) "
+            f"{sorted(df.loc[~known, 'filter'].unique().tolist())}"
+        )
+        df = df[known].copy()
+    df["filter"] = "atlas" + df["filter"]
+
+    for name in ("flux", "fluxerr", "limiting_mag", "chi"):
+        df[name] = (
+            pd.to_numeric(df[name], errors="coerce")
+            .astype(float)
+            .replace([np.inf, -np.inf], np.nan)
+        )
+
+    # A poor PSF fit (chi/N > 10) says nothing reliable about the flux, whatever
+    # its sign. Faint or negative fluxes are real measurements.
+    measured = df["flux"].notna() & (df["fluxerr"] > 0) & ~(df["chi"] > 10)
+    df = df[measured | df["limiting_mag"].notna()].copy()
+    unmeasured = ~measured.reindex(df.index)
+    df.loc[unmeasured, "flux"] = np.nan
+    df.loc[unmeasured, "fluxerr"] = (
+        10 ** (-0.4 * (df.loc[unmeasured, "limiting_mag"] - PHOT_ZP))
+        / PHOT_DETECTION_THRESHOLD
+    )
+
+    # ATLAS fluxes are in uJy
+    df["zp"] = PHOT_ZP
+    return (
+        df.drop(columns="chi")
+        .astype(object)
+        .where(lambda frame: frame.notna(), None)
+        .to_dict(orient="list")
+    )
+
+
 def commit_photometry(
     json_response,
     altdata,
@@ -123,96 +197,7 @@ def commit_photometry(
         )
         s.raise_for_status()
 
-        # ATLAS response looks like
-        """
-     ###MJD          m      dm   uJy   duJy F err chi/N     RA       Dec        x        y     maj  min   phi  apfit mag5sig Sky   Obs
-     59226.235875  16.177  0.012  1228   15 c  0  54.64 342.45960  51.26340  7768.79  7767.00 2.53 2.39 -63.4 -0.375 19.58 21.54 01a59226o0051c
-     59228.242600  16.258  0.017  1140   20 c  0   7.87 342.45960  51.26340  2179.59  9252.78 3.41 3.09 -51.0 -0.396 19.28 21.28 02a59228o0102c
-     59228.246262  16.582  0.021   846   18 c  0  28.37 342.45960  51.26340  2162.23  9213.32 3.53 3.25 -52.3 -0.366 19.14 21.26 02a59228o0110c
-     59228.252679  16.451  0.019   954   18 c  0  13.76 342.45960  51.26340  2218.02  9291.76 3.34 3.03 -49.8 -0.389 19.17 21.24 02a59228o0124c
-     59228.265532  17.223  0.049   469   23 c  0   3.90 342.45960  51.26340  2237.25  9167.94 4.31 3.88 -43.7 -0.473 18.95 21.20 02a59228o0152c
-         """
-
-        try:
-            df = pd.read_csv(StringIO(s.text.replace("###MJD", "mjd")), sep=r"\s+")
-        except Exception as e:
-            raise ValueError(f"Format of response not understood: {e.message}")
-
-        desired_columns = {
-            "mjd",
-            "RA",
-            "Dec",
-            "m",
-            "dm",
-            "mag5sig",
-            "F",
-            "chi/N",
-            "uJy",
-            "duJy",
-        }
-        if not desired_columns.issubset(set(df.columns)):
-            raise ValueError("Missing expected column")
-
-        df = df[list(desired_columns)]
-
-        df.rename(
-            columns={
-                "RA": "ra",
-                "Dec": "dec",
-                "m": "mag",
-                "dm": "magerr",
-                "mag5sig": "limiting_mag",
-                "F": "filter",
-            },
-            inplace=True,
-        )
-        cyan = df["filter"] == "c"
-        orange = df["filter"] == "o"
-
-        # ATLAS forced photometry should only report "c" or "o"; drop any
-        # other rows instead of failing the whole batch on ingestion
-        known = cyan | orange
-        if not known.all():
-            log(
-                f"Discarding {(~known).sum()} ATLAS forced-photometry row(s) "
-                f"for request {request_id} with unrecognized filter(s) "
-                f"{sorted(df.loc[~known, 'filter'].unique().tolist())}"
-            )
-            df = df[known]
-            cyan = cyan[known]
-            orange = orange[known]
-
-        # not detection if SNR < 3 or chi/N > 10, or mag > limiting_mag
-        reject = df["uJy"] / df["duJy"] < 3
-        reject |= df["chi/N"] > 10
-        reject |= df["mag"] > df["limiting_mag"]
-
-        df.loc[cyan, "filter"] = "atlasc"
-        df.loc[orange, "filter"] = "atlaso"
-        df.loc[reject, "mag"] = None
-        df.loc[reject, "magerr"] = None
-
-        iszero = df["duJy"] == 0.0
-        df.loc[iszero, "mag"] = None
-        df.loc[iszero, "magerr"] = None
-
-        isnan = np.isnan(df["uJy"])
-        df.loc[isnan, "mag"] = None
-        df.loc[isnan, "magerr"] = None
-
-        df = df.replace({np.nan: None})
-
-        drop_columns = list(
-            set(df.columns.values)
-            - {"mjd", "ra", "dec", "mag", "magerr", "limiting_mag", "filter"}
-        )
-
-        df.drop(
-            columns=drop_columns,
-            inplace=True,
-        )
-        df["magsys"] = "ab"
-        df["origin"] = "fp"
+        photometry = _parse_forced_photometry(s.text, request_id)
 
         # data is visible to the group attached to the allocation
         # as well as to any of the allocation's default share groups
@@ -229,14 +214,16 @@ def commit_photometry(
                     )
                 )
             ),
-            **df.to_dict(orient="list"),
+            "magsys": "ab",
+            "origin": "fp",
+            **photometry,
         }
 
         import asyncio
 
         from skyportal.handlers.api.photometry import commit_external_photometry
 
-        if len(df.index) > 0:
+        if photometry["mjd"]:
             # add_external_photometry is async; bridge to it from this sync
             # facility worker. The request's obj is already saved, so the
             # bridge's separate session sees it.
@@ -246,6 +233,10 @@ def commit_photometry(
                     user_id,
                     duplicates=duplicates,
                     refresh=True,
+                    update_flux=True,
+                    # Stored points whose flux came from ATLAS's rounded
+                    # magnitudes differ from uJy and duJy by up to one sigma.
+                    flux_tolerance=1.0,
                 )
             )
             if ids is None:
