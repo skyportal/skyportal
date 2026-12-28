@@ -80,7 +80,7 @@ def test_sed_tab(page, super_admin_user, public_source, far_infrared_photometry)
     pacs, alma = far_infrared_photometry["PACS"], far_infrared_photometry["ALMA"]
     page.goto(f"/become_user/{super_admin_user.id}")
     page.goto(f"/source/{public_source.id}")
-    page.get_by_role("tab", name="SED").click()
+    page.locator("#photometry-container").get_by_role("tab", name="SED").click()
     expect(page.locator(SED_PLOT)).to_be_visible()
 
     # The two epochs of a band are averaged; the faint 160 µm flux is a limit.

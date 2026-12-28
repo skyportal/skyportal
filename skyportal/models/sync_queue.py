@@ -39,7 +39,7 @@ class SyncQueue(Base):
         doc="Record kind: one of SYNC_QUEUE_KINDS (aligned with marker kinds).",
     )
     local_id = sa.Column(
-        sa.Integer,
+        sa.BigInteger,
         nullable=False,
         doc="Owner-side primary key of the record to send.",
     )

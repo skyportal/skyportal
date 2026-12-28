@@ -1719,6 +1719,98 @@ async def post_gcn_event_comment(handler, args):
     return await handler.api("POST", f"/api/gcn_event/{dateobs}/comments", body=args)
 
 
+@tool(
+    "get_gcn_counterparts",
+    "List counterpart associations (pending, confirmed, or rejected) linked to a GCN event.",
+    {
+        "dateobs": _prop("string", "The event's dateobs (ISO timestamp)."),
+        "source_id": _prop(
+            "string", "Optional object ID to filter to a single counterpart."
+        ),
+    },
+    required=("dateobs",),
+)
+async def get_gcn_counterparts(handler, args):
+    dateobs = args["dateobs"]
+    source_id = args.get("source_id")
+    path = (
+        f"/api/sources_in_gcn/{dateobs}/{quote(str(source_id), safe='')}"
+        if source_id
+        else f"/api/sources_in_gcn/{dateobs}"
+    )
+    return await handler.api("GET", path)
+
+
+@tool(
+    "set_gcn_counterpart_status",
+    "Confirm, reject, or mark pending a candidate counterpart on a GCN event. "
+    "Confirming a counterpart can automatically halt active wide-field search/triage "
+    "campaigns and launch confirmed-counterpart characterization campaigns.",
+    {
+        "dateobs": _prop("string", "The event's dateobs (ISO timestamp)."),
+        "source_id": _prop("string", "The object ID of the counterpart candidate."),
+        "status": _prop(
+            "string",
+            "Association status to set.",
+            enum=["confirmed", "rejected", "pending"],
+        ),
+        "localization_name": _prop(
+            "string",
+            "Optional localization name; defaults to the event's most recent localization when creating a new association.",
+        ),
+        "explanation": _prop(
+            "string",
+            "Short scientific justification (e.g. 'Spectroscopically confirmed kilonova in GCN 45123').",
+        ),
+        "notes": _prop("string", "Optional additional notes."),
+    },
+    required=("dateobs", "source_id", "status"),
+    writes=True,
+)
+async def set_gcn_counterpart_status(handler, args):
+    dateobs = args["dateobs"]
+    source_id = str(args["source_id"]).strip()
+    status = args["status"]
+    explanation = args.get("explanation")
+    notes = args.get("notes")
+    encoded_source = quote(source_id, safe="")
+
+    existing = await handler.api(
+        "GET", f"/api/sources_in_gcn/{dateobs}/{encoded_source}"
+    )
+    if existing:
+        patch_body = {"status": status}
+        if explanation is not None:
+            patch_body["explanation"] = explanation
+        if notes is not None:
+            patch_body["notes"] = notes
+        return await handler.api(
+            "PATCH", f"/api/sources_in_gcn/{dateobs}/{encoded_source}", body=patch_body
+        )
+
+    loc_name = args.get("localization_name")
+    if not loc_name:
+        event = await handler.api("GET", f"/api/gcn_event/{dateobs}")
+        locs = (event or {}).get("localizations") or []
+        if not locs:
+            raise ValueError(f"No localization found for GCN event {dateobs}")
+        loc_name = locs[0]["localization_name"]
+
+    post_body = {
+        "source_id": source_id,
+        "localization_name": loc_name,
+        "localization_cumprob": 0.95,
+        "start_date": dateobs,
+        "end_date": dateobs,
+        "status": status,
+    }
+    if explanation is not None:
+        post_body["explanation"] = explanation
+    if notes is not None:
+        post_body["notes"] = notes
+    return await handler.api("POST", f"/api/sources_in_gcn/{dateobs}", body=post_body)
+
+
 def _compact_publication_response(data: dict) -> dict:
     """Trim large LaTeX/bundle fields so MCP draft-iteration replies stay concise."""
     if not isinstance(data, dict):
@@ -2477,11 +2569,16 @@ async def list_brokers(handler, args):
 
 @tool(
     "get_broker_alerts",
-    "Alerts from a broker, by object, by position, or one by candid. Returns "
-    "each alert trimmed to its photometry and vetting fields; pass full=true "
-    "for whole packets, which are large. Bound a positional search in time "
-    "with jd_start and jd_end, otherwise it returns every alert ever recorded "
-    "at that position. Use convert_time to turn a date into a JD.",
+    "Alerts from a broker, by object, by position, one by candid, or inside a "
+    "GCN event's skymap via dateobs (for brokers listing query_skymap in "
+    "list_brokers, such as BOOM, Fink, Babamul, and ANTARES). Returns each "
+    "alert trimmed to its photometry and vetting fields; pass full=true for "
+    "whole packets, which are large. Bound a positional or skymap search in "
+    "time with jd_start and jd_end, otherwise a positional search returns "
+    "every alert ever recorded at that position and a skymap search covers 1 "
+    "day before to 6 days after the event. A skymap search applies no quality "
+    "cut and can be incomplete: BOOM returns only the 100 newest alerts. Use "
+    "convert_time to turn a date into a JD.",
     {
         "broker_id": _prop("integer", "Broker ID, from list_brokers."),
         "object_id": _prop(
@@ -2498,9 +2595,23 @@ async def list_brokers(handler, args):
         "radius_units": _prop(
             "string", "Units of radius: deg, arcmin or arcsec (default arcsec)."
         ),
+        "dateobs": _prop(
+            "string",
+            "GCN event dateobs (e.g. 2026-12-26T12:00:00) to search inside its "
+            "localization skymap on a broker supporting query_skymap.",
+        ),
+        "localization_name": _prop(
+            "string",
+            "Specific localization name for dateobs; defaults to the newest.",
+        ),
+        "credible_level": _prop(
+            "number",
+            "Credible region for skymap search: fraction in (0, 1] or "
+            "percentage in (1, 100] (default 0.9).",
+        ),
         "jd_start": _prop("number", "Earliest alert JD."),
         "jd_end": _prop("number", "Latest alert JD."),
-        "survey": _prop("string", "Survey to query, e.g. ZTF."),
+        "survey": _prop("string", "Survey to query, e.g. ZTF or LSST."),
         "full": _prop(
             "boolean",
             "Return whole alert packets instead of the trimmed fields.",
@@ -2519,7 +2630,7 @@ async def get_broker_alerts(handler, args):
         args.setdefault("objectId", object_id)
     if not args:
         raise ToolError(
-            "Give object_id, candid, or ra/dec/radius to search for alerts."
+            "Give object_id, candid, dateobs, or ra/dec/radius to search for alerts."
         )
 
     path = f"/api/brokers/{int(broker_id)}/alerts"

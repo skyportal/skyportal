@@ -741,13 +741,33 @@ OUTAGE_MESSAGES = (
 )
 
 
-def _default_analysis_rerun_blocked(analysis_service_id, obj_id):
+def _default_analysis_rerun_blocked(analysis_service_id, obj_id, parameters=None):
     message = func.coalesce(ObjAnalysis.status_message, "")
+    fit = {
+        key: value
+        for key, value in (parameters or {}).items()
+        if not key.startswith("request_")
+        and key
+        not in (
+            "min_detections",
+            "min_detections_per_filter",
+            "require_redshift",
+            "singularity_image",
+        )
+    }
+    same_fit = (
+        sa.cast(ObjAnalysis.analysis_parameters, psql.JSONB).contains(fit)
+        if fit
+        else sa.true()
+    )
     # Ignored after a day only, so an ongoing outage is not retried every sweep.
-    counted = or_(
-        ObjAnalysis.status != "failure",
-        ObjAnalysis.created_at > utcnow_naive() - timedelta(days=1),
-        sa.and_(*(~message.ilike(f"%{text}%") for text in OUTAGE_MESSAGES)),
+    counted = sa.and_(
+        same_fit,
+        or_(
+            ObjAnalysis.status != "failure",
+            ObjAnalysis.created_at > utcnow_naive() - timedelta(days=1),
+            sa.and_(*(~message.ilike(f"%{text}%") for text in OUTAGE_MESSAGES)),
+        ),
     )
 
     def attempt(column, n):

@@ -217,9 +217,10 @@ app:
     # Without a time limit the solver runs essentially forever on these models.
     timelimit: 300
     subprocess_timeout: 3600
-    # Only used for missions with no sky grid identifiers of their own (UVEX,
-    # ULTRASAT), where a pointing has to be matched on position instead. ZTF
-    # and Rubin report their own field ids and join exactly.
+    # Only used when M4OPT schedules on a grid it generates itself (UVEX,
+    # ULTRASAT, and Rubin on a local deployment), where a pointing has to be
+    # matched on position instead. ZTF, and Rubin on a remote worker, are
+    # scheduled on the instrument's own fields and join exactly.
     match_separation_deg: 1.0
     extra_args: []
 
@@ -276,8 +277,8 @@ app:
 
   spherex_endpoint: https://tda.astro.columbia.edu:8080
 
-  # PS1 cutout service used to scrape the public thumbnail link for an Obj.
-  # Set to an empty string to skip the HTTP call and use the
+  # PS1 cutout service used for the thumbnail of an Obj when CDS has none.
+  # Set to an empty string to skip both HTTP calls and use the
   # "currently_unavailable.png" placeholder (useful in tests).
   ps1_cutout_url: http://ps1images.stsci.edu/cgi-bin/ps1cutouts
   skymapper_cutout_url: https://api.skymapper.nci.org.au/public/siap/dr4/query
@@ -488,6 +489,8 @@ app:
       component: analysis/AnalysisRequestPage
     - path: "/observation_plan_requests"
       component: observation_plan/ObservationPlanRequestPage
+    - path: "/campaigns"
+      component: gcn/CampaignsPage
     - path: "/recurring_apis"
       component: RecurringAPIPage
     - path: "/assistant_queries"
@@ -579,6 +582,10 @@ app:
         - name: Observation Plans
           icon: Assignment
           url: /observation_plan_requests
+
+        - name: Campaigns
+          icon: AltRoute
+          url: /campaigns
 
         - name: Data Requests
           icon: LockOpen

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { type ReactNode, useState } from "react";
 import CircularProgress from "@mui/material/CircularProgress";
 
 import { makeStyles } from "tss-react/mui";
@@ -17,6 +17,7 @@ import utc from "dayjs/plugin/utc";
 import relativeTime from "dayjs/plugin/relativeTime";
 
 import StyledDataGrid, { DataGridToolbar } from "../StyledDataGrid";
+import CollapseToggle from "../analysis/CollapseToggle";
 import EmptyText from "../EmptyText";
 import { flattenAnnotationData } from "../candidate/annotationValue";
 import { getAnnotationValueString } from "../candidate/ScanningPageCandidateAnnotations";
@@ -50,11 +51,40 @@ const renderSpectrumDate = (observed_at: any) => {
   return "";
 };
 
+interface AnnotationsToolbarProps {
+  title: string;
+  open: boolean;
+  onToggle: () => void;
+  onExpand?: () => void;
+}
+
+const AnnotationsToolbar = ({
+  title,
+  open,
+  onToggle,
+  onExpand,
+}: AnnotationsToolbarProps) => (
+  <DataGridToolbar
+    title={title}
+    open={open}
+    onToggle={onToggle}
+    quickFilterTestId="annotations-quick-filter"
+  >
+    {onExpand && (
+      <IconButton name="expand_annotations" onClick={onExpand}>
+        <OpenInFullIcon />
+      </IconButton>
+    )}
+  </DataGridToolbar>
+);
+
 interface AnnotationsTableProps {
   annotations: any[];
   spectrumAnnotations?: any[];
   canExpand?: boolean;
   title?: string;
+  defaultOpen?: boolean;
+  children?: ReactNode;
 }
 
 const AnnotationsTable = ({
@@ -62,11 +92,14 @@ const AnnotationsTable = ({
   spectrumAnnotations = [],
   canExpand = true,
   title = "",
+  defaultOpen = true,
+  children,
 }: AnnotationsTableProps) => {
   const { classes } = useStyles();
   const [deleteSourceAnnotation] = useDeleteSourceAnnotationMutation();
   const [deleteSpectrumAnnotation] = useDeleteSpectrumAnnotationMutation();
 
+  const [open, setOpen] = useState(defaultOpen);
   const [openAnnotations, setOpenAnnotations] = useState(false);
   const [isRemoving, setIsRemoving] = useState<any>(null);
   const handleDelete = async (
@@ -101,29 +134,6 @@ const AnnotationsTable = ({
   const handleClose = () => {
     setOpenAnnotations(false);
   };
-
-  // Stable identity: a remounted toolbar broke tests (StaleElementReferenceException).
-  const CustomToolbar = useMemo(
-    () =>
-      function AnnotationsTableToolbar() {
-        return (
-          <DataGridToolbar
-            title={title}
-            quickFilterTestId="annotations-quick-filter"
-          >
-            {canExpand && (
-              <IconButton
-                name="expand_annotations"
-                onClick={() => setOpenAnnotations(true)}
-              >
-                <OpenInFullIcon />
-              </IconButton>
-            )}
-          </DataGridToolbar>
-        );
-      },
-    [canExpand, title],
-  );
 
   // `annotations` is frozen RTK Query data: build a new array, `.push` throws.
   const allAnnotations = [...(annotations ?? []), ...spectrumAnnotations];
@@ -254,10 +264,33 @@ const AnnotationsTable = ({
 
   if (tableData.length === 0 && canExpand) {
     return (
-      <Box sx={{ px: 2, pt: 2 }}>
-        {title && <Typography sx={{ fontSize: "1.25rem" }}>{title}</Typography>}
-        <EmptyText sx={{ py: 3 }}>No annotation yet.</EmptyText>
-      </Box>
+      <>
+        {title && (
+          <Typography
+            onClick={() => setOpen(!open)}
+            sx={{
+              px: 2,
+              fontSize: "1.25rem",
+              lineHeight: "52px",
+              cursor: "pointer",
+              userSelect: "none",
+            }}
+          >
+            {title}
+            <CollapseToggle
+              open={open}
+              onToggle={() => setOpen(!open)}
+              label="table"
+            />
+          </Typography>
+        )}
+        {open && (
+          <>
+            <EmptyText sx={{ py: 3 }}>No annotation yet.</EmptyText>
+            {children}
+          </>
+        )}
+      </>
     );
   }
 
@@ -272,10 +305,20 @@ const AnnotationsTable = ({
             pagination: { paginationModel: { pageSize: canExpand ? 5 : 25 } },
           }}
           pageSizeOptions={[5, 25, 50, 100]}
-          slots={{ toolbar: CustomToolbar }}
+          slots={{ toolbar: AnnotationsToolbar }}
+          slotProps={{
+            toolbar: {
+              title,
+              open,
+              onToggle: () => setOpen(!open),
+              onExpand: canExpand ? () => setOpenAnnotations(true) : undefined,
+            },
+          }}
           showToolbar
+          collapsed={!open}
         />
       </Box>
+      {open && children}
       <div>
         {openAnnotations && (
           <Dialog

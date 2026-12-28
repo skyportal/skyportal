@@ -157,10 +157,10 @@ def test_observationplan_request(
 
     time.sleep(30)
 
-    expect(
-        page.locator(f"//*[@data-testid='{instrument_name}-requests-header']").first
-    ).to_be_visible()
-    page.locator(f"//*[@data-testid='{instrument_name}-requests-header']").first.click()
+    requests_table = page.get_by_test_id(
+        f"{instrument_name}_observationplanRequestsTable"
+    )
+    requests_table.get_by_role("button", name="Expand table").click()
     # starts collapsed; a real click in the grid can lose the toggle in Firefox
     page.locator(
         f'//div[contains(@data-testid, "{instrument_name}_observationplanRequestsTable")]//*[contains(@class, "collapsed-icon")]'
@@ -185,9 +185,7 @@ def test_observationplan_request(
     assert status == 200
     (request,) = data["data"]["requests"]
     observation_plan_request_id = request["id"]
-    download_button = page.get_by_test_id(
-        f"{instrument_name}_observationplanRequestsTable"
-    ).get_by_role("button", name="Download", exact=True)
+    download_button = requests_table.get_by_role("button", name="Download", exact=True)
     # Firefox can lose pointer clicks when the virtualized grid moves focus.
     expect(download_button).to_be_visible()
     download_button.dispatch_event("click")
@@ -212,9 +210,7 @@ def test_observationplan_request(
         f'//button[contains(@data-testid, "deleteRequest_{observation_plan_request_id}")]'
     ).first.click()
 
-    expect(
-        page.locator(f"//*[@data-testid='{instrument_name}-requests-header']").first
-    ).to_be_hidden()
+    expect(requests_table).to_be_hidden()
 
     remove_telescope_and_instrument(telescope_id, instrument_id, super_admin_token)
 

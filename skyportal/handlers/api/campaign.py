@@ -20,6 +20,7 @@ from ...models import (
     CampaignPlan,
     CampaignPlanSubscription,
     CampaignStep,
+    CampaignStepFollowup,
     DefaultObservationPlanRequest,
     EventObservationPlan,
     Filter,
@@ -382,35 +383,62 @@ def serialize_data_product(product, is_public=False):
 
 class CampaignHandler(BaseHandler):
     @auth_or_token
-    async def get(self, event_id: int):
+    async def get(self, event_id: int | None = None):
         """
         ---
-        summary: List coordinated campaigns for an event
+        summary: List coordinated observing campaigns
+        description: List visible coordinated observing campaigns across all events or for a specific GCN event
         tags:
           - gcn events
+        parameters:
+          - in: query
+            name: state
+            nullable: true
+            schema:
+              type: string
+            description: Optional campaign state filter (e.g. pending, active, closed, stopped)
+          - in: query
+            name: trigger_type
+            nullable: true
+            schema:
+              type: string
+            description: Optional trigger type filter (e.g. gw, neutrino, grb, galactic_sn)
         responses:
           200:
             description: Visible campaigns and their facility steps
         """
+        state_filter = self.get_query_argument("state", None)
+        trigger_type_filter = self.get_query_argument("trigger_type", None)
         async with self.AsyncSession() as session:
-            result = await session.scalars(
-                Campaign.select(session.user_or_token)
-                .where(Campaign.event_id == int(event_id))
-                .options(
-                    selectinload(Campaign.event),
-                    selectinload(Campaign.plan),
-                    selectinload(Campaign.steps).selectinload(CampaignStep.request),
-                    selectinload(Campaign.steps).selectinload(
-                        CampaignStep.followup_request
-                    ),
-                    selectinload(Campaign.data_products).selectinload(
-                        CampaignDataProduct.instrument
-                    ),
-                    selectinload(Campaign.data_products).selectinload(
-                        CampaignDataProduct.step
-                    ),
-                )
+            stmt = Campaign.select(session.user_or_token).options(
+                selectinload(Campaign.event),
+                selectinload(Campaign.group),
+                selectinload(Campaign.plan),
+                selectinload(Campaign.steps).selectinload(CampaignStep.request),
+                selectinload(Campaign.steps).selectinload(
+                    CampaignStep.followup_request
+                ),
+                selectinload(Campaign.steps)
+                .selectinload(CampaignStep.followups)
+                .selectinload(CampaignStepFollowup.followup_request),
+                selectinload(Campaign.data_products).selectinload(
+                    CampaignDataProduct.instrument
+                ),
+                selectinload(Campaign.data_products).selectinload(
+                    CampaignDataProduct.step
+                ),
             )
+            if event_id is not None:
+                stmt = stmt.where(Campaign.event_id == int(event_id))
+            else:
+                stmt = stmt.order_by(
+                    Campaign.created_at.desc(), Campaign.id.desc()
+                ).limit(200)
+            if state_filter:
+                stmt = stmt.where(Campaign.state == state_filter)
+            if trigger_type_filter:
+                stmt = stmt.where(Campaign.trigger_type == trigger_type_filter)
+            result = await session.scalars(stmt)
             campaigns = result.unique().all()
             actor = session.user_or_token
             admin_groups = set()
@@ -450,9 +478,9 @@ class CampaignHandler(BaseHandler):
                     for alloc in alloc_rows
                     if alloc.instrument_id is not None
                 }
-            adoptable_by_instrument: dict[int, list[dict]] = {}
-            adoptable_followups_by_instrument: dict[int, list[dict]] = {}
-            if campaigns and admin_groups:
+            adoptable_by_instrument: dict[tuple[int, int], list[dict]] = {}
+            adoptable_followups_by_instrument: dict[tuple[int, int], list[dict]] = {}
+            if event_id is not None and campaigns and admin_groups:
                 already_linked = sa.select(CampaignStep.request_id).where(
                     CampaignStep.request_id.isnot(None)
                 )
@@ -492,7 +520,9 @@ class CampaignHandler(BaseHandler):
                     inst_id = req.allocation.instrument_id if req.allocation else None
                     if inst_id is None:
                         continue
-                    adoptable_by_instrument.setdefault(inst_id, []).append(
+                    adoptable_by_instrument.setdefault(
+                        (inst_id, req.allocation.group_id), []
+                    ).append(
                         {
                             "id": req.id,
                             "allocation_id": req.allocation_id,
@@ -523,6 +553,9 @@ class CampaignHandler(BaseHandler):
                     already_linked_fup = sa.select(
                         CampaignStep.followup_request_id
                     ).where(CampaignStep.followup_request_id.isnot(None))
+                    already_fanned_out = sa.select(
+                        CampaignStepFollowup.followup_request_id
+                    ).where(CampaignStepFollowup.followup_request_id.isnot(None))
                     event_obj_ids = sa.select(GcnEventObj.obj_id).where(
                         GcnEventObj.dateobs == event_dateobs
                     )
@@ -540,6 +573,7 @@ class CampaignHandler(BaseHandler):
                                     ),
                                     FollowupRequest.obj_id.in_(event_obj_ids),
                                     FollowupRequest.id.notin_(already_linked_fup),
+                                    FollowupRequest.id.notin_(already_fanned_out),
                                 )
                                 .options(
                                     selectinload(
@@ -567,7 +601,7 @@ class CampaignHandler(BaseHandler):
                         if inst_id is None:
                             continue
                         adoptable_followups_by_instrument.setdefault(
-                            inst_id, []
+                            (inst_id, fup.allocation.group_id), []
                         ).append(
                             {
                                 "id": fup.id,
@@ -603,8 +637,26 @@ class CampaignHandler(BaseHandler):
                 data=[
                     {
                         **campaign.to_dict(),
+                        "group_name": (
+                            campaign.group.name
+                            if campaign.group is not None
+                            else f"Group {campaign.group_id}"
+                        ),
+                        "event_dateobs": (
+                            campaign.event.dateobs.isoformat()
+                            if campaign.event is not None
+                            else None
+                        ),
+                        "event_aliases": (
+                            list(campaign.event.aliases or [])
+                            if campaign.event is not None
+                            else []
+                        ),
                         "plan_key": campaign.plan.plan_key,
                         "plan_version": campaign.plan.version,
+                        "decision_mode": (campaign.plan.definition or {}).get(
+                            "decision_mode", "execute"
+                        ),
                         "dry_run": is_dry_run(campaign),
                         "can_manage": campaign.group_id in admin_groups,
                         "my_notification_subscription": my_subscriptions.get(
@@ -638,7 +690,9 @@ class CampaignHandler(BaseHandler):
                                     == "observation_plan"
                                 }
                                 if inst_id is not None
-                                for item in adoptable_by_instrument.get(inst_id, [])
+                                for item in adoptable_by_instrument.get(
+                                    (inst_id, campaign.group_id), []
+                                )
                             ]
                             if campaign.group_id in admin_groups
                             else []
@@ -655,7 +709,7 @@ class CampaignHandler(BaseHandler):
                                 }
                                 if inst_id is not None
                                 for item in adoptable_followups_by_instrument.get(
-                                    inst_id, []
+                                    (inst_id, campaign.group_id), []
                                 )
                             ]
                             if campaign.group_id in admin_groups
@@ -683,6 +737,9 @@ class CampaignHandler(BaseHandler):
                                         "require_approval",
                                         "approval_timeout_minutes",
                                         "counterpart",
+                                        "max_candidates",
+                                        "candidate_ranking",
+                                        "cancel_on_confirmed_counterpart",
                                         "check_observability",
                                         "min_observed_fraction",
                                         "require_quality_check",
@@ -703,6 +760,21 @@ class CampaignHandler(BaseHandler):
                                     if step.followup_request
                                     else None
                                 ),
+                                "followups": [
+                                    {
+                                        "id": child.id,
+                                        "obj_id": child.obj_id,
+                                        "followup_request_id": child.followup_request_id,
+                                        "state": child.state,
+                                        "status": (
+                                            child.followup_request.status
+                                            if child.followup_request
+                                            else None
+                                        ),
+                                        "message": child.message,
+                                    }
+                                    for child in step.followups
+                                ],
                             }
                             for step, settings in zip(
                                 campaign.steps,
@@ -878,6 +950,11 @@ class CampaignDecisionHandler(BaseHandler):
                         status=409,
                     )
                 step_def = step_defs[step.key]
+                if step_def.max_candidates > 1:
+                    return self.error(
+                        "A step with several candidates cannot adopt an existing request",
+                        status=400,
+                    )
                 step_alloc = await session.scalar(
                     sa.select(Allocation).where(Allocation.id == step_def.allocation_id)
                 )
@@ -992,9 +1069,18 @@ class CampaignDecisionHandler(BaseHandler):
                             status=400,
                         )
                     existing_step_id = await session.scalar(
-                        sa.select(CampaignStep.id).where(
-                            CampaignStep.followup_request_id == fup_req.id
+                        sa.select(CampaignStep.id)
+                        .outerjoin(
+                            CampaignStepFollowup,
+                            CampaignStepFollowup.step_id == CampaignStep.id,
                         )
+                        .where(
+                            sa.or_(
+                                CampaignStep.followup_request_id == fup_req.id,
+                                CampaignStepFollowup.followup_request_id == fup_req.id,
+                            )
+                        )
+                        .limit(1)
                     )
                     if existing_step_id is not None:
                         return self.error(
@@ -1507,6 +1593,12 @@ class CampaignPlanSubscriptionListHandler(BaseHandler):
                     "plan_key": plan.plan_key,
                     "version": plan.version,
                     "enabled": plan.enabled,
+                    "decision_mode": (plan.definition or {}).get(
+                        "decision_mode", "execute"
+                    ),
+                    "dry_run": bool((plan.definition or {}).get("dry_run")),
+                    "step_count": len((plan.definition or {}).get("steps") or []),
+                    "criteria": (plan.definition or {}).get("criteria") or {},
                     "notify_on": subs_by_plan.get(plan.id),
                 }
                 for plan in latest_plans
@@ -1554,7 +1646,7 @@ class CampaignPlanSubscriptionHandler(BaseHandler):
                     )
                 )
             ).all()
-            counts = {"pass": 0, "fail": 0, "both": 0}
+            counts = {"pass": 0, "notify": 0, "fail": 0, "both": 0}
             mine = None
             for row in rows:
                 if row.notify_on in counts:

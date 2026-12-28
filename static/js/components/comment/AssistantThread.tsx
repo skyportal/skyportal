@@ -258,7 +258,9 @@ const AssistantThread = ({ channel, target }: AssistantThreadProps) => {
             context_id:
               target.type === "filter"
                 ? `${target.brokerId}/${target.id}`
-                : String(target.id),
+                : target.type === "gcn_event"
+                  ? target.dateobs
+                  : target.id,
           }
         : pageContext),
     })
