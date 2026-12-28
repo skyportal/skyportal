@@ -1,7 +1,8 @@
 """Nearest neighbors in a broker's embedding space, labeled from SkyPortal."""
 
 import asyncio
-from collections import Counter
+import re
+from collections import Counter, defaultdict
 
 import sqlalchemy as sa
 from tornado.ioloop import IOLoop
@@ -140,6 +141,147 @@ def class_lineages(hierarchies):
 def same_branch(a, b, lineages):
     """Whether one class is the other or one of its ancestors (Ia and Ia-91T)."""
     return a == b or a in lineages.get(b, ()) or b in lineages.get(a, ())
+
+
+_CLASS_PREFIX_RE = re.compile(r"^(?:sn|sne|type)\s+", re.IGNORECASE)
+_CLASS_SEP_RE = re.compile(r"[\s_\-]+")
+
+
+def normalize_class_key(name):
+    """Canonicalize classification spelling variants (e.g. 'SN Ia-91T' -> 'ia 91t')."""
+    text = _CLASS_PREFIX_RE.sub("", (name or "").strip())
+    text = _CLASS_SEP_RE.sub(" ", text).strip().lower()
+    if text.endswith(" like") and text != "nova like":
+        text = text[:-5].strip()
+    return text
+
+
+def normalized_class_lineages(hierarchies):
+    """Normalized ``{class_key: {ancestor_keys}}`` built on top of ``class_lineages``."""
+    raw_lineages = class_lineages(hierarchies)
+    norm_lineages = defaultdict(set)
+    for cls_name, ancestors in raw_lineages.items():
+        norm_cls = normalize_class_key(cls_name)
+        if norm_cls:
+            norm_lineages[norm_cls].update(
+                normalize_class_key(a) for a in ancestors if a
+            )
+    return norm_lineages
+
+
+async def detect_ml_disagreements(
+    session,
+    viewer,
+    obj_ids,
+    *,
+    min_probability=0.5,
+    strong_probability=0.7,
+):
+    """Find objects with >=2 high-confidence ML classifications on incompatible taxonomy branches."""
+    if not obj_ids:
+        return {}
+    rows = (
+        await session.execute(
+            Classification.select(
+                viewer,
+                columns=[
+                    Classification.obj_id,
+                    Classification.classification,
+                    Classification.probability,
+                    Classification.ml,
+                    Classification.taxonomy_id,
+                ],
+            ).where(
+                Classification.obj_id.in_(obj_ids),
+                sa.or_(
+                    sa.and_(
+                        Classification.ml.is_(True),
+                        Classification.probability >= min_probability,
+                    ),
+                    sa.and_(
+                        Classification.ml.is_(False),
+                        sa.or_(
+                            Classification.probability.is_(None),
+                            Classification.probability > 0,
+                        ),
+                    ),
+                ),
+            )
+        )
+    ).all()
+    if not rows:
+        return {}
+
+    has_human = set()
+    ml_by_obj = defaultdict(dict)
+    taxonomy_ids = set()
+    for oid, cls_name, prob, is_ml, tax_id in rows:
+        if not cls_name:
+            continue
+        if not is_ml:
+            has_human.add(oid)
+            continue
+        if prob is None or prob < min_probability:
+            continue
+        if tax_id is not None:
+            taxonomy_ids.add(tax_id)
+        norm = normalize_class_key(cls_name)
+        if not norm:
+            continue
+        prev = ml_by_obj[oid].get(norm)
+        if prev is None or float(prob) > prev[1]:
+            ml_by_obj[oid][norm] = (cls_name, float(prob))
+
+    candidate_oids = [oid for oid, calls in ml_by_obj.items() if len(calls) >= 2]
+    if not candidate_oids:
+        return {}
+
+    norm_lineages = defaultdict(set)
+    if taxonomy_ids:
+        taxonomies = (
+            await session.scalars(
+                Taxonomy.select(viewer).where(Taxonomy.id.in_(taxonomy_ids))
+            )
+        ).all()
+        norm_lineages = normalized_class_lineages(
+            [t.hierarchy for t in taxonomies if getattr(t, "hierarchy", None)]
+        )
+
+    disagreements = {}
+    for oid in candidate_oids:
+        ranked = sorted(
+            ml_by_obj[oid].items(),
+            key=lambda kv: kv[1][1],
+            reverse=True,
+        )
+        best_pair = None
+        for i in range(len(ranked)):
+            norm_a, (name_a, prob_a) = ranked[i]
+            for j in range(i + 1, len(ranked)):
+                norm_b, (name_b, prob_b) = ranked[j]
+                if not same_branch(norm_a, norm_b, norm_lineages):
+                    best_pair = ((name_a, prob_a), (name_b, prob_b))
+                    break
+            if best_pair is not None:
+                break
+        if best_pair is None:
+            continue
+        (name_a, prob_a), (name_b, prob_b) = best_pair
+        tier = (
+            "wild_1"
+            if prob_a >= strong_probability and prob_b >= strong_probability
+            else "wild_2"
+        )
+        disagreements[oid] = {
+            "classes": [name_a, name_b],
+            "scores": [
+                {"classification": name_a, "probability": round(prob_a, 2)},
+                {"classification": name_b, "probability": round(prob_b, 2)},
+            ],
+            "needs_human": oid not in has_human,
+            "tier": tier,
+        }
+    return disagreements
 
 
 async def recently_classified(session, user, since, group_ids=None, limit=500):

@@ -45,10 +45,13 @@ def _set_num_items(page, value):
 def test_news_feed_refreshes_on_logo_click(
     page, user, public_group, upload_data_token, comment_token
 ):
-    # Load the dashboard first so the news feed is fetched and cached.
+    # Load the dashboard first and wait past Main's 1500ms post-render hydrate()
+    # timer so the initial news feed is fully fetched and cached before seeding.
     page.goto(f"/become_user/{user.id}")
     page.goto("/")
     expect(page.locator('//h6[.="News feed"]').first).to_be_visible()
+    page.wait_for_timeout(1700)
+    page.wait_for_load_state("networkidle")
 
     # Create activity *after* the feed has loaded. With nothing forcing a
     # refetch, the cached feed shouldn't show it yet.
@@ -176,6 +179,30 @@ def test_news_feed_page_from_widget(
         ).first
     ).to_be_visible()
 
+    # Highlighting a source updates the weekly budget and the "Highlighted only" filter.
+    page.locator(f'//*[@data-testid="highlightButton_{obj_id_base}_0"]').first.click()
+    expect(page.locator('//*[@data-testid="highlightBudget"]')).to_contain_text(
+        "4 of 5 left this week"
+    )
+    page.locator('//*[@data-testid="highlightedOnlyCheckbox"]').click()
+    expect(
+        page.locator(
+            f'//div[@data-testid="activityPost"][.//p[contains(text(),"comment_text_1")]]'
+        ).first
+    ).to_be_hidden()
+
+    # A reaction shows as a chip that removes it when clicked.
+    page.locator(
+        f'//div[@data-testid="activityPost"][.//a[@href="/source/{obj_id_base}_0"]]'
+    ).first.get_by_role("button", name="React").click()
+    page.get_by_role("menuitem", name="Needs spectrum").click()
+    reaction = page.locator(
+        f'//*[@data-testid="reaction_telescope_{obj_id_base}_0"]'
+    ).first
+    expect(reaction).to_contain_text("Needs spectrum (1)")
+    reaction.click()
+    expect(reaction).to_be_hidden()
+
     # Switching to For you updates the URL and keeps posts visible.
     page.get_by_role("button", name="For you").click()
     page.wait_for_url("**/newsfeed?mode=for_you")
@@ -184,3 +211,9 @@ def test_news_feed_page_from_widget(
             f'//div[@data-testid="activityPost"][.//p[contains(text(),"comment_text_0")]]'
         ).first
     ).to_be_visible()
+
+    # Remove highlight to leave the shared test user's weekly budget clean.
+    page.locator(f'//*[@data-testid="highlightButton_{obj_id_base}_0"]').first.click()
+    expect(page.locator('//*[@data-testid="highlightBudget"]')).to_contain_text(
+        "5 of 5 left this week"
+    )

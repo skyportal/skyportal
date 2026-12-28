@@ -572,8 +572,7 @@ def test_two_links_same_peer_both_deliveries_land_on_one_copy(
         comment = models.DBSession().get(models.Comment, copy_id)
         group_ids = {g.id for g in comment.groups}
         assert group_ids == {partner_a.id, partner_b.id}
-        # Text comes from the original author bot only.
-        assert comment.text == "first"
+        assert comment.text == "second"
     finally:
         _cleanup(peer_id, bot1)
         _cleanup(peer_id, bot2)
@@ -695,66 +694,193 @@ def test_marker_post_body_group_ids_must_equal_bot_link_group(
         GroupFactory.teardown(partner_other.id)
 
 
-def test_non_owner_bot_cannot_change_copy_text(
+def test_copy_is_deleted_once_every_link_removed_it(
     super_admin_token,
-    super_admin_user,
     public_source,
     public_group,
     public_group2,
     public_stream,
+    lris,
 ):
-    """A second link's bot delivering the same marker may only append its own
-    link group. Any text it sends is ignored (owner-only content updates)."""
     peer_id = _plug_self(super_admin_token)
     partner_a = GroupFactory(streams=[public_stream])
     partner_b = GroupFactory(streams=[public_stream])
-    out1, out2, bot1, bot2 = _two_links_same_peer(
+    _, _, bot1, bot2 = _two_links_same_peer(
         super_admin_token,
         peer_id,
         public_group.id,
         public_group2.id,
         partner_a.id,
         partner_b.id,
+        data_types=("comments", "spectra"),
     )
+    tok1, tok2 = _bot_token(bot1), _bot_token(bot2)
+    spectrum = {
+        "obj_id": str(public_source.id),
+        "observed_at": "2020-02-06T00:00:00",
+        "instrument_id": lris.id,
+        "wavelengths": [664, 665, 666],
+        "fluxes": [234.2, 232.1, 235.3],
+        "errors": [1, 1, 1],
+        "altdata": {"quality": "limited"},
+        "external_reducer": "Ada Lovelace",
+        "sync_marker": _marker_for_bot(bot1, "spectrum", 77777),
+    }
+    edited_spectrum = {
+        "obj_id": spectrum["obj_id"],
+        "observed_at": spectrum["observed_at"],
+        "instrument_id": lris.id,
+        "wavelengths": [700, 701],
+        "fluxes": [1.5, 2.5],
+        "external_pi": "Grace Hopper",
+        "sync_marker": _marker_for_bot(bot1, "spectrum", 77777, author="renamed"),
+    }
+    comment_marker = _marker_for_bot(bot1, "comment", 77777)
 
     try:
-        tok1 = _bot_token(bot1)
-        marker = _marker_for_bot(bot1, "comment", 77777)
+        copy_ids = {}
+        for kind, path, id_key, first, edited in (
+            ("spectrum", "spectrum", "id", spectrum, edited_spectrum),
+            (
+                "comment",
+                f"sources/{public_source.id}/comments",
+                "comment_id",
+                {"text": "first", "sync_marker": comment_marker},
+                {"text": "edited", "sync_marker": comment_marker},
+            ),
+        ):
+            for body, group, token in (
+                (first, partner_a, tok1),
+                (edited, partner_b, tok2),
+            ):
+                status, data = api(
+                    "POST", path, data={**body, "group_ids": [group.id]}, token=token
+                )
+                assert status == 200, data
+                copy_id = data["data"][id_key]
+                assert copy_ids.setdefault(kind, copy_id) == copy_id
+
         status, data = api(
-            "POST",
-            f"sources/{public_source.id}/comments",
-            data={
-                "text": "owner original",
-                "group_ids": [partner_a.id],
-                "sync_marker": marker,
-            },
-            token=tok1,
+            "GET", f"spectrum/{copy_ids['spectrum']}", token=super_admin_token
         )
         assert status == 200, data
-        copy_id = data["data"]["comment_id"]
+        copy = data["data"]
+        assert copy["wavelengths"] == [700, 701]
+        assert copy["fluxes"] == [1.5, 2.5]
+        assert copy["errors"] is None
+        assert copy["altdata"] is None
+        assert copy["reducers"] == []
+        assert copy["external_pi"] == "Grace Hopper"
+        assert {g["id"] for g in copy["groups"]} == {partner_a.id, partner_b.id}
 
-        tok2 = _bot_token(bot2)
-        status, data = api(
-            "POST",
-            f"sources/{public_source.id}/comments",
-            data={
-                "text": "non-owner attempt",
-                "group_ids": [partner_b.id],
-                "sync_marker": marker,
-            },
-            token=tok2,
-        )
-        assert status == 200, data
+        for kind, model in (("spectrum", models.Spectrum), ("comment", models.Comment)):
+            path = f"sync_links/copies/{kind}/77777"
+            status, _ = api("DELETE", path, token=super_admin_token)
+            assert status == 403
 
-        models.DBSession().expire_all()
-        comment = models.DBSession().get(models.Comment, copy_id)
-        assert comment.text == "owner original"
-        assert {g.id for g in comment.groups} == {partner_a.id, partner_b.id}
+            status, data = api("DELETE", path, token=tok1)
+            assert status == 200, data
+            models.DBSession().expire_all()
+            copy = models.DBSession().get(model, copy_ids[kind])
+            assert [g.id for g in copy.groups] == [partner_b.id]
+
+            for _ in range(2):
+                status, data = api("DELETE", path, token=tok2)
+                assert status == 200, data
+            models.DBSession().expire_all()
+            assert models.DBSession().get(model, copy_ids[kind]) is None
     finally:
         _cleanup(peer_id, bot1)
         _cleanup(peer_id, bot2)
         GroupFactory.teardown(partner_a.id)
         GroupFactory.teardown(partner_b.id)
+
+
+def test_edits_and_deletions_are_queued_and_sent(
+    super_admin_token,
+    public_source,
+    public_group,
+    public_group2,
+    lris,
+    monkeypatch,
+):
+    peer_id = _plug_self(super_admin_token)
+    outgoing_id, _, bot_id = _propose_and_accept(
+        super_admin_token,
+        peer_id,
+        public_group.id,
+        public_group2.id,
+        data_types=["comments", "spectra"],
+    )
+    from services.group_sync import group_sync
+
+    init_db(**cfg["database"])
+    sent = []
+    monkeypatch.setattr(
+        group_sync, "peer_get", lambda peer, path, params, token: [{"id": 303}]
+    )
+    monkeypatch.setattr(
+        group_sync,
+        "peer_post",
+        lambda peer, path, body, token: sent.append(("POST", path, body)),
+    )
+    monkeypatch.setattr(
+        group_sync,
+        "peer_delete",
+        lambda peer, path, token: sent.append(("DELETE", path, None)),
+    )
+
+    def call(method, path, body=None):
+        status, data = api(method, path, data=body, token=super_admin_token)
+        assert status == 200, data
+        return data.get("data")
+
+    def deliver():
+        sent.clear()
+        models.DBSession().expire_all()
+        (row,) = _queue_rows_for_link(outgoing_id)
+        group_sync.DELIVERERS[row.kind](models.DBSession(), row)
+        return sent[-1]
+
+    try:
+        spectrum_id = call(
+            "POST",
+            "spectrum",
+            {
+                "obj_id": str(public_source.id),
+                "observed_at": "2020-02-07T00:00:00",
+                "instrument_id": lris.id,
+                "wavelengths": [664, 665, 666],
+                "fluxes": [234.2, 232.1, 235.3],
+                "group_ids": [public_group.id],
+            },
+        )["id"]
+        deliver()
+        call("PUT", f"spectrum/{spectrum_id}", {"altdata": {"quality": "good"}})
+        method, path, body = deliver()
+        assert (method, path) == ("POST", "/api/spectrum")
+        assert body["altdata"] == {"quality": "good"}
+        call("DELETE", f"spectrum/{spectrum_id}")
+        assert deliver()[:2] == (
+            "DELETE",
+            f"/api/sync_links/copies/spectrum/{spectrum_id}",
+        )
+
+        comments = f"sources/{public_source.id}/comments"
+        comment_id = call(
+            "POST", comments, {"text": "first", "group_ids": [public_group.id]}
+        )["comment_id"]
+        deliver()
+        call("PUT", f"{comments}/{comment_id}", {"text": "edited"})
+        method, _, body = deliver()
+        assert (method, body["text"]) == ("POST", "edited")
+        removal = ("DELETE", f"/api/sync_links/copies/comment/{comment_id}")
+        call("PUT", f"{comments}/{comment_id}", {"group_ids": [public_group2.id]})
+        assert deliver()[:2] == removal
+        call("DELETE", f"{comments}/{comment_id}")
+        assert deliver()[:2] == removal
+    finally:
+        _cleanup(peer_id, bot_id)
 
 
 def test_spectrum_is_queued_and_sent_with_the_partner_instrument(

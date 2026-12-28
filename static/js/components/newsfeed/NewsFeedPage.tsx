@@ -14,6 +14,9 @@ import SearchableSelect from "../SearchableSelect";
 import SegmentedControl from "../SegmentedControl";
 import { ACTIVITY_LABELS, ActivityFeed } from "../user/ProfileActivity";
 import { TeamBadge } from "../widget/WidgetCard";
+import { HighlightsCard, PredictionsCard, SignalChips } from "./FeedSidebar";
+import PostActions from "./PostActions";
+import useFeedSignals from "./useFeedSignals";
 import { useGetGroupsQuery } from "../../ducks/groups";
 import {
   NewsFeedMode,
@@ -27,14 +30,23 @@ const MODE_OPTIONS: readonly { value: NewsFeedMode; label: string }[] = [
   { value: "latest", label: "Latest" },
 ];
 
+const KIND_LABELS: [ActivityKind, string][] = [
+  ...ACTIVITY_LABELS,
+  ["gcn_events", "GCN events"],
+  ["gcn_extractions", "GCN circulars"],
+  ["tns_astronotes", "TNS AstroNotes"],
+];
+
 const NewsFeedPage = () => {
   const { activeTeam } = useActiveTeam();
   const [searchParams, setSearchParams] = useSearchParams();
   const mode: NewsFeedMode =
     searchParams.get("mode") === "for_you" ? "for_you" : "latest";
-  const [kind, setKind] = useState<ActivityKind | null>(null);
+  const [kinds, setKinds] = useState<ActivityKind[]>([]);
   const [collapsed, setCollapsed] = useState(false);
   const [includeBots, setIncludeBots] = useState(false);
+  const [highlightedOnly, setHighlightedOnly] = useState(false);
+  const [disagreementOnly, setDisagreementOnly] = useState(false);
   const [groupIDs, setGroupIDs] = useState<number[]>([]);
 
   const handleModeChange = (next: NewsFeedMode) => {
@@ -47,19 +59,55 @@ const NewsFeedPage = () => {
     setSearchParams(params, { replace: true });
   };
 
+  const toggleKind = (key: ActivityKind | null) => {
+    if (key === null) {
+      setKinds([]);
+    } else {
+      setKinds((prev) =>
+        prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
+      );
+    }
+  };
+
+  const { signals } = useFeedSignals();
   const groups = useGetGroupsQuery().data?.userAccessible ?? [];
   const { data, hasNextPage, fetchNextPage, isFetchingNextPage } =
     useGetNewsFeedActivityInfiniteQuery({
       mode,
-      kind,
+      kinds,
       teamID: activeTeam?.id ?? null,
       groupIDs,
       includeBots,
+      highlightedOnly,
+      disagreementOnly,
+      mutedOrigins: signals.muted_origins ?? [],
     });
+  const firstPage = data?.pages[0];
 
   const rows: { key: ActivityKind | null; label: string }[] = [
     { key: null, label: "All" },
-    ...ACTIVITY_LABELS.map(([key, label]) => ({ key, label })),
+    ...KIND_LABELS.map(([key, label]) => ({ key, label })),
+  ];
+
+  const checkboxes = [
+    {
+      label: "Highlighted only",
+      testId: "highlightedOnlyCheckbox",
+      checked: highlightedOnly,
+      onChange: setHighlightedOnly,
+    },
+    {
+      label: "Classifiers disagree",
+      testId: "disagreementOnlyCheckbox",
+      checked: disagreementOnly,
+      onChange: setDisagreementOnly,
+    },
+    {
+      label: "Include bots & automated",
+      testId: "includeBotsCheckbox",
+      checked: includeBots,
+      onChange: setIncludeBots,
+    },
   ];
 
   return (
@@ -97,97 +145,121 @@ const NewsFeedPage = () => {
           gap: 2,
         }}
       >
-        <Paper sx={{ px: 1, position: { md: "sticky" }, top: { md: 80 } }}>
-          <Box
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              px: 1,
-              mb: 0.5,
-            }}
-          >
-            <Typography variant="subtitle2">Activity</Typography>
-            <Link
-              component="button"
-              variant="caption"
-              color="textSecondary"
-              underline="hover"
-              onClick={() => setCollapsed((prev) => !prev)}
+        <Box
+          sx={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 1,
+            position: { md: "sticky" },
+            top: { md: 80 },
+          }}
+        >
+          <Paper sx={{ px: 1 }}>
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                px: 1,
+                mb: 0.5,
+              }}
             >
-              {collapsed ? "Expand all" : "Collapse all"}
-            </Link>
-          </Box>
-          {rows.map(({ key, label }) => {
-            const active = kind === key;
-            return (
-              <ButtonBase
-                key={key ?? "all"}
-                data-testid={`activityKind_${key ?? "all"}`}
-                onClick={() => setKind(key)}
-                sx={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  width: "100%",
-                  px: 1,
-                  py: 0.5,
-                  borderRadius: 1,
-                  bgcolor: active ? "action.selected" : "transparent",
-                  "&:hover": {
-                    bgcolor: active ? "action.selected" : "action.hover",
-                  },
-                }}
+              <Typography variant="subtitle2">Activity</Typography>
+              <Link
+                component="button"
+                variant="caption"
+                color="textSecondary"
+                underline="hover"
+                onClick={() => setCollapsed((prev) => !prev)}
               >
-                <Typography
-                  variant="body2"
-                  color={active ? "textPrimary" : "textSecondary"}
-                  sx={{ fontWeight: active ? 600 : 400 }}
+                {collapsed ? "Expand all" : "Collapse all"}
+              </Link>
+            </Box>
+            {rows.map(({ key, label }) => {
+              const active = key === null ? !kinds.length : kinds.includes(key);
+              return (
+                <ButtonBase
+                  key={key ?? "all"}
+                  data-testid={`activityKind_${key ?? "all"}`}
+                  onClick={() => toggleKind(key)}
+                  sx={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    width: "100%",
+                    px: 1,
+                    py: 0.5,
+                    borderRadius: 1,
+                    bgcolor: active ? "action.selected" : "transparent",
+                    "&:hover": {
+                      bgcolor: active ? "action.selected" : "action.hover",
+                    },
+                  }}
                 >
-                  {label}
-                </Typography>
-              </ButtonBase>
-            );
-          })}
-          <Divider sx={{ my: 1.5, mx: 1 }} />
-          <Box
-            sx={{
-              px: 1,
-              display: "flex",
-              flexDirection: "column",
-              gap: 1,
-            }}
-          >
-            <SearchableSelect
-              multiple
-              id="newsFeedActivityGroups"
-              label="Filter by group"
-              options={groups}
-              getOptionLabel={(group: any) => group.name}
-              isOptionEqualToValue={(a: any, b: any) => a.id === b.id}
-              value={groups.filter((group: any) => groupIDs.includes(group.id))}
-              onChange={(_e: any, selected: any[]) =>
-                setGroupIDs(selected.map((group: any) => group.id))
-              }
-              filterSelectedOptions
-            />
-            <FormControlLabel
-              sx={{ ml: -0.5 }}
-              control={
-                <Checkbox
-                  size="small"
-                  checked={includeBots}
-                  onChange={(event) => setIncludeBots(event.target.checked)}
-                  data-testid="includeBotsCheckbox"
-                />
-              }
-              label={
-                <Typography variant="body2" color="textSecondary">
-                  Include bots &amp; automated
-                </Typography>
-              }
-            />
-          </Box>
-        </Paper>
+                  <Typography
+                    variant="body2"
+                    color={active ? "textPrimary" : "textSecondary"}
+                    sx={{ fontWeight: active ? 600 : 400 }}
+                  >
+                    {label}
+                  </Typography>
+                </ButtonBase>
+              );
+            })}
+            <Divider sx={{ my: 1.5, mx: 1 }} />
+            <Box
+              sx={{
+                px: 1,
+                display: "flex",
+                flexDirection: "column",
+                gap: 1,
+              }}
+            >
+              <SearchableSelect
+                multiple
+                id="newsFeedActivityGroups"
+                label="Filter by group"
+                options={groups}
+                getOptionLabel={(group: any) => group.name}
+                isOptionEqualToValue={(a: any, b: any) => a.id === b.id}
+                value={groups.filter((group: any) =>
+                  groupIDs.includes(group.id),
+                )}
+                onChange={(_e: any, selected: any[]) =>
+                  setGroupIDs(selected.map((group: any) => group.id))
+                }
+                filterSelectedOptions
+              />
+              <Box sx={{ display: "flex", flexDirection: "column" }}>
+                {checkboxes.map(({ label, testId, checked, onChange }) => (
+                  <FormControlLabel
+                    key={testId}
+                    sx={{ ml: -0.5 }}
+                    control={
+                      <Checkbox
+                        size="small"
+                        checked={checked}
+                        onChange={(event) => onChange(event.target.checked)}
+                        data-testid={testId}
+                      />
+                    }
+                    label={
+                      <Typography variant="body2" color="textSecondary">
+                        {label}
+                      </Typography>
+                    }
+                  />
+                ))}
+              </Box>
+              <SignalChips />
+            </Box>
+          </Paper>
+          {firstPage && (
+            <>
+              <HighlightsCard page={firstPage} />
+              <PredictionsCard page={firstPage} />
+            </>
+          )}
+        </Box>
         <ActivityFeed
           pages={data?.pages}
           linkAuthor
@@ -198,6 +270,7 @@ const NewsFeedPage = () => {
           isFetchingNextPage={isFetchingNextPage}
           onFetchNextPage={() => fetchNextPage()}
           emptyMessage="No recent activity."
+          renderActions={(item, obj) => <PostActions item={item} obj={obj} />}
         />
       </Box>
     </Box>
