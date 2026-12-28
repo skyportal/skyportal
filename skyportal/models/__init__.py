@@ -64,6 +64,7 @@ from .sharing_service import *
 from .shift import *
 from .site_announcement import *
 from .source import *
+from .source_highlight import *
 from .source_interest import *
 from .source_label import *
 from .source_notification import *
@@ -83,6 +84,7 @@ from .team import *
 from .telescope import *
 from .terms_of_service import *
 from .thumbnail import *
+from .tns_astronote import *
 from .tns_retrieval_request import *
 from .topic import *
 from .track_known_object_check import *

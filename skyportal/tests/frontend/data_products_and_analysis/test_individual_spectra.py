@@ -72,8 +72,9 @@ def test_annotations(
 
     # push the little triangle to expand the table
     page.locator(
-        "//*[@data-testid='spectrum-table']//*[@id='expandable-button']/.."
-    ).first.click()
+        "//*[@data-testid='spectrum-table']"
+        f"//*[@data-id='{spectrum_id}']//*[@id='expandable-button']"
+    ).click()
     expect(page.locator(f'//div[text()="{annotation_data}"]').first).to_be_visible()
 
     # ----> now go to the source page <----
