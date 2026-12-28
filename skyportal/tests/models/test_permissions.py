@@ -309,6 +309,20 @@ def public_campaign_evaluation(public_campaign_plan, public_gcnevent):
     models.DBSession.commit()
 
 
+@pytest.fixture
+def public_campaign_step_followup(public_campaign_step, public_source):
+    step_followup = models.CampaignStepFollowup(
+        step=public_campaign_step,
+        obj_id=public_source.id,
+        state="planned",
+    )
+    models.DBSession.add(step_followup)
+    models.DBSession.commit()
+    yield step_followup
+    models.DBSession.delete(step_followup)
+    models.DBSession.commit()
+
+
 # Object fixture -> the model class it instantiates, verified at runtime rather
 # than guessed (e.g. ``public_source_object`` is a GroupObj and
 # ``public_candidate_object`` is a Candidate). Drives the coverage ratchet.
@@ -397,6 +411,7 @@ FIXTURE_MODEL = {
     "public_campaign_data_product": "CampaignDataProduct",
     "public_campaign_plan_subscription": "CampaignPlanSubscription",
     "public_campaign_evaluation": "CampaignEvaluation",
+    "public_campaign_step_followup": "CampaignStepFollowup",
     "site_announcement": "SiteAnnouncement",
     "site_announcement_email": "SiteAnnouncementEmail",
     "track_known_object_check": "TrackKnownObjectCheck",
@@ -4006,6 +4021,23 @@ CASES = [
     ("super_admin_user", "public_campaign_evaluation", "read", True),
     ("super_admin_user", "public_campaign_evaluation", "update", True),
     ("super_admin_user", "public_campaign_evaluation", "delete", True),
+    # --- CampaignStepFollowup  (public_campaign_step_followup) ---
+    ("user", "public_campaign_step_followup", "create", False),
+    ("user", "public_campaign_step_followup", "read", True),
+    ("user", "public_campaign_step_followup", "update", False),
+    ("user", "public_campaign_step_followup", "delete", False),
+    ("user_group2", "public_campaign_step_followup", "create", False),
+    ("user_group2", "public_campaign_step_followup", "read", False),
+    ("user_group2", "public_campaign_step_followup", "update", False),
+    ("user_group2", "public_campaign_step_followup", "delete", False),
+    ("group_admin_user", "public_campaign_step_followup", "create", False),
+    ("group_admin_user", "public_campaign_step_followup", "read", True),
+    ("group_admin_user", "public_campaign_step_followup", "update", True),
+    ("group_admin_user", "public_campaign_step_followup", "delete", False),
+    ("super_admin_user", "public_campaign_step_followup", "create", True),
+    ("super_admin_user", "public_campaign_step_followup", "read", True),
+    ("super_admin_user", "public_campaign_step_followup", "update", True),
+    ("super_admin_user", "public_campaign_step_followup", "delete", True),
 ]
 
 

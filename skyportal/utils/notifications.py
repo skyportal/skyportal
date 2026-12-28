@@ -543,10 +543,14 @@ def campaign_evaluation_notification_content(evaluation):
     event_label = (
         event.aliases[0] if getattr(event, "aliases", None) else None
     ) or event.dateobs.isoformat()
+    decision_mode = (getattr(plan, "definition", None) or {}).get(
+        "decision_mode", "execute"
+    )
     return {
         "plan_label": plan_label,
         "event_label": event_label,
         "outcome": evaluation.outcome,
+        "decision_mode": decision_mode,
         "failed_gates": list(evaluation.failed_gates or []),
     }
 
@@ -557,6 +561,11 @@ def campaign_evaluation_notification_text(content, escape=str, bold="*"):
     event_label = f"{bold}{escape(content['event_label'])}{bold}"
     if outcome == "pass":
         return f"Campaign trigger {bold}PASSED{bold} ({plan_label}) for {event_label}."
+    if outcome == "notify":
+        return (
+            f"Campaign trigger {bold}NOTIFY (decision requested){bold} "
+            f"({plan_label}) for {event_label}."
+        )
     reasons = content.get("failed_gates") or []
     reason_str = "; ".join(reasons) if reasons else "trigger criteria not met"
     return (
