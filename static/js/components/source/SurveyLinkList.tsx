@@ -287,10 +287,7 @@ const SurveyLinkList = ({
   return (
     <div className={styles.SurveyLinkList}>
       {solarSystem && mpcName && (
-        <SurveyLink
-          name="JPL"
-          url={sbdbUrl(mpcName.match(/^\((\w+)\)/)?.[1] ?? mpcName)}
-        />
+        <SurveyLink name="JPL" url={sbdbUrl(mpcName)} />
       )}
       {solarSystem
         ? Children.toArray(links.props.children).filter((link: any) =>

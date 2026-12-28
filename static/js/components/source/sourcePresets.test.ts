@@ -35,7 +35,7 @@ describe("sourcePresets", () => {
     expect(view.presetId).toBe("solar_system");
     expect(view.defaultPhotometryTab).toBe("solar_system");
     expect(view.hideExtragalacticHeader).toBe(true);
-    expect(view.leftOrder.slice(0, 2)).toEqual(["photometry", "cutouts"]);
+    expect(view.leftOrder.slice(0, 2)).toEqual(["cutouts", "photometry"]);
     expect(view.hidden.has("centroid")).toBe(true);
     expect(view.hidden.has("hr_diagram")).toBe(true);
     expect(view.hidden.has("gcn_notes")).toBe(true);

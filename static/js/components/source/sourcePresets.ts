@@ -121,8 +121,8 @@ export const SCIENCE_PRESETS: Record<SciencePresetId, SciencePreset> = {
     label: "Solar System",
     defaultPhotometryTab: "solar_system",
     leftOrder: [
-      "photometry",
       "cutouts",
+      "photometry",
       "epoch_astrometry",
       "followup",
       "observing_run",

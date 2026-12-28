@@ -1,4 +1,5 @@
 import { useGetGroupsQuery } from "../../ducks/groups";
+import { useGetGroupQuery } from "../../ducks/group";
 import { useState } from "react";
 import { useAppDispatch } from "../../types/hooks";
 
@@ -8,6 +9,7 @@ import SourceTable from "../source/SourceTable";
 import withRouter from "../withRouter";
 import { DownloadProgressDialog } from "../ProgressIndicators";
 import Spinner from "../Spinner";
+import SegmentedControl from "../SegmentedControl";
 
 import {
   useFetchSavedGroupSourcesQuery,
@@ -25,6 +27,14 @@ interface GroupSourcesProps {
 const GroupSources = ({ route }: GroupSourcesProps) => {
   const dispatch = useAppDispatch();
   const groups = useGetGroupsQuery().data?.userAccessible ?? [];
+  const { data: group } = useGetGroupQuery(route.id);
+  const [movingObjects, setMovingObjects] = useState(
+    () =>
+      !!group?.filters?.length &&
+      group.filters.every(
+        (f: any) => f.altdata?.sso || f.altdata?.movingObjects,
+      ),
+  );
   const [savedSourcesRowsPerPage, setSavedSourcesRowsPerPage] = useState(25);
   const [pendingSourcesRowsPerPage, setPendingSourcesRowsPerPage] =
     useState(25);
@@ -44,10 +54,14 @@ const GroupSources = ({ route }: GroupSourcesProps) => {
     numPerPage: 25,
   });
 
-  const { data: savedSourcesState } =
-    useFetchSavedGroupSourcesQuery(savedQueryParams);
-  const { data: pendingSourcesState } =
-    useFetchPendingGroupSourcesQuery(pendingQueryParams);
+  const { data: savedSourcesState } = useFetchSavedGroupSourcesQuery({
+    ...savedQueryParams,
+    movingObjects,
+  });
+  const { data: pendingSourcesState } = useFetchPendingGroupSourcesQuery({
+    ...pendingQueryParams,
+    movingObjects,
+  });
   const [fetchSavedGroupSourcesTrigger] = useLazyFetchSavedGroupSourcesQuery();
 
   if (
@@ -61,6 +75,22 @@ const GroupSources = ({ route }: GroupSourcesProps) => {
   const groupID = parseInt(route.id, 10);
 
   const groupName = groups?.filter((g: any) => g.id === groupID)[0]?.name || "";
+
+  const changeView = (moving: boolean) => {
+    setMovingObjects(moving);
+    setSavedQueryParams({
+      group_ids: [route.id],
+      pageNumber: 1,
+      numPerPage: savedSourcesRowsPerPage,
+    });
+    setPendingQueryParams({
+      group_ids: [route.id],
+      pageNumber: 1,
+      numPerPage: pendingSourcesRowsPerPage,
+    });
+    setSorting(null);
+    setFiltering(null);
+  };
 
   const handleSavedSourcesTableSorting = (sortData: any, filterData: any) => {
     setSavedQueryParams({
@@ -147,6 +177,7 @@ const GroupSources = ({ route }: GroupSourcesProps) => {
           group_ids: [route.id],
           pageNumber: i,
           numPerPage: savedSourcesState.numPerPage,
+          movingObjects,
         };
         if (sorting) {
           data.sortBy = sorting.name;
@@ -193,8 +224,21 @@ const GroupSources = ({ route }: GroupSourcesProps) => {
     <Box sx={{ display: "flex", flexDirection: "column", gap: "1rem", p: 1.5 }}>
       {!!savedSourcesState.sources && (
         <SourceTable
+          key={`saved-${movingObjects}`}
           sources={savedSourcesState.sources}
           title={`${groupName} sources`}
+          movingObjects={movingObjects}
+          toolbarLeading={
+            <SegmentedControl
+              size="small"
+              value={movingObjects}
+              onChange={changeView}
+              options={[
+                { value: false, label: "All sources" },
+                { value: true, label: "Moving objects" },
+              ]}
+            />
+          }
           sourceStatus="saved"
           groupID={groupID}
           paginateCallback={handleSavedSourcesTablePagination}
@@ -207,8 +251,10 @@ const GroupSources = ({ route }: GroupSourcesProps) => {
       )}
       {!!pendingSourcesState.sources && (
         <SourceTable
+          key={`requested-${movingObjects}`}
           sources={pendingSourcesState.sources}
           title="Requested to save"
+          movingObjects={movingObjects}
           sourceStatus="requested"
           groupID={groupID}
           paginateCallback={handlePendingSourcesTablePagination}

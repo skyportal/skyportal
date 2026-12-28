@@ -142,6 +142,8 @@ import {
   useGetBrokersQuery,
 } from "../../ducks/brokers";
 import SourceHost from "./SourceHost";
+import TrackCandidateSummary from "../moving_object/TrackCandidateSummary";
+import { surveyOf } from "../candidate/candidateSurvey";
 import { astrometryFromAnnotations } from "./epochAstrometry";
 import { readXrayDataset } from "./xrayPhotometry";
 import FieldLabel from "./FieldLabel";
@@ -393,6 +395,15 @@ const SourceContent = ({ source }: SourceContentProps) => {
   );
   const canUploadXray =
     !isReadOnly && Boolean(currentUser?.permissions?.includes("Annotate"));
+  const trackId = source.annotations?.find(
+    (annotation: any) => annotation.data?.track_id != null,
+  )?.data.track_id;
+  const trackBrokerId = source.candidates?.find(
+    (candidate: any) => candidate.filter?.broker_id != null,
+  )?.filter.broker_id;
+  const isMovingObject = Boolean(source.is_roid) || trackId != null;
+  const designation =
+    trackId ?? (source.id.startsWith("sso_") ? source.mpc_name : null);
   const view = useMemo(
     () =>
       resolveSourceView({
@@ -400,9 +411,9 @@ const SourceContent = ({ source }: SourceContentProps) => {
         urlPreset,
         uiMode,
         autoAdapt: autoAdaptSourcePreset,
-        isRoid: Boolean(source.is_roid),
+        isRoid: isMovingObject,
       }),
-    [sciencePreset, urlPreset, uiMode, autoAdaptSourcePreset, source.is_roid],
+    [sciencePreset, urlPreset, uiMode, autoAdaptSourcePreset, isMovingObject],
   );
   const isGuided = view.uiMode === "guided";
   const isExpert = view.uiMode === "expert";
@@ -417,7 +428,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
     (nextPreset: SciencePresetId) => {
       const next = new URLSearchParams(searchParams);
       next.delete("preset");
-      if (!source.is_roid || !autoAdaptSourcePreset) {
+      if (!isMovingObject || !autoAdaptSourcePreset) {
         setSciencePreset(nextPreset);
       } else if (nextPreset !== "solar_system") {
         next.set("preset", nextPreset);
@@ -426,7 +437,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
     },
     [
       setSciencePreset,
-      source.is_roid,
+      isMovingObject,
       autoAdaptSourcePreset,
       searchParams,
       setSearchParams,
@@ -1591,6 +1602,17 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   />
                 </Box>
               )}
+              {trackId != null && trackBrokerId != null && (
+                <Box sx={{ pt: 0.5 }}>
+                  <TrackCandidateSummary
+                    trackId={String(trackId)}
+                    brokerId={trackBrokerId}
+                    objId={source.id}
+                    survey={surveyOf(source)}
+                    label={<FieldLabel sx={{ mr: 0.25 }}>Track</FieldLabel>}
+                  />
+                </Box>
+              )}
               {!view.hideExtragalacticHeader &&
                 ((!isGuided && !isVariables) ||
                   source.gcn_crossmatch?.length > 0) && (
@@ -1867,16 +1889,20 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   title={`Alerts for this object in ${alertBroker.name}`}
                 >
                   <Link
-                    to={`/brokers/${alertBroker.id}?${new URLSearchParams({
-                      objectId: source.id,
-                      ...(source.ra != null && source.dec != null
-                        ? {
-                            ra: String(source.ra),
-                            dec: String(source.dec),
-                            radius: "3",
-                          }
-                        : {}),
-                    })}`}
+                    to={`/brokers/${alertBroker.id}?${new URLSearchParams(
+                      designation
+                        ? { designation: String(designation) }
+                        : {
+                            objectId: source.id,
+                            ...(source.ra != null && source.dec != null
+                              ? {
+                                  ra: String(source.ra),
+                                  dec: String(source.dec),
+                                  radius: "3",
+                                }
+                              : {}),
+                          },
+                    )}`}
                     target="_blank"
                   >
                     <Button

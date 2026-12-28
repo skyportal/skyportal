@@ -95,6 +95,7 @@ const QUERY_KEYS = [
   "minLatestMagnitude",
   "minPeakMagnitude",
   "minRedshift",
+  "movingObjects",
   "nonclassifications",
   "numPerPage",
   "numberDetections",
