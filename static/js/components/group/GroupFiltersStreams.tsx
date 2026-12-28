@@ -20,6 +20,7 @@ import Button from "../Button";
 import SearchableValueSelect from "../SearchableValueSelect";
 import ConfirmFilterDeletionDialog from "../filter/ConfirmFilterDeletionDialog";
 import NewFilterDialog from "../filter/NewFilterDialog";
+import { surveyToken } from "../filter/boom/dialog/ModuleStreams";
 import { nameLinkSx } from "../source/EditDialog";
 
 import { useAppDispatch } from "../../types/hooks";
@@ -44,7 +45,7 @@ const GroupFiltersStreams = ({
   currentUser,
   isAdmin,
 }: GroupFiltersStreamsProps) => {
-  const [filterStreamId, setFilterStreamId] = useState<number | null>(null);
+  const [filterStreamIds, setFilterStreamIds] = useState<number[] | null>(null);
   const [addStreamOpen, setAddStreamOpen] = useState(false);
   const [newStreamId, setNewStreamId] = useState<number | "">("");
   const [editingFilterId, setEditingFilterId] = useState<number | null>(null);
@@ -58,6 +59,14 @@ const GroupFiltersStreams = ({
 
   const canEdit = isAdmin(currentUser);
   const groupStreamIds = group.streams?.map((stream: any) => stream.id) ?? [];
+  const streamsBySurvey = new Map<string, any[]>();
+  group.streams?.forEach((stream: any) => {
+    const survey = surveyToken(stream.name) as string;
+    streamsBySurvey.set(survey, [
+      ...(streamsBySurvey.get(survey) ?? []),
+      stream,
+    ]);
+  });
   const refreshGroup = () =>
     dispatch(groupApi.util.invalidateTags([{ type: "Group", id: group.id }]));
 
@@ -128,19 +137,27 @@ const GroupFiltersStreams = ({
       )}
       <Box
         sx={{
-          display: "grid",
-          gridTemplateColumns:
-            "repeat(auto-fill, minmax(min(100%, 380px), 1fr))",
-          alignItems: "start",
-          gap: 1.5,
+          columnWidth: "380px",
+          columnGap: 1.5,
+          "& > *": { breakInside: "avoid", mb: 1.5 },
         }}
       >
-        {group.streams?.map((stream: any) => {
+        {[...streamsBySurvey].map(([survey, surveyStreams]) => {
+          const accessLevels = new Map<number, string[]>(
+            surveyStreams.length > 1
+              ? surveyStreams.map((stream) => [
+                  stream.id,
+                  stream.name.slice(survey.length).trim().split("+"),
+                ])
+              : [],
+          );
           const filters = (group.filters ?? [])
-            .filter((filter: any) => filter.stream_id === stream.id)
+            .filter((filter: any) =>
+              surveyStreams.some((stream) => stream.id === filter.stream_id),
+            )
             .sort((a: any, b: any) => a.name.localeCompare(b.name));
           return (
-            <Paper key={stream.id} variant="outlined">
+            <Paper key={survey} variant="outlined">
               <Box
                 sx={{
                   display: "flex",
@@ -151,21 +168,40 @@ const GroupFiltersStreams = ({
                   pr: 1,
                 }}
               >
-                <Typography
+                <Box
                   sx={{
                     flex: 1,
                     minWidth: 0,
+                    display: "flex",
+                    flexWrap: "wrap",
+                    alignItems: "baseline",
+                    columnGap: 1.5,
                     py: 0.5,
-                    fontWeight: "bold",
                     overflowWrap: "anywhere",
                   }}
                 >
-                  {stream.name}
-                </Typography>
+                  <Typography sx={{ fontWeight: "bold" }}>
+                    {accessLevels.size ? survey : surveyStreams[0].name}
+                  </Typography>
+                  {accessLevels.size > 0 && (
+                    <Typography
+                      variant="body2"
+                      sx={{ color: "text.secondary" }}
+                    >
+                      {[...new Set([...accessLevels.values()].flat())].join(
+                        ", ",
+                      )}
+                    </Typography>
+                  )}
+                </Box>
                 {canEdit && (
                   <Button
                     size="small"
-                    onClick={() => setFilterStreamId(stream.id)}
+                    onClick={() =>
+                      setFilterStreamIds(
+                        surveyStreams.map((stream) => stream.id),
+                      )
+                    }
                     sx={{ flexShrink: 0 }}
                   >
                     Add filter
@@ -195,7 +231,7 @@ const GroupFiltersStreams = ({
                     display: "flex",
                     alignItems: "center",
                     gap: 0.5,
-                    minHeight: 44,
+                    minHeight: accessLevels.size ? 61 : 44,
                     pl: 2,
                     pr: 1,
                     borderTop: 1,
@@ -257,6 +293,14 @@ const GroupFiltersStreams = ({
                         ]}
                       >
                         {filter.name}
+                        {accessLevels.has(filter.stream_id) && (
+                          <Typography
+                            variant="body2"
+                            sx={{ color: "text.secondary" }}
+                          >
+                            {accessLevels.get(filter.stream_id)?.join(", ")}
+                          </Typography>
+                        )}
                       </Box>
                       {canEdit && (
                         <>
@@ -325,12 +369,12 @@ const GroupFiltersStreams = ({
           </Button>
         </DialogActions>
       </Dialog>
-      {filterStreamId !== null && (
+      {filterStreamIds && (
         <NewFilterDialog
           open
-          onClose={() => setFilterStreamId(null)}
+          onClose={() => setFilterStreamIds(null)}
           groupId={group.id}
-          streamId={filterStreamId}
+          streamIds={filterStreamIds}
         />
       )}
       <ConfirmFilterDeletionDialog
