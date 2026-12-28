@@ -32,6 +32,13 @@ else:
 log = make_log("facility_apis/atlas")
 
 
+def photometry_origin(payload):
+    """The origin to store with the photometry of a request."""
+    from ..models.photometry import REDUCED_IMAGE_ORIGIN
+
+    return REDUCED_IMAGE_ORIGIN if payload.get("use_reduced") else "fp"
+
+
 class ATLASRequest:
     """A dictionary structure for ATLAS forced photometry requests."""
 
@@ -72,13 +79,6 @@ class ATLASRequest:
             target["use_reduced"] = True
 
         return target
-
-
-def photometry_origin(payload):
-    """The origin to store with the photometry of a request."""
-    from ..models.photometry import REDUCED_IMAGE_ORIGIN
-
-    return REDUCED_IMAGE_ORIGIN if payload.get("use_reduced") else "fp"
 
 
 def commit_photometry(
