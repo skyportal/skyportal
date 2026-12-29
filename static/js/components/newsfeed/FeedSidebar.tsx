@@ -4,6 +4,7 @@ import { Link as RouterLink } from "react-router-dom";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
 import Link from "@mui/material/Link";
+import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
 import Paper from "../Paper";
@@ -14,6 +15,7 @@ import type {
   EarlySpotterHighlight,
   NewsFeedActivity,
   NewsFeedSignals,
+  TopHighlightedSource,
 } from "../../ducks/newsFeed";
 import { useGetUserPublicProfileQuery } from "../../ducks/users";
 
@@ -49,6 +51,57 @@ const spotterUpdate = (hit: EarlySpotterHighlight) => {
   return `${hit.viewers} viewers`;
 };
 
+const HighlightRow = ({ item }: { item: TopHighlightedSource }) => {
+  if (item.kind === "astronote" && item.astronote_id) {
+    const label = item.label || `AstroNote ${item.astronote_id}`;
+    const href =
+      item.url ||
+      `https://www.wis-tns.org/astronotes/astronote/${item.astronote_id}`;
+    return (
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1, py: 0.25 }}>
+        <Tooltip title={item.title || ""}>
+          <Link
+            href={href}
+            target="_blank"
+            rel="noreferrer"
+            variant="body2"
+            noWrap
+            sx={{ minWidth: 0 }}
+          >
+            {label}
+          </Link>
+        </Tooltip>
+        <Caption>{item.count}</Caption>
+      </Box>
+    );
+  }
+  if (item.kind === "gcn" && item.dateobs) {
+    return (
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1, py: 0.25 }}>
+        <Link
+          component={RouterLink}
+          to={`/gcn_events/${item.dateobs}`}
+          variant="body2"
+          noWrap
+          sx={{ minWidth: 0 }}
+        >
+          {item.label || item.dateobs}
+        </Link>
+        <Caption>{item.count}</Caption>
+      </Box>
+    );
+  }
+  if (!item.obj_id) return null;
+  return (
+    <Row objId={item.obj_id}>
+      {item.classification && (
+        <ClassificationPill>{item.classification}</ClassificationPill>
+      )}
+      <Caption>{item.count}</Caption>
+    </Row>
+  );
+};
+
 export const HighlightsCard = ({ page }: { page: NewsFeedActivity }) => {
   const { highlight_budget, top_highlighted = [], early_spotter = [] } = page;
   return (
@@ -65,13 +118,17 @@ export const HighlightsCard = ({ page }: { page: NewsFeedActivity }) => {
           </Caption>
         )}
       </Box>
-      {top_highlighted.map((source) => (
-        <Row key={source.obj_id} objId={source.obj_id}>
-          {source.classification && (
-            <ClassificationPill>{source.classification}</ClassificationPill>
-          )}
-          <Caption>{source.count}</Caption>
-        </Row>
+      {top_highlighted.map((item) => (
+        <HighlightRow
+          key={
+            item.kind === "astronote"
+              ? `astronote-${item.astronote_id}`
+              : item.kind === "gcn"
+                ? `gcn-${item.dateobs}`
+                : `source-${item.obj_id}`
+          }
+          item={item}
+        />
       ))}
       {!top_highlighted.length && (
         <Typography variant="body2" color="textSecondary">

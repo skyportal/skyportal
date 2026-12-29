@@ -19,13 +19,18 @@ import { useGetProfileQuery } from "../../ducks/profile";
 import { useAddCommentMutation } from "../../ducks/source";
 import {
   useAddSourceReactionMutation,
+  useHighlightAstroNoteMutation,
+  useHighlightGcnEventMutation,
   useHighlightSourceMutation,
   usePlaceSourcePredictionMutation,
   useRemoveSourceReactionMutation,
+  useUnhighlightAstroNoteMutation,
+  useUnhighlightGcnEventMutation,
   useUnhighlightSourceMutation,
   useWithdrawSourcePredictionMutation,
 } from "../../ducks/newsFeed";
 import type {
+  ActivityHighlight,
   ActivityItem,
   ActivityObj,
   ActivityPrediction,
@@ -71,6 +76,36 @@ const predictionText = (prediction: ActivityPrediction) => {
   return `${total} predictions: ${shares.join(", ")}`;
 };
 
+interface HighlightActionProps {
+  highlight: ActivityHighlight | undefined;
+  testId: string;
+  onToggle: () => void;
+}
+
+const HighlightAction = ({
+  highlight,
+  testId,
+  onToggle,
+}: HighlightActionProps) => {
+  const highlighted = Boolean(highlight?.highlighted_by_me);
+  const count = highlight?.count ?? 0;
+  return (
+    <Tooltip
+      title={(highlight?.users ?? []).map((user) => userLabel(user)).join(", ")}
+    >
+      <Button
+        size="small"
+        data-testid={testId}
+        sx={{ ...actionSx, ...(highlighted && { color: "primary.main" }) }}
+        onClick={onToggle}
+      >
+        {highlighted ? "Highlighted" : "Highlight"}
+        {count > 0 && ` (${count})`}
+      </Button>
+    </Tooltip>
+  );
+};
+
 interface PostActionsProps {
   item: ActivityItem;
   obj: ActivityObj | undefined;
@@ -87,15 +122,36 @@ const PostActions = ({ item, obj }: PostActionsProps) => {
   const [addComment] = useAddCommentMutation();
   const [highlight] = useHighlightSourceMutation();
   const [unhighlight] = useUnhighlightSourceMutation();
+  const [highlightAstroNote] = useHighlightAstroNoteMutation();
+  const [unhighlightAstroNote] = useUnhighlightAstroNoteMutation();
+  const [highlightGcnEvent] = useHighlightGcnEventMutation();
+  const [unhighlightGcnEvent] = useUnhighlightGcnEventMutation();
   const [addReaction] = useAddSourceReactionMutation();
   const [removeReaction] = useRemoveSourceReactionMutation();
   const [predict] = usePlaceSourcePredictionMutation();
   const [withdrawPrediction] = useWithdrawSourcePredictionMutation();
 
   if (item.gcn) {
-    const { dateobs } = item.gcn;
+    const { dateobs, highlight: gcnHighlight } = item.gcn;
+    const gcnHighlighted = Boolean(gcnHighlight?.highlighted_by_me);
     return (
-      <Box sx={{ mt: 1, ml: -1 }}>
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 0.5,
+          mt: 1,
+          ml: -1,
+        }}
+      >
+        <HighlightAction
+          highlight={gcnHighlight}
+          testId={`highlightButton_gcn_${dateobs}`}
+          onToggle={() =>
+            (gcnHighlighted ? unhighlightGcnEvent : highlightGcnEvent)(dateobs)
+          }
+        />
         <Button
           size="small"
           sx={actionSx}
@@ -109,13 +165,42 @@ const PostActions = ({ item, obj }: PostActionsProps) => {
     );
   }
 
+  // AstroNote cards can reference multiple objects (or none); highlight the
+  // AstroNote itself rather than attaching single-source actions.
+  if (item.astronote) {
+    const { astronote_id: astronoteId, highlight: anHighlight } =
+      item.astronote;
+    const anHighlighted = Boolean(anHighlight?.highlighted_by_me);
+    return (
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 0.5,
+          mt: 1,
+          ml: -1,
+        }}
+      >
+        <HighlightAction
+          highlight={anHighlight}
+          testId={`highlightButton_astronote_${astronoteId}`}
+          onToggle={() =>
+            (anHighlighted ? unhighlightAstroNote : highlightAstroNote)(
+              astronoteId,
+            )
+          }
+        />
+      </Box>
+    );
+  }
+
   const objId = item.obj_id;
   if (!objId || !obj) return null;
 
   const { author } = item;
   const { classification, prediction, reactions } = obj;
   const highlighted = Boolean(obj.highlight?.highlighted_by_me);
-  const highlightCount = obj.highlight?.count ?? 0;
   const result = prediction && predictionText(prediction);
   const origin = item.kind === "annotations" ? item.detail : null;
 
@@ -158,21 +243,11 @@ const PostActions = ({ item, obj }: PostActionsProps) => {
           ml: -1,
         }}
       >
-        <Tooltip
-          title={(obj.highlight?.users ?? [])
-            .map((user) => userLabel(user))
-            .join(", ")}
-        >
-          <Button
-            size="small"
-            data-testid={`highlightButton_${objId}`}
-            sx={{ ...actionSx, ...(highlighted && { color: "primary.main" }) }}
-            onClick={() => (highlighted ? unhighlight : highlight)(objId)}
-          >
-            {highlighted ? "Highlighted" : "Highlight"}
-            {highlightCount > 0 && ` (${highlightCount})`}
-          </Button>
-        </Tooltip>
+        <HighlightAction
+          highlight={obj.highlight}
+          testId={`highlightButton_${objId}`}
+          onToggle={() => (highlighted ? unhighlight : highlight)(objId)}
+        />
         <Button size="small" sx={actionSx} onClick={openMenu("react")}>
           React
         </Button>

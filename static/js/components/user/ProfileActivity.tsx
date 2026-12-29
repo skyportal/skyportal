@@ -33,6 +33,7 @@ import {
   AstroNoteDetails,
   CircularLink,
   GcnDetails,
+  GcnExtractionDetails,
   gcnLabel,
 } from "../newsfeed/ExternalDetails";
 import { ClassificationPill } from "../widget/SourceList";
@@ -506,7 +507,7 @@ const PostSentence = ({ group }: { group: ActivityGroup }) => {
         >
           AstroNote {astronote.astronote_id}
         </Link>
-        {source && <> on {source}</>}
+        {source && astronote.matched_objs.length === 1 && <> on {source}</>}
       </>
     );
   }
@@ -632,10 +633,12 @@ const Post = ({
           {newest.kind === "gcn_events" && newest.gcn && (
             <GcnDetails gcn={newest.gcn} />
           )}
-          {newest.kind === "gcn_extractions" && (
-            <Typography variant="body2" sx={{ mt: 1 }}>
-              {newest.detail}
-            </Typography>
+          {newest.kind === "gcn_extractions" && newest.gcn && (
+            <GcnExtractionDetails
+              gcn={newest.gcn}
+              detail={newest.detail}
+              showBody
+            />
           )}
           {newest.astronote && (
             <AstroNoteDetails astronote={newest.astronote} showAbstract />
@@ -648,7 +651,9 @@ const Post = ({
             <Comments items={comments} />
           ) : (
             objId &&
-            obj && (
+            obj &&
+            (!newest.astronote ||
+              newest.astronote.matched_objs.length === 1) && (
               <Media
                 objId={objId}
                 obj={obj}

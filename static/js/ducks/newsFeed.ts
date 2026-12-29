@@ -26,10 +26,17 @@ export interface HighlightBudget {
 }
 
 export interface TopHighlightedSource {
-  obj_id: string;
+  kind?: "source" | "astronote" | "gcn";
+  obj_id?: string;
+  astronote_id?: string;
+  dateobs?: string;
+  label?: string;
+  title?: string | null;
+  url?: string;
+  tags?: string[];
   count: number;
   highlighted_by_me: boolean;
-  classification: string | null;
+  classification?: string | null;
 }
 
 export interface EarlySpotterHighlight {
@@ -170,6 +177,70 @@ export const newsFeedApi = skyportalApi.injectEndpoints({
       }),
       invalidatesTags: ["NewsFeed"],
     }),
+    highlightAstroNote: build.mutation<
+      {
+        astronote_id: string;
+        count: number;
+        highlighted_by_me: boolean;
+        remaining: number;
+        limit: number;
+      },
+      string
+    >({
+      query: (astronoteId) => ({
+        url: `api/astronotes/${astronoteId}/highlight`,
+        method: "POST",
+      }),
+      invalidatesTags: ["NewsFeed"],
+    }),
+    unhighlightAstroNote: build.mutation<
+      {
+        astronote_id: string;
+        count: number;
+        highlighted_by_me: boolean;
+        remaining: number;
+        limit: number;
+      },
+      string
+    >({
+      query: (astronoteId) => ({
+        url: `api/astronotes/${astronoteId}/highlight`,
+        method: "DELETE",
+      }),
+      invalidatesTags: ["NewsFeed"],
+    }),
+    highlightGcnEvent: build.mutation<
+      {
+        dateobs: string;
+        count: number;
+        highlighted_by_me: boolean;
+        remaining: number;
+        limit: number;
+      },
+      string
+    >({
+      query: (dateobs) => ({
+        url: `api/gcn_event/${encodeURIComponent(dateobs)}/highlight`,
+        method: "POST",
+      }),
+      invalidatesTags: ["NewsFeed"],
+    }),
+    unhighlightGcnEvent: build.mutation<
+      {
+        dateobs: string;
+        count: number;
+        highlighted_by_me: boolean;
+        remaining: number;
+        limit: number;
+      },
+      string
+    >({
+      query: (dateobs) => ({
+        url: `api/gcn_event/${encodeURIComponent(dateobs)}/highlight`,
+        method: "DELETE",
+      }),
+      invalidatesTags: ["NewsFeed"],
+    }),
     addSourceReaction: build.mutation<
       unknown,
       { objId: string; reaction: SourceReactionKind }
@@ -220,6 +291,10 @@ export const {
   useGetNewsFeedActivityInfiniteQuery,
   useHighlightSourceMutation,
   useUnhighlightSourceMutation,
+  useHighlightAstroNoteMutation,
+  useUnhighlightAstroNoteMutation,
+  useHighlightGcnEventMutation,
+  useUnhighlightGcnEventMutation,
   useAddSourceReactionMutation,
   useRemoveSourceReactionMutation,
   usePlaceSourcePredictionMutation,

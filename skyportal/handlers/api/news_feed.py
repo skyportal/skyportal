@@ -1,4 +1,5 @@
 import math
+import re
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
@@ -17,11 +18,14 @@ from ...models import (
     HIGHLIGHT_WINDOW_DAYS,
     Allocation,
     Annotation,
+    AstroNoteHighlight,
     Classification,
     Comment,
     FollowupRequest,
+    GcnCircular,
     GcnEvent,
     GcnEventExtraction,
+    GcnEventHighlight,
     Group,
     GroupUser,
     Instrument,
@@ -58,6 +62,8 @@ from .internal.recent_gcn_extractions import _summarize as summarize_gcn_extract
 from .internal.source_views import t_index
 from .source_highlight import (
     early_spotter_highlights,
+    highlight_summary_for_astronotes,
+    highlight_summary_for_gcns,
     highlight_summary_for_objs,
     reaction_summary_for_objs,
     top_highlighted_this_week,
@@ -210,9 +216,56 @@ def _gcn_event_payload(event):
     }
 
 
-def _gcn_extraction_payload(ext):
+def _clean_submitter(submitter):
+    if not submitter:
+        return None
+    # Strip trailing "<email@host>" so submitter lines read like AstroNote authors.
+    cleaned = re.sub(r"\s*<[^>]+>", "", str(submitter))
+    cleaned = " ".join(cleaned.split()).strip(" ,;")
+    return cleaned or None
+
+
+def _trim_circular_body(body, limit=4000):
+    if not body:
+        return None
+    # Drop leading boilerplate email header lines if present in archived circulars.
+    lines = []
+    for line in str(body).splitlines():
+        stripped = line.strip()
+        if not lines and re.match(
+            r"^(TITLE|NUMBER|SUBJECT|DATE|FROM)\s*:", stripped, re.IGNORECASE
+        ):
+            continue
+        if stripped:
+            lines.append(stripped)
+    text = " ".join(lines)
+    if not text:
+        return None
+    return text[: limit - 3] + "..." if len(text) > limit else text
+
+
+async def _load_gcn_circulars(session, viewer, extractions):
+    cids = {ext.circular_id for ext in extractions if getattr(ext, "circular_id", None)}
+    if not cids:
+        return {}
+    rows = (
+        (
+            await session.scalars(
+                GcnCircular.select(viewer).where(GcnCircular.circular_id.in_(cids))
+            )
+        )
+        .unique()
+        .all()
+    )
+    return {row.circular_id: row for row in rows}
+
+
+def _gcn_extraction_payload(ext, circular=None):
     event = ext.gcnevent
     summary = summarize_gcn_extraction(ext.data or {})
+    subject = (
+        circular.subject.strip() if circular is not None and circular.subject else None
+    ) or summary.get("subject")
     return {
         "dateobs": ext.dateobs,
         "aliases": list(event.aliases or []) if event else [],
@@ -220,6 +273,9 @@ def _gcn_extraction_payload(ext):
         "summary": _trim_summary(event.summary) if event else None,
         "circular_id": ext.circular_id,
         "origin": ext.origin,
+        "subject": subject,
+        "submitter": _clean_submitter(circular.submitter) if circular else None,
+        "body": _trim_circular_body(circular.body) if circular else None,
         "extraction": summary,
     }
 
@@ -462,7 +518,14 @@ class NewsFeedHandler(BaseHandler):
                 include_ml_classifications=False,
             ):
                 newest = []
-                windows = list(FEED_WINDOWS_DAYS)
+                if feed_mode == "for_you" and model in (
+                    GcnEvent,
+                    GcnEventExtraction,
+                    TNSAstroNote,
+                ):
+                    windows = [FOR_YOU_MAX_AGE_DAYS]
+                else:
+                    windows = list(FEED_WINDOWS_DAYS)
                 while windows:
                     window_days = windows.pop(0)
                     stmt = build_newest_stmt(
@@ -473,7 +536,7 @@ class NewsFeedHandler(BaseHandler):
                     )
                     fetch_result = await session.scalars(stmt)
                     newest = fetch_result.unique().all()
-                    if len(newest) >= fetch_n:
+                    if len(newest) >= fetch_n or (feed_mode == "for_you" and newest):
                         break
                     if not newest:
                         # Nothing at all in this window, so widening by one
@@ -632,8 +695,18 @@ class NewsFeedHandler(BaseHandler):
                     )
             if "gcnExtractions" in selection:
                 gcn_extractions = await fetch_newest(GcnEventExtraction)
+                circulars_by_id = await _load_gcn_circulars(
+                    session, self.associated_user_object, gcn_extractions
+                )
+                seen_cids = set()
                 for ext in gcn_extractions:
-                    payload = _gcn_extraction_payload(ext)
+                    if ext.circular_id and ext.circular_id in seen_cids:
+                        continue
+                    if ext.circular_id:
+                        seen_cids.add(ext.circular_id)
+                    payload = _gcn_extraction_payload(
+                        ext, circulars_by_id.get(ext.circular_id)
+                    )
                     summary_text = _format_extraction_summary(payload["extraction"])
                     news_feed_items.append(
                         {
@@ -853,6 +926,7 @@ def _activity_detail(name, row, fallback):
 FOR_YOU_CANDIDATES_PER_KIND = 60
 FOR_YOU_MAX_RESULTS = 300
 FOR_YOU_HALF_LIFE_HOURS = 24.0
+FOR_YOU_MAX_AGE_DAYS = 30
 FOR_YOU_BURST_THRESHOLD = 8
 FOR_YOU_KIND_WEIGHTS = {
     "spectra": 1.6,
@@ -900,6 +974,16 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         return []
 
     candidate_obj_ids = {item["obj_id"] for _, item in ranked_items if item["obj_id"]}
+    candidate_astronote_ids = {
+        item["astronote"]["astronote_id"]
+        for _, item in ranked_items
+        if item.get("astronote")
+    }
+    candidate_gcn_dateobs = {
+        item["gcn"]["dateobs"].replace(tzinfo=None)
+        for _, item in ranked_items
+        if item.get("gcn") and isinstance(item["gcn"].get("dateobs"), datetime)
+    }
 
     favorite_objs = set()
     interest_objs = set()
@@ -909,6 +993,8 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
     my_classes = set()
     my_highlighted_objs = set()
     highlight_counts = {}
+    astronote_highlight_counts = {}
+    gcn_highlight_counts = {}
     reaction_pos_counts = defaultdict(int)
     reaction_bogus_counts = defaultdict(int)
     viewers_by_obj = {}
@@ -927,6 +1013,37 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         int(u) for u in (signals.get("followed_users") or ()) if str(u).isdigit()
     }
     watched_gcns = set(signals.get("watched_gcns") or ())
+    highlight_since = now - timedelta(days=HIGHLIGHT_WINDOW_DAYS)
+
+    if candidate_astronote_ids:
+        an_hl_rows = (
+            await session.execute(
+                sa.select(
+                    AstroNoteHighlight.astronote_id, func.count(AstroNoteHighlight.id)
+                )
+                .where(
+                    AstroNoteHighlight.astronote_id.in_(candidate_astronote_ids),
+                    AstroNoteHighlight.created_at > highlight_since,
+                    AstroNoteHighlight.created_at <= now,
+                )
+                .group_by(AstroNoteHighlight.astronote_id)
+            )
+        ).all()
+        astronote_highlight_counts = dict(an_hl_rows)
+
+    if candidate_gcn_dateobs:
+        gcn_hl_rows = (
+            await session.execute(
+                sa.select(GcnEventHighlight.dateobs, func.count(GcnEventHighlight.id))
+                .where(
+                    GcnEventHighlight.dateobs.in_(candidate_gcn_dateobs),
+                    GcnEventHighlight.created_at > highlight_since,
+                    GcnEventHighlight.created_at <= now,
+                )
+                .group_by(GcnEventHighlight.dateobs)
+            )
+        ).all()
+        gcn_highlight_counts = dict(gcn_hl_rows)
 
     if candidate_obj_ids:
         favorite_objs = set(
@@ -952,7 +1069,6 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         )
 
         # Recent highlights on candidates + caller's own highlighted sources for taste profile.
-        highlight_since = now - timedelta(days=HIGHLIGHT_WINDOW_DAYS)
         highlight_rows = (
             await session.execute(
                 sa.select(SourceHighlight.obj_id, func.count(SourceHighlight.id))
@@ -1224,11 +1340,24 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         bonus = 0.0
 
         recent_viewers = viewers_by_obj.get(obj_id, 0)
-        highlight_count = highlight_counts.get(obj_id, 0)
-        if highlight_count > 0:
+        if item.get("astronote"):
+            highlight_count = astronote_highlight_counts.get(
+                item["astronote"]["astronote_id"], 0
+            )
+            underdog = 1.0
+        elif item.get("gcn"):
+            raw_dt = item["gcn"].get("dateobs")
+            dt_key = (
+                raw_dt.replace(tzinfo=None) if isinstance(raw_dt, datetime) else None
+            )
+            highlight_count = gcn_highlight_counts.get(dt_key, 0) if dt_key else 0
+            underdog = 1.0
+        else:
+            highlight_count = highlight_counts.get(obj_id, 0)
             # Underdog multiplier: overlooked sources with few views get an
             # extra lift when someone spends a weekly highlight on them.
             underdog = 1.5 if recent_viewers <= 3 else 1.0
+        if highlight_count > 0:
             highlight_boost = 3.5 * math.log1p(highlight_count) * underdog
             bonus += highlight_boost
             noun = "person" if highlight_count == 1 else "people"
@@ -1367,7 +1496,7 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
                 reasons.append((0.5, f"ML models disagree: {pair_label}"))
 
         age_hours = max((now - created_at).total_seconds() / 3600.0, 0.0)
-        decay = max(2.0 ** (-age_hours / FOR_YOU_HALF_LIFE_HOURS), 0.05)
+        decay = 2.0 ** (-age_hours / FOR_YOU_HALF_LIFE_HOURS)
         self_factor = 0.6 if (author_id == me.id and not gcn) else 1.0
         muted_author_factor = (
             0.35 if (author_id is not None and author_id in muted_authors) else 1.0
@@ -1388,12 +1517,13 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         scored.append((base_score, key, {**item, "reason": top_reason}))
 
     # Greedy diversity rerank: penalize repeated sources/GCN events strongly and cap
-    # per-author dominance both globally and within the recent 5-card window.
+    # per-author (and per-external-stream) dominance both globally and within the
+    # recent 5-card window.
     remaining = list(scored)
     selected = []
     entity_counts = defaultdict(int)
-    author_counts = defaultdict(int)
-    recent_authors = []
+    actor_counts = defaultdict(int)
+    recent_actors = []
     target = min(len(remaining), max_select, FOR_YOU_MAX_RESULTS)
     while len(selected) < target:
         best_idx = 0
@@ -1403,6 +1533,13 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
             astronote = item.get("astronote")
             entity_key = (
                 item["obj_id"]
+                or (
+                    f"gcn_circular:{gcn['circular_id']}"
+                    if item["kind"] == "gcn_extractions"
+                    and gcn
+                    and gcn.get("circular_id")
+                    else None
+                )
                 or (f"gcn:{gcn['dateobs']}" if gcn and gcn.get("dateobs") else None)
                 or (
                     f"astronote:{astronote['astronote_id']}"
@@ -1410,19 +1547,20 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
                     else None
                 )
             )
-            author_id = (
-                item["author"]["id"]
-                if item["author"] and not gcn and not astronote
-                else None
-            )
+            if item["author"] and not gcn and not astronote:
+                actor_key = ("user", item["author"]["id"])
+            elif item["kind"] in EXTERNAL_KINDS:
+                actor_key = ("kind", item["kind"])
+            else:
+                actor_key = None
             entity_penalty = 0.2 ** entity_counts[entity_key] if entity_key else 1.0
-            author_penalty = (
-                (0.65 ** author_counts[author_id])
-                * (0.6 ** recent_authors.count(author_id))
-                if author_id is not None
+            actor_penalty = (
+                (0.65 ** actor_counts[actor_key])
+                * (0.6 ** recent_actors.count(actor_key))
+                if actor_key is not None
                 else 1.0
             )
-            rank = (base_score * entity_penalty * author_penalty, key)
+            rank = (base_score * entity_penalty * actor_penalty, key)
             if best_rank is None or rank > best_rank:
                 best_rank = rank
                 best_idx = idx
@@ -1432,6 +1570,13 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         chosen_an = chosen.get("astronote")
         chosen_entity = (
             chosen["obj_id"]
+            or (
+                f"gcn_circular:{chosen_gcn['circular_id']}"
+                if chosen["kind"] == "gcn_extractions"
+                and chosen_gcn
+                and chosen_gcn.get("circular_id")
+                else None
+            )
             or (
                 f"gcn:{chosen_gcn['dateobs']}"
                 if chosen_gcn and chosen_gcn.get("dateobs")
@@ -1446,11 +1591,16 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         if chosen_entity:
             entity_counts[chosen_entity] += 1
         if chosen["author"] and not chosen_gcn and not chosen_an:
-            uid = chosen["author"]["id"]
-            author_counts[uid] += 1
-            recent_authors.append(uid)
-            if len(recent_authors) > 5:
-                recent_authors.pop(0)
+            chosen_actor = ("user", chosen["author"]["id"])
+        elif chosen["kind"] in EXTERNAL_KINDS:
+            chosen_actor = ("kind", chosen["kind"])
+        else:
+            chosen_actor = None
+        if chosen_actor is not None:
+            actor_counts[chosen_actor] += 1
+            recent_actors.append(chosen_actor)
+            if len(recent_actors) > 5:
+                recent_actors.pop(0)
 
     return selected
 
@@ -1831,13 +1981,32 @@ class NewsFeedActivityHandler(BaseHandler):
                         )
 
                 if highlighted_only:
-                    stmt = stmt.where(
-                        model.obj_id.in_(
-                            sa.select(SourceHighlight.obj_id).where(
-                                SourceHighlight.created_at > highlight_filter_since
+                    if model is TNSAstroNote:
+                        stmt = stmt.where(
+                            TNSAstroNote.astronote_id.in_(
+                                sa.select(AstroNoteHighlight.astronote_id).where(
+                                    AstroNoteHighlight.created_at
+                                    > highlight_filter_since
+                                )
                             )
                         )
-                    )
+                    elif model in (GcnEvent, GcnEventExtraction):
+                        stmt = stmt.where(
+                            model.dateobs.in_(
+                                sa.select(GcnEventHighlight.dateobs).where(
+                                    GcnEventHighlight.created_at
+                                    > highlight_filter_since
+                                )
+                            )
+                        )
+                    else:
+                        stmt = stmt.where(
+                            model.obj_id.in_(
+                                sa.select(SourceHighlight.obj_id).where(
+                                    SourceHighlight.created_at > highlight_filter_since
+                                )
+                            )
+                        )
                 if hidden_objs and name not in EXTERNAL_KINDS:
                     stmt = stmt.where(model.obj_id.notin_(hidden_objs))
 
@@ -1873,18 +2042,21 @@ class NewsFeedActivityHandler(BaseHandler):
 
             ranked_items = []
             for name in kinds:
-                if (highlighted_only or disagreement_only) and name in EXTERNAL_KINDS:
+                if disagreement_only and name in EXTERNAL_KINDS:
                     continue
                 model, column, detail = NEWSFEED_ACTIVITY[name]
                 rows = []
-                windows = list(FEED_WINDOWS_DAYS)
+                if mode == "for_you" and name in EXTERNAL_KINDS:
+                    windows = [FOR_YOU_MAX_AGE_DAYS]
+                else:
+                    windows = list(FEED_WINDOWS_DAYS)
                 while windows:
                     window_days = windows.pop(0)
                     result = await session.scalars(
                         build_stmt(name, model, column, window_days)
                     )
                     rows = result.unique().all()
-                    if len(rows) >= fetch_limit:
+                    if len(rows) >= fetch_limit or (mode == "for_you" and rows):
                         break
                     if not rows:
                         windows = windows[-1:]
@@ -1894,6 +2066,12 @@ class NewsFeedActivityHandler(BaseHandler):
                     if model is TNSAstroNote
                     else {}
                 )
+                gcn_circulars = (
+                    await _load_gcn_circulars(session, viewer, rows)
+                    if model is GcnEventExtraction
+                    else {}
+                )
+                seen_circular_ids = set()
                 author_attr = ACTIVITY_AUTHORS[model]
                 for row in rows:
                     author = getattr(row, author_attr, None) if author_attr else None
@@ -1912,7 +2090,13 @@ class NewsFeedActivityHandler(BaseHandler):
                         item["gcn"] = _gcn_event_payload(row)
                         item["detail"] = _gcn_event_label(row)
                     elif model is GcnEventExtraction:
-                        gcn_payload = _gcn_extraction_payload(row)
+                        if mode == "for_you" and row.circular_id:
+                            if row.circular_id in seen_circular_ids:
+                                continue
+                            seen_circular_ids.add(row.circular_id)
+                        gcn_payload = _gcn_extraction_payload(
+                            row, gcn_circulars.get(row.circular_id)
+                        )
                         item["gcn"] = gcn_payload
                         item["detail"] = _format_extraction_summary(
                             gcn_payload["extraction"]
@@ -1969,9 +2153,25 @@ class NewsFeedActivityHandler(BaseHandler):
                 )
 
             page_obj_ids = {item["obj_id"] for item in page_items if item["obj_id"]}
+            page_astronote_ids = {
+                item["astronote"]["astronote_id"]
+                for item in page_items
+                if item.get("astronote")
+            }
+            page_gcn_dateobs = {
+                item["gcn"]["dateobs"]
+                for item in page_items
+                if item.get("gcn") and item["gcn"].get("dateobs") is not None
+            }
             objs, filter_colors = await activity_objs(session, viewer, page_obj_ids)
             highlights = await highlight_summary_for_objs(
                 session, viewer, me_id, page_obj_ids
+            )
+            astronote_highlights = await highlight_summary_for_astronotes(
+                session, viewer, me_id, page_astronote_ids
+            )
+            gcn_highlights = await highlight_summary_for_gcns(
+                session, viewer, me_id, page_gcn_dateobs
             )
             reactions = await reaction_summary_for_objs(
                 session, viewer, me_id, page_obj_ids
@@ -1982,6 +2182,20 @@ class NewsFeedActivityHandler(BaseHandler):
             for obj_id, highlight in highlights.items():
                 if obj_id in objs:
                     objs[obj_id]["highlight"] = highlight
+            for item in page_items:
+                if item.get("astronote"):
+                    an_id = item["astronote"]["astronote_id"]
+                    if an_id in astronote_highlights:
+                        item["astronote"]["highlight"] = astronote_highlights[an_id]
+                if item.get("gcn") and item["gcn"].get("dateobs") is not None:
+                    raw_dt = item["gcn"]["dateobs"]
+                    dt_key = (
+                        raw_dt.replace(tzinfo=None).isoformat()
+                        if isinstance(raw_dt, datetime)
+                        else str(raw_dt)
+                    )
+                    if dt_key in gcn_highlights:
+                        item["gcn"]["highlight"] = gcn_highlights[dt_key]
             for obj_id, react_map in reactions.items():
                 if obj_id in objs:
                     objs[obj_id]["reactions"] = react_map

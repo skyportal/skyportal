@@ -1,5 +1,5 @@
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import requests
 import sqlalchemy as sa
@@ -8,16 +8,19 @@ from tdtax import __version__, taxonomy
 from skyportal.model_util import create_token, delete_token
 from skyportal.models import (
     WEEKLY_HIGHLIGHT_BUDGET,
+    AstroNoteHighlight,
     Comment,
     DBSession,
     GcnEvent,
     GcnEventExtraction,
+    GcnEventHighlight,
     GcnTag,
     Role,
     Source,
     SourceHighlight,
     SourceReaction,
     Spectrum,
+    TNSAstroNote,
     User,
 )
 from skyportal.tests import api, cfg
@@ -893,7 +896,21 @@ def test_newsfeed_gcn_events_circex_and_widget_for_you(
     )
     DBSession().add(event)
     DBSession().flush()
+    from skyportal.models import GcnCircular
+
     DBSession().add(GcnTag(dateobs=dateobs, text="GW", sent_by_id=super_admin_user.id))
+    DBSession().add(
+        GcnCircular(
+            dateobs=dateobs,
+            circular_id=circular_id,
+            subject=f"{alias}: optical kilonova counterpart detected",
+            submitter="Jane Doe at Caltech <jdoe@caltech.edu>",
+            body=(
+                "SUBJECT: ignored header\n\n"
+                "We report rapid optical follow-up of a fading red counterpart."
+            ),
+        )
+    )
     extraction = GcnEventExtraction(
         dateobs=dateobs,
         sent_by_id=super_admin_user.id,
@@ -937,6 +954,15 @@ def test_newsfeed_gcn_events_circex_and_widget_for_you(
         )
         assert ext_items, items
         assert ext_items[0]["gcn"]["extraction"]["classification"] == "Kilonova"
+        assert (
+            ext_items[0]["gcn"]["subject"]
+            == f"{alias}: optical kilonova counterpart detected"
+        )
+        assert ext_items[0]["gcn"]["submitter"] == "Jane Doe at Caltech"
+        assert (
+            ext_items[0]["gcn"]["body"]
+            == "We report rapid optical follow-up of a fading red counterpart."
+        )
 
         # Highlight the older source and check front-page /api/newsfeed?mode=for_you.
         status, data = api(
@@ -959,6 +985,9 @@ def test_newsfeed_gcn_events_circex_and_widget_for_you(
         assert any(
             i["type"] == "gcn_extraction"
             and i.get("gcn", {}).get("circular_id") == circular_id
+            and i.get("gcn", {}).get("subject")
+            == f"{alias}: optical kilonova counterpart detected"
+            and i.get("gcn", {}).get("submitter") == "Jane Doe at Caltech"
             for i in wf_items
         )
         by_obj = {
@@ -1013,6 +1042,9 @@ def test_newsfeed_gcn_events_circex_and_widget_for_you(
             sa.delete(SourceHighlight).where(SourceHighlight.user_id == user.id)
         )
         DBSession().execute(
+            sa.delete(GcnCircular).where(GcnCircular.circular_id == circular_id)
+        )
+        DBSession().execute(
             sa.delete(GcnEventExtraction).where(GcnEventExtraction.dateobs == dateobs)
         )
         DBSession().execute(sa.delete(GcnTag).where(GcnTag.dateobs == dateobs))
@@ -1056,6 +1088,69 @@ def test_parse_tns_astronotes_index_html():
     assert note["related_tns_names"] == ["2026aoeh"]
     assert note["released_at"] == datetime(2026, 12, 19, 13, 47, 7)
     assert "fading infrared transient" in note["abstract"]
+
+    # Sidebar sections ("Most Viewed" and "Recent Released Tools") must be ignored
+    # by both the lxml parser and the stdlib HTMLParser fallback.
+    from skyportal.utils.astronotes import _TNSAstroNoteIndexFallbackParser
+
+    full_page_html = f"""
+    <div id="astronotoes-main">
+      <div id="notes-wrapper">
+        {sample_html}
+      </div>
+    </div>
+    <div id="most-viewd">
+      <div id="most-viewd-notes-wrapper">
+        <div id="note-2023-136" class="note" note-id="2023-136">
+          <img src="/logo.png" />
+          <a class="note-link" href="/astronotes/astronote/2023-136">AstroNote 2023-136</a>
+          <div class="note-title">Early multiband light curve of SN 2023ixf</div>
+          <span class="note-lastmodified">2023-05-23</span>
+        </div>
+      </div>
+    </div>
+    <div id="tech-pub">
+      <div id="tech-pub-notes-wrapper">
+        <div id="note-2026-260" class="note" note-id="2026-260">
+          <a class="note-link" href="/astronotes/astronote/2026-260">2026-260</a>
+          <div class="note-title">Automated host galaxy associations for TNS objects</div>
+          <span class="note-lastmodified">2026-08-31</span>
+        </div>
+      </div>
+    </div>
+    """
+    lxml_ids = [
+        n["astronote_id"] for n in parse_tns_astronotes_index_html(full_page_html)
+    ]
+    assert lxml_ids == ["2026-396"]
+
+    fallback = _TNSAstroNoteIndexFallbackParser("https://www.wis-tns.org")
+    fallback.feed(full_page_html)
+    assert [n["astronote_id"] for n in fallback.notes] == ["2026-396"]
+
+    # Detail page parser extracts full abstract & authors cleanly (both lxml & fallback).
+    from skyportal.utils.astronotes import (
+        _TNSAstroNoteDetailFallbackParser,
+        parse_tns_astronote_detail_html,
+    )
+
+    detail_html = """
+    <div class="note-coauthors"><span class="note-top-title">Authors: </span>Daniel Yoo (Princeton University)</div>
+    <div class="note-abstract">
+      <span class="note-top-title">Abstract: </span>
+      <div class="abstract-wraapper">All four appeared between 2026 November 6 and December 1.<br>Deeper spectroscopy is encouraged.</div>
+    </div>
+    """
+    parsed_detail = parse_tns_astronote_detail_html(detail_html)
+    assert parsed_detail["authors"] == "Daniel Yoo (Princeton University)"
+    assert parsed_detail["abstract"] == (
+        "All four appeared between 2026 November 6 and December 1. "
+        "Deeper spectroscopy is encouraged."
+    )
+    fb_detail = _TNSAstroNoteDetailFallbackParser()
+    fb_detail.feed(detail_html)
+    assert fb_detail.authors == parsed_detail["authors"]
+    assert fb_detail.abstract == parsed_detail["abstract"]
 
 
 def test_newsfeed_tns_astronotes_crosslink(
@@ -1106,6 +1201,30 @@ def test_newsfeed_tns_astronotes_crosslink(
         )
         assert count == 1
 
+        # A subsequent index poll carrying a truncated ellipsis snippet must not
+        # overwrite the fuller abstract/authors already stored.
+        upsert_tns_astronotes(
+            [
+                {
+                    "astronote_id": an_id,
+                    "url": f"https://www.wis-tns.org/astronotes/astronote/{an_id}",
+                    "title": f"AT {tns_bare}: rapid blue transient",
+                    "note_type": "Object/s-Discovery/Classification",
+                    "authors": "Test…",
+                    "abstract": "Fast optical…",
+                    "keywords": ["Transient", "Optical"],
+                    "related_tns_names": [tns_bare],
+                    "released_at": now,
+                }
+            ],
+            session=DBSession(),
+        )
+        stored = DBSession().scalar(
+            sa.select(TNSAstroNote).where(TNSAstroNote.astronote_id == an_id)
+        )
+        assert stored.abstract == "Fast optical rise detected."
+        assert stored.authors == "Test Team"
+
         # Full-page activity feed cross-links to Obj.tns_name.
         status, data = api(
             "GET",
@@ -1143,6 +1262,61 @@ def test_newsfeed_tns_astronotes_crosslink(
         assert len(widget_matches) == 1
         assert widget_matches[0]["source_id"] == obj_id
         assert widget_matches[0]["reason"] == "TNS AstroNote for a tracked source"
+
+        # A years-old AstroNote (e.g. from an earlier scrape) must not surface in For you.
+        old_an_id = f"2023-{uuid.uuid4().int % 80000 + 1000}"
+        old_ts = now - timedelta(days=365 * 3)
+        upsert_tns_astronotes(
+            [
+                {
+                    "astronote_id": old_an_id,
+                    "url": f"https://www.wis-tns.org/astronotes/astronote/{old_an_id}",
+                    "title": f"AT {tns_bare}: old sidebar note",
+                    "note_type": "Object/s-Discovery/Classification",
+                    "authors": "Old Team",
+                    "abstract": "Published years ago.",
+                    "keywords": ["Supernova"],
+                    "related_tns_names": [tns_bare],
+                    "released_at": old_ts,
+                }
+            ],
+            session=DBSession(),
+        )
+        try:
+            status, data = api(
+                "GET",
+                "newsfeed/activity",
+                token=view_only_token,
+                params={"kind": "tns_astronotes", "mode": "for_you", "limit": 50},
+            )
+            assert status == 200, data
+            seen_ids = {
+                i.get("astronote", {}).get("astronote_id")
+                for i in data["data"]["items"]
+            }
+            assert an_id in seen_ids
+            assert old_an_id not in seen_ids
+
+            status, data = api(
+                "GET",
+                "newsfeed",
+                token=view_only_token,
+                params={"numItems": 50, "mode": "for_you"},
+            )
+            assert status == 200, data
+            widget_ids = {
+                i.get("astronote", {}).get("astronote_id")
+                for i in data["data"]
+                if i["type"] == "tns_astronote"
+            }
+            assert an_id in widget_ids
+            assert old_an_id not in widget_ids
+        finally:
+            DBSession().rollback()
+            DBSession().execute(
+                sa.delete(TNSAstroNote).where(TNSAstroNote.astronote_id == old_an_id)
+            )
+            DBSession().commit()
     finally:
         DBSession().rollback()
         DBSession().execute(
@@ -1513,4 +1687,198 @@ def test_newsfeed_chocolate_bets_lifecycle(
         DBSession().execute(
             sa.delete(SourcePrediction).where(SourcePrediction.obj_id == obj_id)
         )
+        DBSession().commit()
+
+
+def test_newsfeed_astronote_and_gcn_highlights(
+    super_admin_user,
+    view_only_token,
+    public_group,
+):
+    """AstroNotes and GCN events can be highlighted directly, share the weekly
+    budget, boost in For you, filter via highlightedOnly, and appear in
+    top_highlighted with their own links."""
+    an_id = f"2026-{uuid.uuid4().int % 80000 + 10000}"
+    other_an_id = f"2026-{uuid.uuid4().int % 80000 + 10000}"
+    while other_an_id == an_id:
+        other_an_id = f"2026-{uuid.uuid4().int % 80000 + 10000}"
+    now = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
+    dateobs = now - timedelta(seconds=int(uuid.uuid4().int % 300) + 1)
+    alias = f"GRB_{uuid.uuid4().hex[:6]}"
+    an_url = f"https://www.wis-tns.org/astronotes/astronote/{an_id}"
+
+    note = TNSAstroNote(
+        astronote_id=an_id,
+        url=an_url,
+        title="First SEDM-FTW AstroNote",
+        note_type="Object/s-Discovery/Classification",
+        authors="A. Astronomer",
+        abstract="Automated classification of rapid transients.",
+        released_at=now,
+    )
+    other_note = TNSAstroNote(
+        astronote_id=other_an_id,
+        url=f"https://www.wis-tns.org/astronotes/astronote/{other_an_id}",
+        title="Un-highlighted AstroNote",
+        note_type="General",
+        authors="B. Observer",
+        abstract="Routine notice.",
+        released_at=now,
+    )
+    event = GcnEvent(
+        dateobs=dateobs,
+        sent_by_id=super_admin_user.id,
+        aliases=[alias],
+        groups=[public_group],
+    )
+    DBSession().add_all([note, other_note, event])
+    DBSession().commit()
+
+    dateobs_iso = dateobs.isoformat()
+    try:
+        # Highlight the AstroNote directly.
+        status, data = api(
+            "POST", f"astronotes/{an_id}/highlight", token=view_only_token
+        )
+        assert status == 200, data
+        assert data["data"]["astronote_id"] == an_id
+        assert data["data"]["count"] == 1
+        assert data["data"]["highlighted_by_me"] is True
+        after_an_remaining = data["data"]["remaining"]
+
+        status, data = api(
+            "GET", f"astronotes/{an_id}/highlight", token=view_only_token
+        )
+        assert status == 200, data
+        assert data["data"]["count"] == 1
+        assert data["data"]["highlighted_by_me"] is True
+        assert len(data["data"]["users"]) == 1
+
+        # Highlight the GCN event — shares the same weekly highlight budget.
+        status, data = api(
+            "POST", f"gcn_event/{dateobs_iso}/highlight", token=view_only_token
+        )
+        assert status == 200, data
+        assert data["data"]["dateobs"] == dateobs_iso
+        assert data["data"]["count"] == 1
+        assert data["data"]["highlighted_by_me"] is True
+        assert data["data"]["remaining"] == max(after_an_remaining - 1, 0)
+
+        status, data = api(
+            "GET", f"gcn_event/{dateobs_iso}/highlight", token=view_only_token
+        )
+        assert status == 200, data
+        assert data["data"]["count"] == 1
+        assert data["data"]["highlighted_by_me"] is True
+        assert len(data["data"]["users"]) == 1
+
+        # News feed activity attaches highlight payloads, boosts in For you,
+        # and lists both in top_highlighted with AstroNote/GCN metadata.
+        status, data = api(
+            "GET",
+            "newsfeed/activity",
+            token=view_only_token,
+            params={
+                "kinds": "tns_astronotes,gcn_events",
+                "mode": "for_you",
+                "limit": 50,
+            },
+        )
+        assert status == 200, data
+        payload = data["data"]
+        top = payload.get("top_highlighted") or []
+        an_top = [
+            entry
+            for entry in top
+            if entry.get("kind") == "astronote" and entry.get("astronote_id") == an_id
+        ]
+        gcn_top = [
+            entry
+            for entry in top
+            if entry.get("kind") == "gcn" and entry.get("dateobs") == dateobs_iso
+        ]
+        assert an_top and an_top[0]["url"] == an_url
+        assert an_top[0]["label"] == f"AstroNote {an_id}"
+        assert gcn_top and gcn_top[0]["label"] == alias
+
+        an_items = [
+            i
+            for i in payload["items"]
+            if i["kind"] == "tns_astronotes"
+            and i.get("astronote", {}).get("astronote_id") == an_id
+        ]
+        gcn_items = [
+            i
+            for i in payload["items"]
+            if i["kind"] == "gcn_events" and i.get("gcn", {}).get("aliases") == [alias]
+        ]
+        assert an_items
+        assert an_items[0]["astronote"]["highlight"]["count"] == 1
+        assert an_items[0]["astronote"]["highlight"]["highlighted_by_me"] is True
+        assert an_items[0]["reason"] == "Highlighted by 1 person"
+        assert gcn_items
+        assert gcn_items[0]["gcn"]["highlight"]["count"] == 1
+        assert gcn_items[0]["gcn"]["highlight"]["highlighted_by_me"] is True
+        assert gcn_items[0]["reason"] == "Highlighted by 1 person"
+
+        # highlightedOnly=true keeps the highlighted AstroNote & GCN event and
+        # excludes the un-highlighted AstroNote.
+        status, data = api(
+            "GET",
+            "newsfeed/activity",
+            token=view_only_token,
+            params={
+                "kinds": "tns_astronotes,gcn_events",
+                "highlightedOnly": "true",
+                "limit": 50,
+            },
+        )
+        assert status == 200, data
+        hl_an_ids = {
+            i["astronote"]["astronote_id"]
+            for i in data["data"]["items"]
+            if i["kind"] == "tns_astronotes"
+        }
+        hl_gcn_aliases = {
+            tuple(i["gcn"]["aliases"])
+            for i in data["data"]["items"]
+            if i["kind"] == "gcn_events"
+        }
+        assert an_id in hl_an_ids
+        assert other_an_id not in hl_an_ids
+        assert (alias,) in hl_gcn_aliases
+
+        # Removing both highlights frees both weekly slots.
+        status, data = api(
+            "DELETE", f"astronotes/{an_id}/highlight", token=view_only_token
+        )
+        assert status == 200, data
+        assert data["data"]["count"] == 0
+        assert data["data"]["highlighted_by_me"] is False
+
+        status, data = api(
+            "DELETE", f"gcn_event/{dateobs_iso}/highlight", token=view_only_token
+        )
+        assert status == 200, data
+        assert data["data"]["count"] == 0
+        assert data["data"]["highlighted_by_me"] is False
+        assert data["data"]["remaining"] == min(
+            after_an_remaining + 1, WEEKLY_HIGHLIGHT_BUDGET
+        )
+    finally:
+        DBSession().rollback()
+        DBSession().execute(
+            sa.delete(AstroNoteHighlight).where(
+                AstroNoteHighlight.astronote_id.in_([an_id, other_an_id])
+            )
+        )
+        DBSession().execute(
+            sa.delete(GcnEventHighlight).where(GcnEventHighlight.dateobs == dateobs)
+        )
+        DBSession().execute(
+            sa.delete(TNSAstroNote).where(
+                TNSAstroNote.astronote_id.in_([an_id, other_an_id])
+            )
+        )
+        DBSession().execute(sa.delete(GcnEvent).where(GcnEvent.dateobs == dateobs))
         DBSession().commit()

@@ -1,6 +1,7 @@
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
+import arrow
 import sqlalchemy as sa
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
@@ -12,13 +13,17 @@ from ...models import (
     ALLOWED_SOURCE_REACTIONS,
     HIGHLIGHT_WINDOW_DAYS,
     WEEKLY_HIGHLIGHT_BUDGET,
+    AstroNoteHighlight,
     Classification,
+    GcnEvent,
+    GcnEventHighlight,
     Obj,
     SourceHighlight,
     SourcePrediction,
     SourceReaction,
     SourceView,
     Spectrum,
+    TNSAstroNote,
     basic_user_display_info,
 )
 from ...utils.source_predictions import (
@@ -35,9 +40,25 @@ async def user_highlight_budget(session, user_id):
     )
     used = (
         await session.scalar(
-            sa.select(func.count(SourceHighlight.id)).where(
-                SourceHighlight.user_id == user_id,
-                SourceHighlight.created_at > since,
+            sa.select(
+                sa.select(func.count(SourceHighlight.id))
+                .where(
+                    SourceHighlight.user_id == user_id,
+                    SourceHighlight.created_at > since,
+                )
+                .scalar_subquery()
+                + sa.select(func.count(AstroNoteHighlight.id))
+                .where(
+                    AstroNoteHighlight.user_id == user_id,
+                    AstroNoteHighlight.created_at > since,
+                )
+                .scalar_subquery()
+                + sa.select(func.count(GcnEventHighlight.id))
+                .where(
+                    GcnEventHighlight.user_id == user_id,
+                    GcnEventHighlight.created_at > since,
+                )
+                .scalar_subquery()
             )
         )
         or 0
@@ -49,18 +70,17 @@ async def user_highlight_budget(session, user_id):
     }
 
 
-async def highlight_summary_for_objs(session, viewer, user_id, obj_ids):
-    """Per-object highlight count, caller state, and up to 3 recent highlighter avatars."""
-    if not obj_ids:
+async def _highlight_summary(session, viewer, user_id, model, key_attr, keys):
+    """Aggregate highlight count, caller state, and up to 3 recent highlighter avatars."""
+    if not keys:
         return {}
+    key_col = getattr(model, key_attr)
     rows = (
         (
             await session.scalars(
-                SourceHighlight.select(
-                    viewer, options=[selectinload(SourceHighlight.user)]
-                )
-                .where(SourceHighlight.obj_id.in_(obj_ids))
-                .order_by(SourceHighlight.created_at.desc())
+                model.select(viewer, options=[selectinload(model.user)])
+                .where(key_col.in_(keys))
+                .order_by(model.created_at.desc())
             )
         )
         .unique()
@@ -68,21 +88,58 @@ async def highlight_summary_for_objs(session, viewer, user_id, obj_ids):
     )
     counts = defaultdict(int)
     mine = set()
-    users_by_obj = defaultdict(list)
+    users_by_key = defaultdict(list)
     for row in rows:
-        counts[row.obj_id] += 1
+        key = getattr(row, key_attr)
+        counts[key] += 1
         if row.user_id == user_id:
-            mine.add(row.obj_id)
-        if row.user is not None and len(users_by_obj[row.obj_id]) < 3:
-            users_by_obj[row.obj_id].append(basic_user_display_info(row.user))
+            mine.add(key)
+        if row.user is not None and len(users_by_key[key]) < 3:
+            users_by_key[key].append(basic_user_display_info(row.user))
     return {
-        obj_id: {
-            "count": counts[obj_id],
-            "highlighted_by_me": obj_id in mine,
-            "users": users_by_obj[obj_id],
+        key: {
+            "count": counts[key],
+            "highlighted_by_me": key in mine,
+            "users": users_by_key[key],
         }
-        for obj_id in obj_ids
+        for key in keys
     }
+
+
+async def highlight_summary_for_objs(session, viewer, user_id, obj_ids):
+    """Per-object highlight count, caller state, and up to 3 recent highlighter avatars."""
+    return await _highlight_summary(
+        session, viewer, user_id, SourceHighlight, "obj_id", obj_ids
+    )
+
+
+async def highlight_summary_for_astronotes(session, viewer, user_id, astronote_ids):
+    """Per-AstroNote highlight count, caller state, and up to 3 recent highlighter avatars."""
+    return await _highlight_summary(
+        session, viewer, user_id, AstroNoteHighlight, "astronote_id", astronote_ids
+    )
+
+
+async def highlight_summary_for_gcns(session, viewer, user_id, dateobs_values):
+    """Per-GCN-event highlight count, caller state, and up to 3 recent highlighter avatars.
+
+    Returns a mapping keyed by ``dateobs.isoformat()``.
+    """
+    normalized = []
+    for val in dateobs_values or ():
+        if isinstance(val, datetime):
+            normalized.append(val.replace(tzinfo=None))
+        elif isinstance(val, str) and val.strip():
+            try:
+                normalized.append(arrow.get(val).naive)
+            except (arrow.parser.ParserError, ValueError):
+                continue
+    if not normalized:
+        return {}
+    raw = await _highlight_summary(
+        session, viewer, user_id, GcnEventHighlight, "dateobs", set(normalized)
+    )
+    return {dt.isoformat(): summary for dt, summary in raw.items()}
 
 
 async def reaction_summary_for_objs(session, viewer, user_id, obj_ids):
@@ -253,79 +310,197 @@ async def early_spotter_highlights(session, viewer, user_id, limit=3):
     return highlights
 
 
-async def top_highlighted_this_week(session, viewer, user_id, limit=5):
-    """Top accessible sources highlighted within the rolling weekly highlight window."""
-    since = datetime.now(UTC).replace(tzinfo=None) - timedelta(
-        days=HIGHLIGHT_WINDOW_DAYS
+async def _top_rows(session, viewer, model, key_col, since, limit):
+    readable_ids = model.select(viewer, columns=[model.id]).where(
+        model.created_at > since
     )
-    readable_ids = SourceHighlight.select(viewer, columns=[SourceHighlight.id]).where(
-        SourceHighlight.created_at > since
-    )
-    rows = (
+    return (
         await session.execute(
             sa.select(
-                SourceHighlight.obj_id,
-                func.count(SourceHighlight.id).label("cnt"),
-                func.max(SourceHighlight.created_at).label("latest"),
+                key_col,
+                func.count(model.id).label("cnt"),
+                func.max(model.created_at).label("latest"),
             )
-            .where(SourceHighlight.id.in_(readable_ids))
-            .group_by(SourceHighlight.obj_id)
+            .where(model.id.in_(readable_ids))
+            .group_by(key_col)
             .order_by(sa.desc("cnt"), sa.desc("latest"))
             .limit(limit)
         )
     ).all()
-    if not rows:
-        return []
 
-    obj_ids = [r[0] for r in rows]
-    my_highlighted = set(
-        (
-            await session.scalars(
-                sa.select(SourceHighlight.obj_id).where(
-                    SourceHighlight.obj_id.in_(obj_ids),
-                    SourceHighlight.user_id == user_id,
+
+async def top_highlighted_this_week(session, viewer, user_id, limit=5):
+    """Top accessible sources, AstroNotes, and GCN events highlighted this week."""
+    since = datetime.now(UTC).replace(tzinfo=None) - timedelta(
+        days=HIGHLIGHT_WINDOW_DAYS
+    )
+    src_rows = await _top_rows(
+        session, viewer, SourceHighlight, SourceHighlight.obj_id, since, limit
+    )
+    an_rows = await _top_rows(
+        session,
+        viewer,
+        AstroNoteHighlight,
+        AstroNoteHighlight.astronote_id,
+        since,
+        limit,
+    )
+    gcn_rows = await _top_rows(
+        session, viewer, GcnEventHighlight, GcnEventHighlight.dateobs, since, limit
+    )
+
+    combined = (
+        [("source", key, int(cnt), latest) for key, cnt, latest in src_rows]
+        + [("astronote", key, int(cnt), latest) for key, cnt, latest in an_rows]
+        + [("gcn", key, int(cnt), latest) for key, cnt, latest in gcn_rows]
+    )
+    if not combined:
+        return []
+    combined.sort(key=lambda r: (r[2], r[3]), reverse=True)
+    combined = combined[:limit]
+
+    obj_ids = [key for kind, key, _, _ in combined if kind == "source"]
+    an_ids = [key for kind, key, _, _ in combined if kind == "astronote"]
+    gcn_dateobs = [key for kind, key, _, _ in combined if kind == "gcn"]
+
+    my_highlighted_objs = set()
+    cls_by_obj = {}
+    if obj_ids:
+        my_highlighted_objs = set(
+            (
+                await session.scalars(
+                    sa.select(SourceHighlight.obj_id).where(
+                        SourceHighlight.obj_id.in_(obj_ids),
+                        SourceHighlight.user_id == user_id,
+                    )
+                )
+            ).all()
+        )
+        cls_rows = (
+            await session.execute(
+                Classification.select(
+                    viewer,
+                    columns=[
+                        Classification.obj_id,
+                        Classification.classification,
+                        Classification.probability,
+                        Classification.ml,
+                    ],
+                )
+                .where(
+                    Classification.obj_id.in_(obj_ids),
+                    sa.or_(
+                        Classification.probability.is_(None),
+                        Classification.probability > 0,
+                    ),
+                )
+                .order_by(
+                    Classification.ml.asc(),
+                    sa.desc(Classification.probability),
+                    sa.desc(Classification.created_at),
                 )
             )
         ).all()
-    )
-    cls_rows = (
-        await session.execute(
-            Classification.select(
-                viewer,
-                columns=[
-                    Classification.obj_id,
-                    Classification.classification,
-                    Classification.probability,
-                    Classification.ml,
-                ],
-            )
-            .where(
-                Classification.obj_id.in_(obj_ids),
-                sa.or_(
-                    Classification.probability.is_(None),
-                    Classification.probability > 0,
-                ),
-            )
-            .order_by(
-                Classification.ml.asc(),
-                sa.desc(Classification.probability),
-                sa.desc(Classification.created_at),
-            )
-        )
-    ).all()
-    cls_by_obj = {}
-    for obj_id, cls_name, _prob, _ml in cls_rows:
-        cls_by_obj.setdefault(obj_id, cls_name)
+        for obj_id, cls_name, _prob, _ml in cls_rows:
+            cls_by_obj.setdefault(obj_id, cls_name)
 
-    return [
-        {
-            "obj_id": obj_id,
-            "count": int(cnt),
-            "highlighted_by_me": obj_id in my_highlighted,
-            "classification": cls_by_obj.get(obj_id),
-        }
-        for obj_id, cnt, _latest in rows
-    ]
+    my_highlighted_notes = set()
+    notes_by_id = {}
+    if an_ids:
+        my_highlighted_notes = set(
+            (
+                await session.scalars(
+                    sa.select(AstroNoteHighlight.astronote_id).where(
+                        AstroNoteHighlight.astronote_id.in_(an_ids),
+                        AstroNoteHighlight.user_id == user_id,
+                    )
+                )
+            ).all()
+        )
+        notes = (
+            (
+                await session.scalars(
+                    TNSAstroNote.select(viewer).where(
+                        TNSAstroNote.astronote_id.in_(an_ids)
+                    )
+                )
+            )
+            .unique()
+            .all()
+        )
+        notes_by_id = {note.astronote_id: note for note in notes}
+
+    my_highlighted_gcns = set()
+    events_by_dateobs = {}
+    if gcn_dateobs:
+        my_highlighted_gcns = set(
+            (
+                await session.scalars(
+                    sa.select(GcnEventHighlight.dateobs).where(
+                        GcnEventHighlight.dateobs.in_(gcn_dateobs),
+                        GcnEventHighlight.user_id == user_id,
+                    )
+                )
+            ).all()
+        )
+        events = (
+            (
+                await session.scalars(
+                    GcnEvent.select(
+                        viewer, options=[selectinload(GcnEvent._tags)]
+                    ).where(GcnEvent.dateobs.in_(gcn_dateobs))
+                )
+            )
+            .unique()
+            .all()
+        )
+        events_by_dateobs = {ev.dateobs: ev for ev in events}
+
+    results = []
+    for kind, key, cnt, _latest in combined:
+        if kind == "source":
+            results.append(
+                {
+                    "kind": "source",
+                    "obj_id": key,
+                    "count": cnt,
+                    "highlighted_by_me": key in my_highlighted_objs,
+                    "classification": cls_by_obj.get(key),
+                }
+            )
+        elif kind == "astronote":
+            note = notes_by_id.get(key)
+            results.append(
+                {
+                    "kind": "astronote",
+                    "astronote_id": key,
+                    "label": f"AstroNote {key}",
+                    "title": note.title if note is not None else None,
+                    "url": (
+                        note.url
+                        if note is not None
+                        else f"https://www.wis-tns.org/astronotes/astronote/{key}"
+                    ),
+                    "count": cnt,
+                    "highlighted_by_me": key in my_highlighted_notes,
+                }
+            )
+        else:
+            ev = events_by_dateobs.get(key)
+            aliases = list(ev.aliases or []) if ev is not None else []
+            label = aliases[0] if aliases else key.strftime("%y%m%d %H:%M UTC")
+            tags = list(dict.fromkeys(ev.tags))[:2] if ev is not None else []
+            results.append(
+                {
+                    "kind": "gcn",
+                    "dateobs": key.isoformat(),
+                    "label": label,
+                    "tags": tags,
+                    "count": cnt,
+                    "highlighted_by_me": key in my_highlighted_gcns,
+                }
+            )
+    return results
 
 
 class SourceHighlightHandler(BaseHandler):
@@ -360,15 +535,19 @@ class SourceHighlightHandler(BaseHandler):
             if obj is None:
                 return self.error("Invalid objId")
             highlights = (
-                await session.scalars(
-                    SourceHighlight.select(
-                        session.user_or_token,
-                        options=[selectinload(SourceHighlight.user)],
+                (
+                    await session.scalars(
+                        SourceHighlight.select(
+                            session.user_or_token,
+                            options=[selectinload(SourceHighlight.user)],
+                        )
+                        .where(SourceHighlight.obj_id == obj_id)
+                        .order_by(SourceHighlight.created_at.desc())
                     )
-                    .where(SourceHighlight.obj_id == obj_id)
-                    .order_by(SourceHighlight.created_at.desc())
                 )
-            ).all()
+                .unique()
+                .all()
+            )
             me_id = self.associated_user_object.id
             budget = await user_highlight_budget(session, me_id)
             return self.success(
@@ -506,6 +685,418 @@ class SourceHighlightHandler(BaseHandler):
             return self.success(
                 data={
                     "obj_id": obj_id,
+                    "count": count,
+                    "highlighted_by_me": False,
+                    **budget,
+                }
+            )
+
+
+class AstroNoteHighlightHandler(BaseHandler):
+    @auth_or_token
+    async def get(self, astronote_id: str):
+        """
+        ---
+        summary: Retrieve highlight status for a TNS AstroNote
+        description: Retrieve highlight count, users who highlighted a TNS AstroNote, and caller's remaining weekly budget.
+        tags:
+          - astronotes
+        parameters:
+          - in: path
+            name: astronote_id
+            required: true
+            schema:
+              type: string
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
+        async with self.AsyncSession() as session:
+            note = await session.scalar(
+                TNSAstroNote.select(session.user_or_token).where(
+                    TNSAstroNote.astronote_id == astronote_id
+                )
+            )
+            if note is None:
+                return self.error("Invalid astronote_id")
+            highlights = (
+                (
+                    await session.scalars(
+                        AstroNoteHighlight.select(
+                            session.user_or_token,
+                            options=[selectinload(AstroNoteHighlight.user)],
+                        )
+                        .where(AstroNoteHighlight.astronote_id == astronote_id)
+                        .order_by(AstroNoteHighlight.created_at.desc())
+                    )
+                )
+                .unique()
+                .all()
+            )
+            me_id = self.associated_user_object.id
+            budget = await user_highlight_budget(session, me_id)
+            return self.success(
+                data={
+                    "astronote_id": astronote_id,
+                    "count": len(highlights),
+                    "highlighted_by_me": any(h.user_id == me_id for h in highlights),
+                    "users": [
+                        basic_user_display_info(h.user) for h in highlights if h.user
+                    ],
+                    **budget,
+                }
+            )
+
+    @auth_or_token
+    async def post(self, astronote_id: str):
+        """
+        ---
+        summary: Highlight a TNS AstroNote
+        description: >
+            Spend one of the caller's weekly highlight slots to boost a TNS AstroNote
+            in the news feed. Shares the limit of 5 highlights per rolling 7-day window.
+        tags:
+          - astronotes
+        parameters:
+          - in: path
+            name: astronote_id
+            required: true
+            schema:
+              type: string
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
+        async with self.AsyncSession() as session:
+            note = await session.scalar(
+                TNSAstroNote.select(session.user_or_token).where(
+                    TNSAstroNote.astronote_id == astronote_id
+                )
+            )
+            if note is None:
+                return self.error("Invalid astronote_id")
+
+            me_id = self.associated_user_object.id
+            existing = await session.scalar(
+                sa.select(AstroNoteHighlight).where(
+                    AstroNoteHighlight.astronote_id == astronote_id,
+                    AstroNoteHighlight.user_id == me_id,
+                )
+            )
+            if existing is None:
+                budget = await user_highlight_budget(session, me_id)
+                if budget["remaining"] <= 0:
+                    return self.error(
+                        f"Weekly highlight limit reached ({WEEKLY_HIGHLIGHT_BUDGET} per "
+                        f"{HIGHLIGHT_WINDOW_DAYS} days). Remove a highlight or wait for a slot to free up."
+                    )
+                session.add(
+                    AstroNoteHighlight(astronote_id=astronote_id, user_id=me_id)
+                )
+                try:
+                    await session.commit()
+                except IntegrityError:
+                    await session.rollback()
+
+            count = (
+                await session.scalar(
+                    sa.select(func.count(AstroNoteHighlight.id)).where(
+                        AstroNoteHighlight.astronote_id == astronote_id
+                    )
+                )
+                or 0
+            )
+            budget = await user_highlight_budget(session, me_id)
+            return self.success(
+                data={
+                    "astronote_id": astronote_id,
+                    "count": count,
+                    "highlighted_by_me": True,
+                    **budget,
+                }
+            )
+
+    @auth_or_token
+    async def delete(self, astronote_id: str):
+        """
+        ---
+        summary: Remove your highlight from a TNS AstroNote
+        description: Remove the caller's highlight on a TNS AstroNote, freeing the weekly slot if within 7 days.
+        tags:
+          - astronotes
+        parameters:
+          - in: path
+            name: astronote_id
+            required: true
+            schema:
+              type: string
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
+        async with self.AsyncSession() as session:
+            note = await session.scalar(
+                TNSAstroNote.select(session.user_or_token).where(
+                    TNSAstroNote.astronote_id == astronote_id
+                )
+            )
+            if note is None:
+                return self.error("Invalid astronote_id")
+
+            me_id = self.associated_user_object.id
+            highlight = await session.scalar(
+                AstroNoteHighlight.select(session.user_or_token, mode="delete").where(
+                    AstroNoteHighlight.astronote_id == astronote_id,
+                    AstroNoteHighlight.user_id == me_id,
+                )
+            )
+            if highlight is not None:
+                await session.delete(highlight)
+                await session.commit()
+
+            count = (
+                await session.scalar(
+                    sa.select(func.count(AstroNoteHighlight.id)).where(
+                        AstroNoteHighlight.astronote_id == astronote_id
+                    )
+                )
+                or 0
+            )
+            budget = await user_highlight_budget(session, me_id)
+            return self.success(
+                data={
+                    "astronote_id": astronote_id,
+                    "count": count,
+                    "highlighted_by_me": False,
+                    **budget,
+                }
+            )
+
+
+class GcnEventHighlightHandler(BaseHandler):
+    @staticmethod
+    def _parse_dateobs(dateobs: str):
+        try:
+            return arrow.get(dateobs.strip().strip("/")).naive
+        except (arrow.parser.ParserError, ValueError):
+            return None
+
+    @auth_or_token
+    async def get(self, dateobs: str):
+        """
+        ---
+        summary: Retrieve highlight status for a GCN event
+        description: Retrieve highlight count, users who highlighted a GCN event, and caller's remaining weekly budget.
+        tags:
+          - gcn events
+        parameters:
+          - in: path
+            name: dateobs
+            required: true
+            schema:
+              type: string
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
+        dateobs_parsed = self._parse_dateobs(dateobs)
+        if dateobs_parsed is None:
+            return self.error("Invalid dateobs")
+        async with self.AsyncSession() as session:
+            event = await session.scalar(
+                GcnEvent.select(session.user_or_token).where(
+                    GcnEvent.dateobs == dateobs_parsed
+                )
+            )
+            if event is None:
+                return self.error("Invalid dateobs")
+            highlights = (
+                (
+                    await session.scalars(
+                        GcnEventHighlight.select(
+                            session.user_or_token,
+                            options=[selectinload(GcnEventHighlight.user)],
+                        )
+                        .where(GcnEventHighlight.dateobs == dateobs_parsed)
+                        .order_by(GcnEventHighlight.created_at.desc())
+                    )
+                )
+                .unique()
+                .all()
+            )
+            me_id = self.associated_user_object.id
+            budget = await user_highlight_budget(session, me_id)
+            return self.success(
+                data={
+                    "dateobs": dateobs_parsed.isoformat(),
+                    "count": len(highlights),
+                    "highlighted_by_me": any(h.user_id == me_id for h in highlights),
+                    "users": [
+                        basic_user_display_info(h.user) for h in highlights if h.user
+                    ],
+                    **budget,
+                }
+            )
+
+    @auth_or_token
+    async def post(self, dateobs: str):
+        """
+        ---
+        summary: Highlight a GCN event
+        description: >
+            Spend one of the caller's weekly highlight slots to boost a GCN event
+            in the news feed. Shares the limit of 5 highlights per rolling 7-day window.
+        tags:
+          - gcn events
+        parameters:
+          - in: path
+            name: dateobs
+            required: true
+            schema:
+              type: string
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
+        dateobs_parsed = self._parse_dateobs(dateobs)
+        if dateobs_parsed is None:
+            return self.error("Invalid dateobs")
+        async with self.AsyncSession() as session:
+            event = await session.scalar(
+                GcnEvent.select(session.user_or_token).where(
+                    GcnEvent.dateobs == dateobs_parsed
+                )
+            )
+            if event is None:
+                return self.error("Invalid dateobs")
+
+            me_id = self.associated_user_object.id
+            existing = await session.scalar(
+                sa.select(GcnEventHighlight).where(
+                    GcnEventHighlight.dateobs == dateobs_parsed,
+                    GcnEventHighlight.user_id == me_id,
+                )
+            )
+            if existing is None:
+                budget = await user_highlight_budget(session, me_id)
+                if budget["remaining"] <= 0:
+                    return self.error(
+                        f"Weekly highlight limit reached ({WEEKLY_HIGHLIGHT_BUDGET} per "
+                        f"{HIGHLIGHT_WINDOW_DAYS} days). Remove a highlight or wait for a slot to free up."
+                    )
+                session.add(GcnEventHighlight(dateobs=dateobs_parsed, user_id=me_id))
+                try:
+                    await session.commit()
+                except IntegrityError:
+                    await session.rollback()
+
+            count = (
+                await session.scalar(
+                    sa.select(func.count(GcnEventHighlight.id)).where(
+                        GcnEventHighlight.dateobs == dateobs_parsed
+                    )
+                )
+                or 0
+            )
+            budget = await user_highlight_budget(session, me_id)
+            return self.success(
+                data={
+                    "dateobs": dateobs_parsed.isoformat(),
+                    "count": count,
+                    "highlighted_by_me": True,
+                    **budget,
+                }
+            )
+
+    @auth_or_token
+    async def delete(self, dateobs: str):
+        """
+        ---
+        summary: Remove your highlight from a GCN event
+        description: Remove the caller's highlight on a GCN event, freeing the weekly slot if within 7 days.
+        tags:
+          - gcn events
+        parameters:
+          - in: path
+            name: dateobs
+            required: true
+            schema:
+              type: string
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
+        dateobs_parsed = self._parse_dateobs(dateobs)
+        if dateobs_parsed is None:
+            return self.error("Invalid dateobs")
+        async with self.AsyncSession() as session:
+            event = await session.scalar(
+                GcnEvent.select(session.user_or_token).where(
+                    GcnEvent.dateobs == dateobs_parsed
+                )
+            )
+            if event is None:
+                return self.error("Invalid dateobs")
+
+            me_id = self.associated_user_object.id
+            highlight = await session.scalar(
+                GcnEventHighlight.select(session.user_or_token, mode="delete").where(
+                    GcnEventHighlight.dateobs == dateobs_parsed,
+                    GcnEventHighlight.user_id == me_id,
+                )
+            )
+            if highlight is not None:
+                await session.delete(highlight)
+                await session.commit()
+
+            count = (
+                await session.scalar(
+                    sa.select(func.count(GcnEventHighlight.id)).where(
+                        GcnEventHighlight.dateobs == dateobs_parsed
+                    )
+                )
+                or 0
+            )
+            budget = await user_highlight_budget(session, me_id)
+            return self.success(
+                data={
+                    "dateobs": dateobs_parsed.isoformat(),
                     "count": count,
                     "highlighted_by_me": False,
                     **budget,
