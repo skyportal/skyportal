@@ -514,7 +514,7 @@ class NewsFeedHandler(BaseHandler):
                 include_ml_classifications=False,
             ):
                 newest = []
-                if mode == "for_you" and model in (
+                if feed_mode == "for_you" and model in (
                     GcnEvent,
                     GcnEventExtraction,
                     TNSAstroNote,
@@ -532,7 +532,7 @@ class NewsFeedHandler(BaseHandler):
                     )
                     fetch_result = await session.scalars(stmt)
                     newest = fetch_result.unique().all()
-                    if len(newest) >= fetch_n or (mode == "for_you" and newest):
+                    if len(newest) >= fetch_n or (feed_mode == "for_you" and newest):
                         break
                     if not newest:
                         # Nothing at all in this window, so widening by one
