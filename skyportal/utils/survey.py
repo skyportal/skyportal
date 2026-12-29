@@ -9,9 +9,11 @@ OBJECT_ID_PATTERNS = {
     "ROMAN": r"ROMAN-\d+$",
 }
 
+ROMAN_TRANSIENT_ID_PATTERN = r"Roman-J\d{6}\.\d{2}[+-]\d{6}\.\d$"
+
 # Ids from space-based imaging, whose PSF resolves neighbours that ground-based
-# seeing blends: Roman's catalog ids and its RAPID transient names.
-SPACE_BASED_ID_PATTERNS = (r"ROMAN-\d+$", r"Roman-J\d{6}\.\d{2}[+-]\d{6}\.\d$")
+# seeing blends: Roman's catalog ids and its transient names.
+SPACE_BASED_ID_PATTERNS = (OBJECT_ID_PATTERNS["ROMAN"], ROMAN_TRANSIENT_ID_PATTERN)
 SPACE_BASED_MATCH_RADIUS_ARCSEC = 0.2
 
 

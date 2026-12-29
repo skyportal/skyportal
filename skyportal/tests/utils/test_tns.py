@@ -3,7 +3,9 @@ import types
 import pytest
 
 from skyportal.utils.tns import (
+    SNCOSMO_TO_TNSFILTER,
     SURVEYS,
+    TNSFILTER_TO_SNCOSMO,
     get_tns_headers,
     get_tns_object_id_and_data_source_id,
     get_tns_url,
@@ -26,6 +28,36 @@ def test_object_id_ztf_and_decam_passthrough():
     obj, src = get_tns_object_id_and_data_source_id(decam_id, [])
     assert obj == decam_id
     assert src == SURVEYS["DECAM"]["discovery_data_source_id"]
+
+
+@pytest.mark.parametrize(
+    "obj_id", ["Roman-J173623.87+730118.9", "ROMAN-3817178161816215762"]
+)
+def test_object_id_roman_passthrough(obj_id):
+    assert get_tns_object_id_and_data_source_id(obj_id, []) == (obj_id, 228)
+
+
+@pytest.mark.parametrize(
+    "obj_id", ["Roman-J173623.87+730118.95", "Roman-J1736+7301", "Roman-173623"]
+)
+def test_object_id_malformed_roman_name_is_unrecognized(obj_id):
+    assert get_tns_object_id_and_data_source_id(obj_id, []) == (None, None)
+
+
+def test_roman_filters_map_both_ways():
+    ids = {
+        "f062": 180,
+        "f087": 181,
+        "f106": 182,
+        "f129": 183,
+        "f158": 184,
+        "f184": 185,
+        "f213": 186,
+        "f146": 187,
+    }
+    for name, tns_id in ids.items():
+        assert SNCOSMO_TO_TNSFILTER[name] == tns_id
+        assert TNSFILTER_TO_SNCOSMO[tns_id] == [name]
 
 
 def test_object_id_lsst_variants_normalize():
