@@ -1510,8 +1510,8 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
             imp_seen, imp_count, _imp_dwell = imp
             if created_at > imp_seen:
                 if last_view is None:
-                    bonus += 0.8
-                    reasons.append((0.8, "New since you saw it"))
+                    bonus += 1.0
+                    reasons.append((1.0, "New since you saw it"))
             else:
                 seen_factor = min(seen_factor, _impression_decay(imp_count))
 

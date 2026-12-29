@@ -194,7 +194,7 @@ const NewsFeedPage = () => {
               secondary
               size="small"
               data-testid="voiceBriefingToggle"
-              startIcon={<VolumeUpIcon fontSize="small" />}
+              endIcon={<VolumeUpIcon fontSize="small" />}
               onClick={() => {
                 if (briefingActive) {
                   handleStopBriefing();
