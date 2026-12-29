@@ -90,7 +90,11 @@ export const profileApi = skyportalApi.injectEndpoints({
         method: "PATCH",
         body: { preferences },
       }),
-      invalidatesTags: ["PublicProfile"],
+      invalidatesTags: (_result, _error, preferences) =>
+        preferences &&
+        ("newsFeed" in preferences || "newsFeedSignals" in preferences)
+          ? ["PublicProfile", "NewsFeed"]
+          : ["PublicProfile"],
       // Optimistically merge the new preferences into the cached profile instead
       // of invalidating "Profile": that blanket refetch re-renders the ~89
       // components reading the profile on every settings change, which churns
