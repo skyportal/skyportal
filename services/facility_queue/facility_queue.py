@@ -48,6 +48,7 @@ request_session.trust_env = (
 )
 
 WAIT_TIME_BETWEEN_QUERIES = 120  # in seconds
+WAIT_TIME_BETWEEN_LOCAL_QUERIES = 15  # for results already in our database
 CUTOFF_TIME_DAYS = 7  # max lookback time for requests to be processed
 
 
@@ -69,6 +70,9 @@ def service():
             with DBSession() as session:
                 cutoff_time = Time.now() - TimeDelta(CUTOFF_TIME_DAYS * u.day)
                 last_query_dt = Time.now() - TimeDelta(WAIT_TIME_BETWEEN_QUERIES * u.s)
+                last_local_query_dt = Time.now() - TimeDelta(
+                    WAIT_TIME_BETWEEN_LOCAL_QUERIES * u.s
+                )
                 requests = (
                     session.query(FacilityTransactionRequest)
                     .where(
@@ -78,6 +82,11 @@ def service():
                         sa.or_(
                             FacilityTransactionRequest.last_query
                             < last_query_dt.datetime,
+                            sa.and_(
+                                FacilityTransactionRequest.endpoint.like("/api/%"),
+                                FacilityTransactionRequest.last_query
+                                < last_local_query_dt.datetime,
+                            ),
                             FacilityTransactionRequest.last_query.is_(None),
                             FacilityTransactionRequest.last_query
                             == FacilityTransactionRequest.created_at,
