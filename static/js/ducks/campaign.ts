@@ -105,6 +105,26 @@ export interface AdoptableFollowupRequest {
   created_at: string | null;
 }
 
+export interface CampaignSurveySimResult {
+  backend?: string;
+  analysis_id?: number;
+  survey_efficiency_id?: number;
+  request_id?: number | null;
+  status?: string;
+  message?: string;
+  efficiency?: number | null;
+  n_simulated?: number | null;
+  n_in_covered?: number | null;
+  n_detected?: number | null;
+  prob_2d?: number | null;
+  prob_3d?: number | null;
+  area_deg2?: number | null;
+  n_observations?: number | null;
+  populations?: string[];
+  queued_at?: string;
+  completed_at?: string;
+}
+
 export interface CampaignStepFollowup {
   id: number;
   obj_id: string;
@@ -170,6 +190,10 @@ export interface Campaign {
         followup_request_id?: number;
         by_id: number;
         at: string;
+      };
+      survey_sim?: {
+        planned?: CampaignSurveySimResult;
+        observed?: CampaignSurveySimResult;
       };
     } | null;
     start_after: string | null;

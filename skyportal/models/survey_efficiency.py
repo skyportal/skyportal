@@ -67,59 +67,79 @@ class SurveyEfficiencyAnalysisMixin:
 
     lightcurves = sa.Column(psql.JSONB, doc="Simulated light curve dictionary")
 
+    def _parsed_lightcurves(self):
+        if not self.lightcurves:
+            return None
+        if isinstance(self.lightcurves, str):
+            return json.loads(self.lightcurves)
+        if isinstance(self.lightcurves, dict):
+            return self.lightcurves
+        return None
+
     @property
     def number_of_transients(self):
         """Number of simulated transients."""
-        if self.lightcurves:
-            lcs = json.loads(self.lightcurves)
-            all_transients = []
-            if lcs["meta_notobserved"] is not None:
-                all_transients.append(len(lcs["meta_notobserved"]["z"]))
-            if lcs["meta"] is not None:
-                all_transients.append(len(lcs["meta"]["z"]))
-            if lcs["meta_rejected"] is not None:
-                all_transients.append(len(lcs["meta_rejected"]["z"]))
-            ntransient = np.sum(all_transients)
-            return int(ntransient)
-        else:
+        lcs = self._parsed_lightcurves()
+        if not lcs:
             return None
+        if lcs.get("backend") == "survey-sim":
+            val = lcs.get("n_simulated")
+            return int(val) if val is not None else None
+        all_transients = []
+        if lcs.get("meta_notobserved") is not None:
+            all_transients.append(len(lcs["meta_notobserved"]["z"]))
+        if lcs.get("meta") is not None:
+            all_transients.append(len(lcs["meta"]["z"]))
+        if lcs.get("meta_rejected") is not None:
+            all_transients.append(len(lcs["meta_rejected"]["z"]))
+        ntransient = np.sum(all_transients)
+        return int(ntransient)
 
     @property
     def number_in_covered(self):
         """Number of simulated transients in covered area."""
-        if self.lightcurves:
-            lcs = json.loads(self.lightcurves)
-
-            n_in_covered = 0
-            if lcs["meta"] is not None:
-                n_in_covered = n_in_covered + len(lcs["meta"]["z"])
-            if lcs["meta_rejected"] is not None:
-                n_in_covered = n_in_covered + len(lcs["meta_rejected"]["z"])
-
-            return int(n_in_covered)
-
-        else:
+        lcs = self._parsed_lightcurves()
+        if not lcs:
             return None
+        if lcs.get("backend") == "survey-sim":
+            val = lcs.get("n_in_covered")
+            return int(val) if val is not None else None
+
+        n_in_covered = 0
+        if lcs.get("meta") is not None:
+            n_in_covered = n_in_covered + len(lcs["meta"]["z"])
+        if lcs.get("meta_rejected") is not None:
+            n_in_covered = n_in_covered + len(lcs["meta_rejected"]["z"])
+
+        return int(n_in_covered)
 
     @property
     def number_detected(self):
         """Number of detected transients."""
-        if self.lightcurves:
-            lcs = json.loads(self.lightcurves)
-
-            if lcs["lcs"] is not None:
-                n_detected = len(lcs["lcs"])
-            else:
-                n_detected = 0
-
-            return int(n_detected)
-
-        else:
+        lcs = self._parsed_lightcurves()
+        if not lcs:
             return None
+        if lcs.get("backend") == "survey-sim":
+            val = lcs.get("n_detected")
+            return int(val) if val is not None else None
+
+        if lcs.get("lcs") is not None:
+            n_detected = len(lcs["lcs"])
+        else:
+            n_detected = 0
+
+        return int(n_detected)
 
     @property
     def efficiency(self):
         """Efficiency of transient detection."""
+        lcs = self._parsed_lightcurves()
+        if lcs and lcs.get("backend") == "survey-sim":
+            if lcs.get("efficiency") is not None:
+                return float(lcs["efficiency"])
+            if self.number_of_transients and self.number_detected is not None:
+                return self.number_detected / self.number_of_transients
+            return None
         if self.number_of_transients and self.number_detected:
             return self.number_detected / self.number_of_transients
         else:

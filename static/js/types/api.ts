@@ -54558,6 +54558,8 @@ export interface components {
              * @default null
              */
             fallback_for: string | null;
+            /** @default null */
+            survey_sim: components["schemas"]["SurveySimCheckInput"];
         };
         /** ChirpMassRange */
         ChirpMassRange: {
@@ -54891,6 +54893,74 @@ export interface components {
             /** @default null */
             multi_messenger_coincidence: components["schemas"]["MultiMessengerCoincidenceCriteria"];
         };
+        /** SurveySimCheckInput */
+        SurveySimCheckInput: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * On Planned
+             * @default true
+             */
+            on_planned: boolean;
+            /**
+             * On Observed
+             * @default true
+             */
+            on_observed: boolean;
+            /**
+             * Population
+             * @default kilonova
+             */
+            population: string;
+            /**
+             * Model
+             * @default auto
+             */
+            model: string;
+            /**
+             * N Transients
+             * @default 10000
+             */
+            n_transients: number;
+            /**
+             * Min Detections
+             * @default 2
+             */
+            min_detections: number;
+            /**
+             * Min Bands
+             * @default 1
+             */
+            min_bands: number;
+            /**
+             * Snr Threshold
+             * @default 5
+             */
+            snr_threshold: number;
+            /**
+             * Peak Abs Mag
+             * @default null
+             */
+            peak_abs_mag: number | null;
+            /**
+             * Fade Rate Mag Per Day
+             * @default null
+             */
+            fade_rate_mag_per_day: number | null;
+            /**
+             * Window Days
+             * @default 3
+             */
+            window_days: number;
+            /**
+             * Service Name
+             * @default null
+             */
+            service_name: string | null;
+        };
         /** CampaignPlanInput */
         CampaignPlanInput: {
             /** Group Id */
@@ -54939,6 +55009,8 @@ export interface components {
             broker_filter_ids?: number[];
             /** Steps */
             steps?: components["schemas"]["CampaignStepInput"][];
+            /** @default null */
+            survey_sim: components["schemas"]["SurveySimCheckInput"];
         };
         /** CampaignPlanFromDefaultInput */
         CampaignPlanFromDefaultInput: {

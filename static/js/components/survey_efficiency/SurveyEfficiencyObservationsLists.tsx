@@ -99,7 +99,7 @@ const SurveyEfficiencyObservationsLists = ({
       sortable: false,
       renderCell: (params: any) => (
         <div>
-          {params.row.number_of_transients ? (
+          {params.row.number_of_transients != null ? (
             <div>{params.row.number_of_transients}</div>
           ) : (
             <div>N/A</div>
@@ -115,7 +115,7 @@ const SurveyEfficiencyObservationsLists = ({
       sortable: false,
       renderCell: (params: any) => (
         <div>
-          {params.row.number_in_covered ? (
+          {params.row.number_in_covered != null ? (
             <div>{params.row.number_in_covered}</div>
           ) : (
             <div>N/A</div>
@@ -131,7 +131,7 @@ const SurveyEfficiencyObservationsLists = ({
       sortable: false,
       renderCell: (params: any) => (
         <div>
-          {params.row.number_detected ? (
+          {params.row.number_detected != null ? (
             <div>{params.row.number_detected}</div>
           ) : (
             <div>N/A</div>
@@ -147,7 +147,7 @@ const SurveyEfficiencyObservationsLists = ({
       sortable: false,
       renderCell: (params: any) => (
         <div>
-          {params.row.efficiency ? (
+          {params.row.efficiency != null ? (
             <div>{params.row.efficiency.toFixed(3)}</div>
           ) : (
             <div>N/A</div>

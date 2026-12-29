@@ -131,10 +131,20 @@ class AnalysisWebhookHandler(BaseHandler):
             # than piling up; default the origin to the service name. Obj-scoped
             # only (annotations attach to an Obj).
             made_classification = False
+            extra_notifications = []
             if analysis_resource_type.lower() == "obj":
                 await _upsert_analysis_annotations(session, analysis, results)
                 made_classification = await _upsert_analysis_classifications(
                     session, analysis, results
+                )
+            elif analysis_resource_type.lower() == "gcn_event":
+                from ...utils.survey_sim import sync_survey_sim_webhook_results
+
+                extra_notifications = await sync_survey_sim_webhook_results(
+                    session,
+                    analysis,
+                    results,
+                    succeeded=(body.status or "error") == "success",
                 )
 
             await session.commit()
@@ -229,6 +239,8 @@ class AnalysisWebhookHandler(BaseHandler):
                             "skyportal/REFRESH_GCNEVENT",
                             payload={"gcnEvent_dateobs": analysis.dateobs.isoformat()},
                         )
+                    for action_type, ws_payload in extra_notifications:
+                        flow.push("*", action_type, payload=ws_payload)
             except Exception as e:
                 log(f"Error pushing update to source: {e}")
 
