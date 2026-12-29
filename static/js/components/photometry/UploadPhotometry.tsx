@@ -608,7 +608,7 @@ const UploadPhotometryForm = () => {
                 component="code"
                 sx={{ display: "block", mt: 1, overflowWrap: "anywhere" }}
               >
-                {`curl -X DELETE -i -H "Authorization: token <your_token_id>" ${window.location.origin}/api/photometry/bulk_delete/${uploadId}`}
+                {`curl -X DELETE -i -H "Authorization: token <your_token_id>" "${window.location.origin}/api/photometry/bulk_delete/${uploadId}?obj_id=${encodeURIComponent(id ?? "")}"`}
               </Box>
             </Alert>
           )}

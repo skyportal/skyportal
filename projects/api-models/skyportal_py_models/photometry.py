@@ -673,6 +673,20 @@ class ObjPhotometryGetQuery(BaseModel):
     )
 
 
+class PhotometryBulkDeleteQuery(BaseModel):
+    """Query parameters for deleting a bulk upload."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    obj_id: str | None = Field(
+        default=None,
+        description=(
+            "Only delete the points of this object. Much faster when the "
+            "photometry table is large, since it is not indexed by upload ID."
+        ),
+    )
+
+
 class PhotometryRangeGetQuery(BaseModel):
     """Query parameters for getting photometry over a date range."""
 
@@ -700,6 +714,7 @@ class PhotometryValidationResponse(BaseModel):
 
 __all__ = [
     "ObjPhotometryGetQuery",
+    "PhotometryBulkDeleteQuery",
     "PhotometryFlexibleBody",
     "PhotometryGetQuery",
     "PhotometryPatchBody",

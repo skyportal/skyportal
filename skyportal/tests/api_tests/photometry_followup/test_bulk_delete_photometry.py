@@ -25,7 +25,10 @@ def test_bulk_delete_photometry(
     upload_id = data["data"]["upload_id"]
 
     status, data = api(
-        "DELETE", f"photometry/bulk_delete/{upload_id}", token=super_admin_token
+        "DELETE",
+        f"photometry/bulk_delete/{upload_id}",
+        params={"obj_id": str(public_source.id)},
+        token=super_admin_token,
     )
     assert status == 200
     assert data["data"] == "Deleted 3 photometry point(s)."

@@ -20,6 +20,7 @@ from matplotlib.colors import LinearSegmentedColormap, rgb2hex
 from pydantic import Field
 from skyportal_py_models.photometry import (
     ObjPhotometryGetQuery,
+    PhotometryBulkDeleteQuery,
     PhotometryGetQuery,
     PhotometryPatchBody,
     PhotometryPatchQuery,
@@ -760,7 +761,11 @@ async def standardize_photometry_data(data, session, *, refs=None):
                                 data["altdata"][key] * max_num_elements
                             )
                         else:
-                            raise ValueError(f"{key} in altdata incorrect length")
+                            raise ValidationError(
+                                f"altdata {key} must have one value per photometry "
+                                f"point ({max_num_elements}), got "
+                                f"{len(data['altdata'][key])}."
+                            )
                 elif max_num_elements > 1:
                     data["altdata"][key] = [data["altdata"][key]] * max_num_elements
 
@@ -3151,7 +3156,7 @@ class ObjPhotometryHandler(BaseHandler):
 
 class BulkDeletePhotometryHandler(BaseHandler):
     @permissions(["Delete bulk photometry"])
-    async def delete(self, upload_id: str):
+    async def delete(self, upload_id: str, *, query: PhotometryBulkDeleteQuery = None):
         """
         ---
         summary: Delete bulk-uploaded photometry
@@ -3174,12 +3179,16 @@ class BulkDeletePhotometryHandler(BaseHandler):
               application/json:
                 schema: Error
         """
+        query = self.parse_query(PhotometryBulkDeleteQuery)
+        in_upload = [Photometry.upload_id == upload_id]
+        if query.obj_id is not None:
+            in_upload.append(Photometry.obj_id == query.obj_id)
 
         async with self.AsyncSession() as session:
             photometry_to_delete = (
                 await session.scalars(
                     Photometry.select(session.user_or_token, mode="delete").where(
-                        Photometry.upload_id == upload_id
+                        *in_upload
                     )
                 )
             ).all()
@@ -3198,7 +3207,7 @@ class BulkDeletePhotometryHandler(BaseHandler):
                             Photometry,
                             Photometry.id == PhotometrySyncCopy.photometry_id,
                         )
-                        .where(Photometry.upload_id == upload_id)
+                        .where(*in_upload)
                     )
                 ).all()
             )
