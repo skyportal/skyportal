@@ -8,6 +8,7 @@ from skyportal.models import AnomalyQueue
 from skyportal.tests.api_tests.groups_users_analysis.test_anomaly_queues import (  # noqa: F401
     add_comment,
     light_curves,
+    neighbors,
     service,
 )
 
@@ -65,7 +66,7 @@ def test_admin_turns_on_a_queue_and_reviews_a_source(
     expect(section.get_by_role("link", name="Review")).to_be_hidden()
 
 
-def test_followed_comment_is_confirmed_as_interesting(
+def test_followed_comment_is_confirmed_and_its_look_alike_suggested(
     page,
     group_admin_user,
     user,
@@ -73,8 +74,10 @@ def test_followed_comment_is_confirmed_as_interesting(
     ztf_camera,
     light_curves,  # noqa: F811
     service,  # noqa: F811
+    neighbors,  # noqa: F811
 ):
-    steady = light_curves[0]
+    steady, middle, _ = light_curves
+    neighbors[steady] = [middle]
     with new_session() as session:
         queue = AnomalyQueue(
             group_id=public_group.id,
@@ -114,3 +117,8 @@ def test_followed_comment_is_confirmed_as_interesting(
     expect(page.locator(f'//*[@data-id="{steady}"]//*[@role="combobox"]')).to_have_text(
         "Interesting", timeout=30000
     )
+
+    service.score_queue(queue_id)
+    look_alike = page.locator(f'//*[@data-id="{middle}"]')
+    expect(look_alike.get_by_text(f"Similar to {steady}")).to_be_visible(timeout=30000)
+    expect(look_alike.get_by_role("combobox")).to_have_text("Interesting?")

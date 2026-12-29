@@ -94,6 +94,15 @@ class AnomalyCommentFlag(BaseModel):
     text: str
 
 
+class AnomalyLookAlike(BaseModel):
+    """A source resembling some that the group marked interesting."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    obj_id: str
+    similar_to: list[str]
+
+
 class AnomalyQueueResponse(BaseModel):
     """A group's anomaly review queue."""
 
@@ -110,6 +119,10 @@ class AnomalyQueueResponse(BaseModel):
     flags: list[AnomalyCommentFlag] = Field(
         default_factory=list,
         description="Latest flagging comment per source, while the queue is on.",
+    )
+    look_alikes: list[AnomalyLookAlike] = Field(
+        default_factory=list,
+        description="Sources that a broker finds similar to ones marked interesting.",
     )
     active: bool
     metric_id: int | None = None

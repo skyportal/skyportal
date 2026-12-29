@@ -1,4 +1,4 @@
-"""Add commenter_ids and comment_terms to anomaly_queues
+"""Add commenter_ids, comment_terms and look_alikes to anomaly_queues
 
 Revision ID: f3b7d92c6e10
 Revises: a8c4e2f91b3d
@@ -29,8 +29,15 @@ def upgrade():
                 name, postgresql.ARRAY(item_type()), nullable=False, server_default="{}"
             ),
         )
+    op.add_column(
+        "anomaly_queues",
+        sa.Column(
+            "look_alikes", postgresql.JSONB(), nullable=False, server_default="{}"
+        ),
+    )
 
 
 def downgrade():
+    op.drop_column("anomaly_queues", "look_alikes")
     op.drop_column("anomaly_queues", "comment_terms")
     op.drop_column("anomaly_queues", "commenter_ids")

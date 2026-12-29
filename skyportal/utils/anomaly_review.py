@@ -14,6 +14,8 @@ METRIC_ORIGIN = "skyportal-anomaly-review"
 REVIEW_LABELS = frozenset({"interesting", "routine", "skip"})
 # Above any light-curve score, so that flagged sources are reviewed first.
 FLAG_BONUS = 2.0
+# As much as a light curve matching an interesting one.
+LOOK_ALIKE_BONUS = 0.5
 
 
 def metric_name(queue_id):
@@ -80,6 +82,23 @@ def add_flags(scores, flagged, reviews):
     for obj_id in flagged:
         if obj_id not in reviews:
             scores[obj_id] = scores.get(obj_id, 0) + FLAG_BONUS
+    return scores
+
+
+def matched_examples(look_alikes):
+    """The interesting sources that each look-alike resembles."""
+    matches = {}
+    for example, obj_ids in look_alikes.items():
+        for obj_id in obj_ids:
+            matches.setdefault(obj_id, []).append(example)
+    return matches
+
+
+def add_look_alikes(scores, obj_ids, reviews):
+    """Raise look-alikes, even those too sparsely observed to be scored."""
+    for obj_id in obj_ids:
+        if obj_id not in reviews:
+            scores[obj_id] = scores.get(obj_id, 0) + LOOK_ALIKE_BONUS
     return scores
 
 

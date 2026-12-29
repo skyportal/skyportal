@@ -401,6 +401,12 @@ within the window and visible to the whole group count. Nothing is recorded unti
 someone confirms, and because verdicts teach the queue about light curves, words
 about spectra are best left out.
 
+When a broker with similarity search is active (BOOM, for ZTF objects), marking a
+source as **Interesting** also raises the sources of the group closest to it, and
+the column says which source they resemble. Only sources saved within the window
+and among the ten closest matches count. This raises them as much as a matching
+light curve would, so commented sources still come first.
+
 The `anomaly_review` service rescores each queue every hour, and within seconds
 of a new verdict. Turning a queue off withdraws its scores and keeps the verdicts
 for when it is turned back on.

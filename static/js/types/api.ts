@@ -30980,6 +30980,10 @@ export interface components {
             commenter_ids?: number[];
             /** @description Words that flag a source when one of those Users comments with them. */
             comment_terms?: string[];
+            /** @description The group's sources that a broker finds similar to each source marked interesting, keyed by the latter's ID. */
+            look_alikes?: {
+                [key: string]: unknown;
+            };
             /** @description Whether the queue is on. */
             active?: boolean;
             /**
@@ -31031,6 +31035,10 @@ export interface components {
             commenter_ids?: number[];
             /** @description Words that flag a source when one of those Users comments with them. */
             comment_terms?: string[];
+            /** @description The group's sources that a broker finds similar to each source marked interesting, keyed by the latter's ID. */
+            look_alikes?: {
+                [key: string]: unknown;
+            };
             /** @description Whether the queue is on. */
             active?: boolean;
             /**
@@ -56166,6 +56174,16 @@ export interface components {
             text: string;
         };
         /**
+         * AnomalyLookAlike
+         * @description A source resembling some that the group marked interesting.
+         */
+        AnomalyLookAlike: {
+            /** Obj Id */
+            obj_id: string;
+            /** Similar To */
+            similar_to: string[];
+        };
+        /**
          * AnomalyQueueResponse
          * @description A group's anomaly review queue.
          */
@@ -56191,6 +56209,11 @@ export interface components {
              * @description Latest flagging comment per source, while the queue is on.
              */
             flags?: components["schemas"]["AnomalyCommentFlag"][];
+            /**
+             * Look Alikes
+             * @description Sources that a broker finds similar to ones marked interesting.
+             */
+            look_alikes?: components["schemas"]["AnomalyLookAlike"][];
             /** Active */
             active: boolean;
             /**

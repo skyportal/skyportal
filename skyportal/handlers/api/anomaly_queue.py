@@ -22,7 +22,12 @@ from ...models import (
     ObjPriorityScore,
     Source,
 )
-from ...utils.anomaly_review import flagging_comments, publish_metric, review_origin
+from ...utils.anomaly_review import (
+    flagging_comments,
+    matched_examples,
+    publish_metric,
+    review_origin,
+)
 from ...utils.naive_datetime import utcnow_naive
 from ..base import BaseHandler
 
@@ -44,6 +49,12 @@ def serialize_queue(queue, flags=()):
         "commenter_ids": queue.commenter_ids,
         "comment_terms": queue.comment_terms,
         "flags": [dict(flag._mapping) for flag in flags],
+        "look_alikes": [
+            {"obj_id": obj_id, "similar_to": examples}
+            for obj_id, examples in matched_examples(queue.look_alikes).items()
+        ]
+        if queue.active
+        else [],
         "active": queue.active,
         "metric_id": queue.metric_id,
         "last_run": queue.last_run,

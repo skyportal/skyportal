@@ -1,9 +1,13 @@
+import { Link as RouterLink } from "react-router-dom";
+
 import Box from "@mui/material/Box";
 import IconButton from "@mui/material/IconButton";
+import Link from "@mui/material/Link";
 import MenuItem from "@mui/material/MenuItem";
 import Select from "@mui/material/Select";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
+import { lighten } from "@mui/material/styles";
 import CheckIcon from "@mui/icons-material/Check";
 
 import {
@@ -49,7 +53,12 @@ const AnomalyReviewCell = ({ source, metric, canReview, tabIndex }: Props) => {
   const flag = verdict
     ? undefined
     : queue.flags?.find((item) => item.obj_id === source.id);
-  if (!verdict && !flag && !source.priority_score) return null;
+  const similarTo = verdict
+    ? []
+    : (queue.look_alikes?.find((item) => item.obj_id === source.id)
+        ?.similar_to ?? []);
+  const suggested = Boolean(flag) || similarTo.length > 0;
+  if (!verdict && !suggested && !source.priority_score) return null;
 
   const review = (value: AnomalyVerdict) =>
     void reviewAnomaly({
@@ -69,7 +78,7 @@ const AnomalyReviewCell = ({ source, metric, canReview, tabIndex }: Props) => {
       onChange={(event) => review(event.target.value as AnomalyVerdict)}
     >
       <MenuItem value="" disabled>
-        {flag ? "Interesting?" : "Review"}
+        {suggested ? "Interesting?" : "Review"}
       </MenuItem>
       {verdicts.map(({ value, label }) => (
         <MenuItem key={value} value={value}>
@@ -78,7 +87,7 @@ const AnomalyReviewCell = ({ source, metric, canReview, tabIndex }: Props) => {
       ))}
     </Select>
   );
-  if (!flag) return select;
+  if (!suggested) return select;
 
   return (
     <Box sx={{ py: 0.5, minWidth: 0 }}>
@@ -98,21 +107,48 @@ const AnomalyReviewCell = ({ source, metric, canReview, tabIndex }: Props) => {
           </span>
         </Tooltip>
       </Box>
-      <Tooltip title={flag.text}>
-        <Typography
-          variant="caption"
-          color="text.secondary"
-          sx={{
-            display: "-webkit-box",
-            WebkitLineClamp: 2,
-            WebkitBoxOrient: "vertical",
-            overflow: "hidden",
-            whiteSpace: "normal",
-          }}
-        >
-          {flag.author}: {flag.text}
-        </Typography>
-      </Tooltip>
+      {flag && (
+        <Tooltip title={flag.text}>
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{
+              display: "-webkit-box",
+              WebkitLineClamp: 2,
+              WebkitBoxOrient: "vertical",
+              overflow: "hidden",
+              whiteSpace: "normal",
+            }}
+          >
+            {flag.author}: {flag.text}
+          </Typography>
+        </Tooltip>
+      )}
+      {similarTo.length > 0 && (
+        <Tooltip title={`Similar to ${similarTo.join(", ")}`}>
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{ display: "block", whiteSpace: "normal" }}
+          >
+            Similar to{" "}
+            <Link
+              component={RouterLink}
+              to={`/source/${similarTo[0]}`}
+              tabIndex={tabIndex}
+              sx={(theme) => ({
+                color: "primary.main",
+                ...theme.applyStyles("dark", {
+                  color: lighten(theme.palette.primary.main, 0.5),
+                }),
+              })}
+            >
+              {similarTo[0]}
+            </Link>
+            {similarTo.length > 1 && ` and ${similarTo.length - 1} more`}
+          </Typography>
+        </Tooltip>
+      )}
     </Box>
   );
 };
