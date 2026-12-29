@@ -1098,6 +1098,11 @@ const PhotometryPlot = ({
           newPoint.snr !== null &&
           newPoint.snr < LOW_SIGNIFICANCE_SNR
         ) {
+          newPoint.limiting_mag ??= fluxToMagnitude(
+            5 * newPoint.fluxerr,
+            newPoint.fluxerr,
+            PHOT_ZP,
+          ).value;
           newPoint.mag = null;
           newPoint.flux = 10 ** (-0.4 * (newPoint.limiting_mag - PHOT_ZP));
           newPoint.fluxerr = 0;
