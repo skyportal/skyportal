@@ -1,7 +1,7 @@
 // Client-side Python execution in a Web Worker using Pyodide (WebAssembly).
 // A Blob worker needs no bundler entry and shares the page's origin, so cells
 // read the API as the signed-in user; workerGuard limits it to that.
-import { WORKER_GUARD } from "./workerGuard";
+import { WORKER_GUARD, workerPolicy } from "./workerGuard";
 
 export type KernelStatus =
   "not_started" | "loading" | "idle" | "running" | "error";
@@ -231,6 +231,7 @@ export function buildPyodideWorkerScript(
   origin: string,
 ): string {
   const baseUrl = normalizePyodideUrl(pyodideUrl);
+  // eval only works in a worker that did not inherit workerPolicy.
   // In a function, so a cell cannot reach these bindings through js.eval.
   return `
 (() => {
@@ -238,6 +239,13 @@ ${WORKER_GUARD}
 const PYODIDE_URL = ${JSON.stringify(baseUrl)};
 const API_ORIGIN = ${JSON.stringify(origin)};
 const BOOTSTRAP = ${JSON.stringify(PYTHON_BOOTSTRAP)};
+let confined = false;
+try {
+  self.eval("");
+} catch (_) {
+  confined = true;
+}
+if (!confined) throw new Error("This browser cannot isolate notebook cells.");
 installGuard(self, API_ORIGIN, PYODIDE_URL);
 
 let pyodide = null;
@@ -359,8 +367,8 @@ interface PendingRun {
 }
 
 export class PyodideKernel {
-  private worker: Worker | null = null;
-  private workerUrl: string | null = null;
+  private frame: HTMLIFrameElement | null = null;
+  private worker: Promise<Worker> | null = null;
   private status: KernelStatus = "not_started";
   private lastError: string | null = null;
   private statusListeners = new Set<
@@ -403,12 +411,20 @@ export class PyodideKernel {
     }
   }
 
-  private ensureWorker(): Worker {
-    if (this.worker) return this.worker;
+  private async startWorker(): Promise<Worker> {
+    // A Blob worker inherits the policy of the document that creates it.
+    const frame = document.createElement("iframe");
+    this.frame = frame;
+    frame.hidden = true;
+    frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="${workerPolicy(this.origin, this.pyodideUrl)}">`;
+    await new Promise((resolve) => {
+      frame.onload = resolve;
+      document.body.append(frame);
+    });
+    const scope = frame.contentWindow as Window & typeof globalThis;
     const script = buildPyodideWorkerScript(this.pyodideUrl, this.origin);
-    const blob = new Blob([script], { type: "text/javascript" });
-    this.workerUrl = URL.createObjectURL(blob);
-    const worker = new Worker(this.workerUrl);
+    const blob = new scope.Blob([script], { type: "text/javascript" });
+    const worker = new scope.Worker(scope.URL.createObjectURL(blob));
     worker.onmessage = (event: MessageEvent) => {
       const msg = event.data;
       if (msg.type === "status") {
@@ -438,29 +454,24 @@ export class PyodideKernel {
       }
       this.pending.clear();
     };
-    this.worker = worker;
     return worker;
   }
 
   runCell(code: string, onOutput: (output: CellOutput) => void): Promise<void> {
-    const worker = this.ensureWorker();
+    this.worker ??= this.startWorker();
+    const { worker } = this;
     if (this.status === "not_started") this.setStatus("loading");
     const id = this.nextId++;
     return new Promise((resolve) => {
       this.pending.set(id, { resolve, onOutput });
-      worker.postMessage({ type: "run", id, code });
+      worker.then((w) => w.postMessage({ type: "run", id, code }));
     });
   }
 
   dispose(): void {
-    if (this.worker) {
-      this.worker.terminate();
-      this.worker = null;
-    }
-    if (this.workerUrl) {
-      URL.revokeObjectURL(this.workerUrl);
-      this.workerUrl = null;
-    }
+    this.frame?.remove();
+    this.frame = null;
+    this.worker = null;
     for (const [, entry] of this.pending) {
       entry.resolve();
     }

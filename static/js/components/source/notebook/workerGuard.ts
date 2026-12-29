@@ -82,8 +82,18 @@ function installGuard(scope, apiOrigin, pyodideUrl) {
     "WebSocketStream",
     "WebTransport",
     "EventSource",
+    "caches",
   ]) {
     replace(name, undefined);
   }
 }
 `;
+
+// Enforced by the browser, also on requests the guard cannot hook (import()).
+export const workerPolicy = (origin: string, pyodideUrl: string) =>
+  [
+    "default-src 'none'",
+    "worker-src blob:",
+    `script-src blob: ${pyodideUrl} 'wasm-unsafe-eval'`,
+    `connect-src ${origin}/api/ ${pyodideUrl}`,
+  ].join("; ");
