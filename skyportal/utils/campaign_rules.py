@@ -120,12 +120,32 @@ class GwTriggerCriteria(CampaignInput):
     notice_stage: list[Literal["early_warning", "preliminary", "initial", "update"]] = (
         Field(default_factory=list)
     )
+    alert_group: list[Literal["CBC", "Burst"]] = Field(default_factory=list)
+    alert_search: list[str] = Field(default_factory=list)
+    min_instruments: int | None = Field(default=None, ge=1)
     require_grb: bool = False
     require_broker_match: bool = Field(
         default=False,
         validation_alias=AliasChoices("require_broker_match", "require_boom_match"),
     )
     require_confirmed_counterpart: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def default_burst_optional_cbc_fields(cls, data):
+        """Unmodeled Burst alerts are 2D-only and carry no HasNS or distance."""
+        if isinstance(data, dict):
+            groups = data.get("alert_group") or []
+            if (
+                isinstance(groups, list)
+                and groups
+                and all(str(g).lower() == "burst" for g in groups)
+            ):
+                updated = dict(data)
+                updated.setdefault("min_has_ns", None)
+                updated.setdefault("max_distance_mpc", None)
+                return updated
+        return data
 
     @model_validator(mode="after")
     def validate_ranges(self):
@@ -659,6 +679,9 @@ def evaluate_gw_trigger(
     chirp_mass_prob=None,
     observable_probability=None,
     notice_stage=None,
+    alert_group=None,
+    alert_search=None,
+    n_instruments=None,
 ):
     """Evaluate GW trigger criteria, returning (passed, failed_reasons)."""
     (
@@ -690,6 +713,7 @@ def evaluate_gw_trigger(
         ),
     )
     chirp_mass_prob = finite_number(chirp_mass_prob)
+    n_instruments = finite_number(n_instruments)
     failed = []
     allowed_stages = getattr(criteria, "notice_stage", None) or []
     if (
@@ -698,6 +722,28 @@ def evaluate_gw_trigger(
         and notice_stage not in allowed_stages
     ):
         failed.append(f"notice_stage: stage={notice_stage} not in {allowed_stages}")
+
+    allowed_groups = getattr(criteria, "alert_group", None) or []
+    if allowed_groups:
+        norm_groups = {str(g).lower() for g in allowed_groups}
+        if alert_group is None or str(alert_group).lower() not in norm_groups:
+            failed.append(f"alert_group: group={alert_group} not in {allowed_groups}")
+
+    allowed_searches = getattr(criteria, "alert_search", None) or []
+    if allowed_searches:
+        norm_searches = {str(s).lower() for s in allowed_searches}
+        if alert_search is None or str(alert_search).lower() not in norm_searches:
+            failed.append(
+                f"alert_search: search={alert_search} not in {allowed_searches}"
+            )
+
+    min_instruments = getattr(criteria, "min_instruments", None)
+    if min_instruments is not None and (
+        n_instruments is None or n_instruments < min_instruments
+    ):
+        failed.append(
+            f"min_instruments: instruments={n_instruments} < {min_instruments}"
+        )
 
     min_area = getattr(criteria, "min_area_deg2", None)
     if area is None or not (0 < area <= criteria.max_area_deg2):
