@@ -760,7 +760,11 @@ async def standardize_photometry_data(data, session, *, refs=None):
                                 data["altdata"][key] * max_num_elements
                             )
                         else:
-                            raise ValueError(f"{key} in altdata incorrect length")
+                            raise ValidationError(
+                                f"altdata {key} must have one value per photometry "
+                                f"point ({max_num_elements}), got "
+                                f"{len(data['altdata'][key])}."
+                            )
                 elif max_num_elements > 1:
                     data["altdata"][key] = [data["altdata"][key]] * max_num_elements
 
