@@ -733,6 +733,18 @@ def parse_tns_astronotes_index_html(
     return notes
 
 
+def _tns_retry_after(resp: requests.Response) -> int | None:
+    """Seconds to wait when TNS has no request left for us, else None."""
+    remaining = resp.headers.get("x-rate-limit-remaining")
+    if resp.status_code != 429 and remaining != "0":
+        return None
+    reset = resp.headers.get("x-rate-limit-reset") or resp.headers.get("retry-after")
+    try:
+        return max(1, int(float(reset)))
+    except (TypeError, ValueError):
+        return 60
+
+
 def fetch_recent_tns_astronotes(
     *,
     base_url: str = TNS_BASE_URL,
@@ -753,27 +765,10 @@ def fetch_recent_tns_astronotes(
         timeout=timeout,
     )
 
-    reset_hdr = resp.headers.get("x-rate-limit-reset") or resp.headers.get(
-        "retry-after"
-    )
-    retry_after: int | None = None
-    if reset_hdr:
-        try:
-            retry_after = max(1, int(float(reset_hdr)))
-        except ValueError:
-            retry_after = None
-
+    retry_after = _tns_retry_after(resp)
     if resp.status_code == 429:
-        return [], retry_after or 60
+        return [], retry_after
     resp.raise_for_status()
-
-    remaining_hdr = resp.headers.get("x-rate-limit-remaining")
-    if remaining_hdr is not None:
-        try:
-            if int(remaining_hdr) <= 0:
-                retry_after = retry_after or 60
-        except ValueError:
-            pass
 
     return parse_tns_astronotes_index_html(resp.text, base_url=base_url), retry_after
 
@@ -918,27 +913,10 @@ def fetch_tns_astronote_detail(
         },
         timeout=timeout,
     )
-    reset_hdr = resp.headers.get("x-rate-limit-reset") or resp.headers.get(
-        "retry-after"
-    )
-    retry_after: int | None = None
-    if reset_hdr:
-        try:
-            retry_after = max(1, int(float(reset_hdr)))
-        except ValueError:
-            retry_after = None
-
+    retry_after = _tns_retry_after(resp)
     if resp.status_code == 429:
-        return {"abstract": None, "authors": None}, retry_after or 60
+        return {"abstract": None, "authors": None}, retry_after
     resp.raise_for_status()
-
-    remaining_hdr = resp.headers.get("x-rate-limit-remaining")
-    if remaining_hdr is not None:
-        try:
-            if int(remaining_hdr) <= 0:
-                retry_after = retry_after or 60
-        except ValueError:
-            pass
 
     return parse_tns_astronote_detail_html(resp.text), retry_after
 

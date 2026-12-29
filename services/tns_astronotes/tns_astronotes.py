@@ -46,42 +46,41 @@ def poll_once(base_url=TNS_BASE_URL, timeout=15.0):
                 ).where(TNSAstroNote.astronote_id.in_(ids))
             ).all()
         }
-        fetched_details = 0
-        if not retry_after:
-            for note in notes:
-                if fetched_details >= MAX_DETAIL_FETCHES_PER_POLL:
+    fetched_details = 0
+    if not retry_after:
+        for note in notes:
+            if fetched_details >= MAX_DETAIL_FETCHES_PER_POLL:
+                break
+            an_id = note.get("astronote_id")
+            url = note.get("url")
+            if not an_id or not url:
+                continue
+            cur_abs, cur_auth = existing.get(an_id, (None, None))
+            needs_abs = _is_truncated_snippet(note.get("abstract")) and (
+                not cur_abs or _is_truncated_snippet(cur_abs)
+            )
+            needs_auth = _is_truncated_snippet(note.get("authors")) and (
+                not cur_auth or _is_truncated_snippet(cur_auth)
+            )
+            if not (needs_abs or needs_auth):
+                continue
+            if fetched_details > 0:
+                time.sleep(DETAIL_FETCH_DELAY_SECONDS)
+            fetched_details += 1
+            try:
+                detail, detail_retry = fetch_tns_astronote_detail(url, timeout=timeout)
+                if detail.get("abstract"):
+                    note["abstract"] = detail["abstract"]
+                if detail.get("authors"):
+                    note["authors"] = detail["authors"]
+                if detail_retry:
+                    retry_after = max(retry_after or 0, detail_retry)
                     break
-                an_id = note.get("astronote_id")
-                url = note.get("url")
-                if not an_id or not url:
-                    continue
-                cur_abs, cur_auth = existing.get(an_id, (None, None))
-                needs_abs = _is_truncated_snippet(note.get("abstract")) and (
-                    not cur_abs or _is_truncated_snippet(cur_abs)
+            except Exception as exc:
+                log(
+                    f"Skipping TNS detail fetch for {an_id} ({type(exc).__name__}: {exc})"
                 )
-                needs_auth = _is_truncated_snippet(note.get("authors")) and (
-                    not cur_auth or _is_truncated_snippet(cur_auth)
-                )
-                if not (needs_abs or needs_auth):
-                    continue
-                if fetched_details > 0:
-                    time.sleep(DETAIL_FETCH_DELAY_SECONDS)
-                try:
-                    detail, detail_retry = fetch_tns_astronote_detail(
-                        url, timeout=timeout
-                    )
-                    fetched_details += 1
-                    if detail.get("abstract"):
-                        note["abstract"] = detail["abstract"]
-                    if detail.get("authors"):
-                        note["authors"] = detail["authors"]
-                    if detail_retry:
-                        retry_after = max(retry_after or 0, detail_retry)
-                        break
-                except Exception as exc:
-                    log(
-                        f"Skipping TNS detail fetch for {an_id} ({type(exc).__name__}: {exc})"
-                    )
+    with DBSession() as db_session:
         count = upsert_tns_astronotes(notes, db_session)
     return count, retry_after
 

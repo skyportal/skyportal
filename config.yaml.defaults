@@ -1975,9 +1975,9 @@ einstein_probe:
 
 tns_astronotes:
   # Polite periodic poller for public TNS AstroNotes
-  # (https://www.wis-tns.org/astronotes). Performs a single GET request to the
-  # public index per poll_interval (no per-note scraping) and upserts notes into
-  # tns_astronotes for display and Obj.tns_name cross-linking in the News feed.
+  # (https://www.wis-tns.org/astronotes). Performs a GET request to the public
+  # index per poll_interval, and up to 10 for notes that it cuts, then upserts them
+  # into tns_astronotes for display and Obj.tns_name cross-linking in the News feed.
   enabled: True
   base_url: https://www.wis-tns.org
   # Seconds between index polls (minimum enforced in service: 300).
