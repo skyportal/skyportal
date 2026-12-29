@@ -25,6 +25,7 @@ from skyportal.models import (
     AssistantQuery,
     AssistantQuerySubscription,
     AssistantUsage,
+    AstroNoteHighlight,
     Broker,
     BrokerCredential,
     Candidate,
@@ -68,6 +69,7 @@ from skyportal.models import (
     GcnEventAssociation,
     GcnEventCrossmatchState,
     GcnEventExtraction,
+    GcnEventHighlight,
     GcnEventObj,
     GcnEventUser,
     GcnNotice,
@@ -7455,6 +7457,53 @@ def public_source_highlight(public_source, user_no_groups):
     if obj is not None:
         DBSession().delete(obj)
         DBSession().commit()
+
+
+@pytest.fixture()
+def public_astronote_highlight(public_tns_astronote, user_no_groups):
+    highlight = AstroNoteHighlight(
+        astronote_id=public_tns_astronote.astronote_id,
+        user_id=user_no_groups.id,
+    )
+    DBSession.add(highlight)
+    DBSession.commit()
+    highlight_id = highlight.id
+    yield highlight
+    obj = DBSession().scalar(
+        sa.select(AstroNoteHighlight).where(AstroNoteHighlight.id == highlight_id)
+    )
+    if obj is not None:
+        DBSession().delete(obj)
+        DBSession().commit()
+
+
+@pytest.fixture()
+def public_gcn_event_highlight(public_group, user, user_no_groups):
+    dateobs = utcnow_naive().replace(microsecond=0) + timedelta(
+        seconds=int(uuid.uuid4().int % 1000000)
+    )
+    gcnevent = GcnEvent(
+        dateobs=dateobs,
+        sent_by_id=user.id,
+        groups=user.groups,
+    )
+    DBSession.add(gcnevent)
+    DBSession.commit()
+    gcnevent_id = gcnevent.id
+
+    highlight = GcnEventHighlight(
+        dateobs=dateobs,
+        user_id=user_no_groups.id,
+    )
+    DBSession.add(highlight)
+    DBSession.commit()
+    highlight_id = highlight.id
+    yield highlight
+    for model, ident in ((GcnEventHighlight, highlight_id), (GcnEvent, gcnevent_id)):
+        row = DBSession().scalar(sa.select(model).where(model.id == ident))
+        if row is not None:
+            DBSession().delete(row)
+            DBSession().commit()
 
 
 @pytest.fixture()

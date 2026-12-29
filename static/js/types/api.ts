@@ -10011,6 +10011,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/gcn_event/{dateobs}/highlight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve highlight status for a GCN event
+         * @description Retrieve highlight count, users who highlighted a GCN event, and caller's remaining weekly budget.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dateobs: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Highlight a GCN event
+         * @description Spend one of the caller's weekly highlight slots to boost a GCN event in the news feed. Shares the limit of 5 highlights per rolling 7-day window.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dateobs: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /**
+         * Remove your highlight from a GCN event
+         * @description Remove the caller's highlight on a GCN event, freeing the weekly slot if within 7 days.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dateobs: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/gcn_circulars/auth": {
         parameters: {
             query?: never;
@@ -19879,6 +19991,118 @@ export interface paths {
                 header?: never;
                 path: {
                     obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/astronotes/{astronote_id}/highlight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve highlight status for a TNS AstroNote
+         * @description Retrieve highlight count, users who highlighted a TNS AstroNote, and caller's remaining weekly budget.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    astronote_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Highlight a TNS AstroNote
+         * @description Spend one of the caller's weekly highlight slots to boost a TNS AstroNote in the news feed. Shares the limit of 5 highlights per rolling 7-day window.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    astronote_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /**
+         * Remove your highlight from a TNS AstroNote
+         * @description Remove the caller's highlight on a TNS AstroNote, freeing the weekly slot if within 7 days.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    astronote_id: string;
                 };
                 cookie?: never;
             };
@@ -31118,6 +31342,52 @@ export interface components {
             message?: string;
             data?: components["schemas"]["AssociationNoID"][];
         };
+        AstroNoteHighlight: {
+            /** @description The TNSAstroNote the highlight relates to. */
+            readonly astronote?: components["schemas"]["TNSAstroNote"];
+            /** @description The User the highlight belongs to. */
+            readonly user?: components["schemas"]["User"];
+            /** @description ID of the TNSAstroNote the highlight relates to. */
+            astronote_id: string;
+            /** @description ID of the User the highlight belongs to. */
+            user_id: number;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleAstroNoteHighlight: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["AstroNoteHighlight"];
+        };
+        ArrayOfAstroNoteHighlights: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["AstroNoteHighlight"][];
+        };
+        AstroNoteHighlightNoID: {
+            /** @description The TNSAstroNote the highlight relates to. */
+            readonly astronote?: components["schemas"]["TNSAstroNote"];
+            /** @description The User the highlight belongs to. */
+            readonly user?: components["schemas"]["User"];
+            /** @description ID of the TNSAstroNote the highlight relates to. */
+            astronote_id: string;
+            /** @description ID of the User the highlight belongs to. */
+            user_id: number;
+        };
+        SingleAstroNoteHighlightNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["AstroNoteHighlightNoID"];
+        };
+        ArrayOfAstroNoteHighlightNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["AstroNoteHighlightNoID"][];
+        };
         Broker: {
             readonly filters?: components["schemas"]["Filter"][];
             /** @description Unique name of the broker. */
@@ -35400,6 +35670,58 @@ export interface components {
             status: "success";
             message?: string;
             data?: components["schemas"]["GcnEventExtractionNoID"][];
+        };
+        GcnEventHighlight: {
+            /** @description The GcnEvent the highlight relates to. */
+            readonly gcnevent?: components["schemas"]["GcnEvent"];
+            /** @description The User the highlight belongs to. */
+            readonly user?: components["schemas"]["User"];
+            /**
+             * Format: date-time
+             * @description UTC event timestamp of the GcnEvent the highlight relates to.
+             */
+            dateobs: string;
+            /** @description ID of the User the highlight belongs to. */
+            user_id: number;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleGcnEventHighlight: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GcnEventHighlight"];
+        };
+        ArrayOfGcnEventHighlights: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GcnEventHighlight"][];
+        };
+        GcnEventHighlightNoID: {
+            /** @description The GcnEvent the highlight relates to. */
+            readonly gcnevent?: components["schemas"]["GcnEvent"];
+            /** @description The User the highlight belongs to. */
+            readonly user?: components["schemas"]["User"];
+            /**
+             * Format: date-time
+             * @description UTC event timestamp of the GcnEvent the highlight relates to.
+             */
+            dateobs: string;
+            /** @description ID of the User the highlight belongs to. */
+            user_id: number;
+        };
+        SingleGcnEventHighlightNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GcnEventHighlightNoID"];
+        };
+        ArrayOfGcnEventHighlightNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GcnEventHighlightNoID"][];
         };
         GcnEventMMADetector: {
             readonly gcnevent?: components["schemas"]["GcnEvent"];

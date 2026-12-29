@@ -1,5 +1,5 @@
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import requests
 import sqlalchemy as sa
@@ -8,16 +8,19 @@ from tdtax import __version__, taxonomy
 from skyportal.model_util import create_token, delete_token
 from skyportal.models import (
     WEEKLY_HIGHLIGHT_BUDGET,
+    AstroNoteHighlight,
     Comment,
     DBSession,
     GcnEvent,
     GcnEventExtraction,
+    GcnEventHighlight,
     GcnTag,
     Role,
     Source,
     SourceHighlight,
     SourceReaction,
     Spectrum,
+    TNSAstroNote,
     User,
 )
 from skyportal.tests import api, cfg
@@ -1684,4 +1687,198 @@ def test_newsfeed_chocolate_bets_lifecycle(
         DBSession().execute(
             sa.delete(SourcePrediction).where(SourcePrediction.obj_id == obj_id)
         )
+        DBSession().commit()
+
+
+def test_newsfeed_astronote_and_gcn_highlights(
+    super_admin_user,
+    view_only_token,
+    public_group,
+):
+    """AstroNotes and GCN events can be highlighted directly, share the weekly
+    budget, boost in For you, filter via highlightedOnly, and appear in
+    top_highlighted with their own links."""
+    an_id = f"2026-{uuid.uuid4().int % 80000 + 10000}"
+    other_an_id = f"2026-{uuid.uuid4().int % 80000 + 10000}"
+    while other_an_id == an_id:
+        other_an_id = f"2026-{uuid.uuid4().int % 80000 + 10000}"
+    now = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
+    dateobs = now - timedelta(seconds=int(uuid.uuid4().int % 300) + 1)
+    alias = f"GRB_{uuid.uuid4().hex[:6]}"
+    an_url = f"https://www.wis-tns.org/astronotes/astronote/{an_id}"
+
+    note = TNSAstroNote(
+        astronote_id=an_id,
+        url=an_url,
+        title="First SEDM-FTW AstroNote",
+        note_type="Object/s-Discovery/Classification",
+        authors="A. Astronomer",
+        abstract="Automated classification of rapid transients.",
+        released_at=now,
+    )
+    other_note = TNSAstroNote(
+        astronote_id=other_an_id,
+        url=f"https://www.wis-tns.org/astronotes/astronote/{other_an_id}",
+        title="Un-highlighted AstroNote",
+        note_type="General",
+        authors="B. Observer",
+        abstract="Routine notice.",
+        released_at=now,
+    )
+    event = GcnEvent(
+        dateobs=dateobs,
+        sent_by_id=super_admin_user.id,
+        aliases=[alias],
+        groups=[public_group],
+    )
+    DBSession().add_all([note, other_note, event])
+    DBSession().commit()
+
+    dateobs_iso = dateobs.isoformat()
+    try:
+        # Highlight the AstroNote directly.
+        status, data = api(
+            "POST", f"astronotes/{an_id}/highlight", token=view_only_token
+        )
+        assert status == 200, data
+        assert data["data"]["astronote_id"] == an_id
+        assert data["data"]["count"] == 1
+        assert data["data"]["highlighted_by_me"] is True
+        after_an_remaining = data["data"]["remaining"]
+
+        status, data = api(
+            "GET", f"astronotes/{an_id}/highlight", token=view_only_token
+        )
+        assert status == 200, data
+        assert data["data"]["count"] == 1
+        assert data["data"]["highlighted_by_me"] is True
+        assert len(data["data"]["users"]) == 1
+
+        # Highlight the GCN event — shares the same weekly highlight budget.
+        status, data = api(
+            "POST", f"gcn_event/{dateobs_iso}/highlight", token=view_only_token
+        )
+        assert status == 200, data
+        assert data["data"]["dateobs"] == dateobs_iso
+        assert data["data"]["count"] == 1
+        assert data["data"]["highlighted_by_me"] is True
+        assert data["data"]["remaining"] == max(after_an_remaining - 1, 0)
+
+        status, data = api(
+            "GET", f"gcn_event/{dateobs_iso}/highlight", token=view_only_token
+        )
+        assert status == 200, data
+        assert data["data"]["count"] == 1
+        assert data["data"]["highlighted_by_me"] is True
+        assert len(data["data"]["users"]) == 1
+
+        # News feed activity attaches highlight payloads, boosts in For you,
+        # and lists both in top_highlighted with AstroNote/GCN metadata.
+        status, data = api(
+            "GET",
+            "newsfeed/activity",
+            token=view_only_token,
+            params={
+                "kinds": "tns_astronotes,gcn_events",
+                "mode": "for_you",
+                "limit": 50,
+            },
+        )
+        assert status == 200, data
+        payload = data["data"]
+        top = payload.get("top_highlighted") or []
+        an_top = [
+            entry
+            for entry in top
+            if entry.get("kind") == "astronote" and entry.get("astronote_id") == an_id
+        ]
+        gcn_top = [
+            entry
+            for entry in top
+            if entry.get("kind") == "gcn" and entry.get("dateobs") == dateobs_iso
+        ]
+        assert an_top and an_top[0]["url"] == an_url
+        assert an_top[0]["label"] == f"AstroNote {an_id}"
+        assert gcn_top and gcn_top[0]["label"] == alias
+
+        an_items = [
+            i
+            for i in payload["items"]
+            if i["kind"] == "tns_astronotes"
+            and i.get("astronote", {}).get("astronote_id") == an_id
+        ]
+        gcn_items = [
+            i
+            for i in payload["items"]
+            if i["kind"] == "gcn_events" and i.get("gcn", {}).get("aliases") == [alias]
+        ]
+        assert an_items
+        assert an_items[0]["astronote"]["highlight"]["count"] == 1
+        assert an_items[0]["astronote"]["highlight"]["highlighted_by_me"] is True
+        assert an_items[0]["reason"] == "Highlighted by 1 person"
+        assert gcn_items
+        assert gcn_items[0]["gcn"]["highlight"]["count"] == 1
+        assert gcn_items[0]["gcn"]["highlight"]["highlighted_by_me"] is True
+        assert gcn_items[0]["reason"] == "Highlighted by 1 person"
+
+        # highlightedOnly=true keeps the highlighted AstroNote & GCN event and
+        # excludes the un-highlighted AstroNote.
+        status, data = api(
+            "GET",
+            "newsfeed/activity",
+            token=view_only_token,
+            params={
+                "kinds": "tns_astronotes,gcn_events",
+                "highlightedOnly": "true",
+                "limit": 50,
+            },
+        )
+        assert status == 200, data
+        hl_an_ids = {
+            i["astronote"]["astronote_id"]
+            for i in data["data"]["items"]
+            if i["kind"] == "tns_astronotes"
+        }
+        hl_gcn_aliases = {
+            tuple(i["gcn"]["aliases"])
+            for i in data["data"]["items"]
+            if i["kind"] == "gcn_events"
+        }
+        assert an_id in hl_an_ids
+        assert other_an_id not in hl_an_ids
+        assert (alias,) in hl_gcn_aliases
+
+        # Removing both highlights frees both weekly slots.
+        status, data = api(
+            "DELETE", f"astronotes/{an_id}/highlight", token=view_only_token
+        )
+        assert status == 200, data
+        assert data["data"]["count"] == 0
+        assert data["data"]["highlighted_by_me"] is False
+
+        status, data = api(
+            "DELETE", f"gcn_event/{dateobs_iso}/highlight", token=view_only_token
+        )
+        assert status == 200, data
+        assert data["data"]["count"] == 0
+        assert data["data"]["highlighted_by_me"] is False
+        assert data["data"]["remaining"] == min(
+            after_an_remaining + 1, WEEKLY_HIGHLIGHT_BUDGET
+        )
+    finally:
+        DBSession().rollback()
+        DBSession().execute(
+            sa.delete(AstroNoteHighlight).where(
+                AstroNoteHighlight.astronote_id.in_([an_id, other_an_id])
+            )
+        )
+        DBSession().execute(
+            sa.delete(GcnEventHighlight).where(GcnEventHighlight.dateobs == dateobs)
+        )
+        DBSession().execute(
+            sa.delete(TNSAstroNote).where(
+                TNSAstroNote.astronote_id.in_([an_id, other_an_id])
+            )
+        )
+        DBSession().execute(sa.delete(GcnEvent).where(GcnEvent.dateobs == dateobs))
         DBSession().commit()

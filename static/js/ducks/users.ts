@@ -86,6 +86,7 @@ export interface ActivityGcn {
   subject?: string | null;
   submitter?: string | null;
   body?: string | null;
+  highlight?: ActivityHighlight;
 }
 
 export interface ActivityAstroNoteMatchedObj {
@@ -104,6 +105,7 @@ export interface ActivityAstroNote {
   related_tns_names: string[];
   released_at: string;
   matched_objs: ActivityAstroNoteMatchedObj[];
+  highlight?: ActivityHighlight;
 }
 
 export interface ActivityItem {

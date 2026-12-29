@@ -18,12 +18,14 @@ from ...models import (
     HIGHLIGHT_WINDOW_DAYS,
     Allocation,
     Annotation,
+    AstroNoteHighlight,
     Classification,
     Comment,
     FollowupRequest,
     GcnCircular,
     GcnEvent,
     GcnEventExtraction,
+    GcnEventHighlight,
     Group,
     GroupUser,
     Instrument,
@@ -60,6 +62,8 @@ from .internal.recent_gcn_extractions import _summarize as summarize_gcn_extract
 from .internal.source_views import t_index
 from .source_highlight import (
     early_spotter_highlights,
+    highlight_summary_for_astronotes,
+    highlight_summary_for_gcns,
     highlight_summary_for_objs,
     reaction_summary_for_objs,
     top_highlighted_this_week,
@@ -970,6 +974,16 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         return []
 
     candidate_obj_ids = {item["obj_id"] for _, item in ranked_items if item["obj_id"]}
+    candidate_astronote_ids = {
+        item["astronote"]["astronote_id"]
+        for _, item in ranked_items
+        if item.get("astronote")
+    }
+    candidate_gcn_dateobs = {
+        item["gcn"]["dateobs"].replace(tzinfo=None)
+        for _, item in ranked_items
+        if item.get("gcn") and isinstance(item["gcn"].get("dateobs"), datetime)
+    }
 
     favorite_objs = set()
     interest_objs = set()
@@ -979,6 +993,8 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
     my_classes = set()
     my_highlighted_objs = set()
     highlight_counts = {}
+    astronote_highlight_counts = {}
+    gcn_highlight_counts = {}
     reaction_pos_counts = defaultdict(int)
     reaction_bogus_counts = defaultdict(int)
     viewers_by_obj = {}
@@ -997,6 +1013,37 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         int(u) for u in (signals.get("followed_users") or ()) if str(u).isdigit()
     }
     watched_gcns = set(signals.get("watched_gcns") or ())
+    highlight_since = now - timedelta(days=HIGHLIGHT_WINDOW_DAYS)
+
+    if candidate_astronote_ids:
+        an_hl_rows = (
+            await session.execute(
+                sa.select(
+                    AstroNoteHighlight.astronote_id, func.count(AstroNoteHighlight.id)
+                )
+                .where(
+                    AstroNoteHighlight.astronote_id.in_(candidate_astronote_ids),
+                    AstroNoteHighlight.created_at > highlight_since,
+                    AstroNoteHighlight.created_at <= now,
+                )
+                .group_by(AstroNoteHighlight.astronote_id)
+            )
+        ).all()
+        astronote_highlight_counts = dict(an_hl_rows)
+
+    if candidate_gcn_dateobs:
+        gcn_hl_rows = (
+            await session.execute(
+                sa.select(GcnEventHighlight.dateobs, func.count(GcnEventHighlight.id))
+                .where(
+                    GcnEventHighlight.dateobs.in_(candidate_gcn_dateobs),
+                    GcnEventHighlight.created_at > highlight_since,
+                    GcnEventHighlight.created_at <= now,
+                )
+                .group_by(GcnEventHighlight.dateobs)
+            )
+        ).all()
+        gcn_highlight_counts = dict(gcn_hl_rows)
 
     if candidate_obj_ids:
         favorite_objs = set(
@@ -1022,7 +1069,6 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         )
 
         # Recent highlights on candidates + caller's own highlighted sources for taste profile.
-        highlight_since = now - timedelta(days=HIGHLIGHT_WINDOW_DAYS)
         highlight_rows = (
             await session.execute(
                 sa.select(SourceHighlight.obj_id, func.count(SourceHighlight.id))
@@ -1294,11 +1340,24 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         bonus = 0.0
 
         recent_viewers = viewers_by_obj.get(obj_id, 0)
-        highlight_count = highlight_counts.get(obj_id, 0)
-        if highlight_count > 0:
+        if item.get("astronote"):
+            highlight_count = astronote_highlight_counts.get(
+                item["astronote"]["astronote_id"], 0
+            )
+            underdog = 1.0
+        elif item.get("gcn"):
+            raw_dt = item["gcn"].get("dateobs")
+            dt_key = (
+                raw_dt.replace(tzinfo=None) if isinstance(raw_dt, datetime) else None
+            )
+            highlight_count = gcn_highlight_counts.get(dt_key, 0) if dt_key else 0
+            underdog = 1.0
+        else:
+            highlight_count = highlight_counts.get(obj_id, 0)
             # Underdog multiplier: overlooked sources with few views get an
             # extra lift when someone spends a weekly highlight on them.
             underdog = 1.5 if recent_viewers <= 3 else 1.0
+        if highlight_count > 0:
             highlight_boost = 3.5 * math.log1p(highlight_count) * underdog
             bonus += highlight_boost
             noun = "person" if highlight_count == 1 else "people"
@@ -1922,13 +1981,32 @@ class NewsFeedActivityHandler(BaseHandler):
                         )
 
                 if highlighted_only:
-                    stmt = stmt.where(
-                        model.obj_id.in_(
-                            sa.select(SourceHighlight.obj_id).where(
-                                SourceHighlight.created_at > highlight_filter_since
+                    if model is TNSAstroNote:
+                        stmt = stmt.where(
+                            TNSAstroNote.astronote_id.in_(
+                                sa.select(AstroNoteHighlight.astronote_id).where(
+                                    AstroNoteHighlight.created_at
+                                    > highlight_filter_since
+                                )
                             )
                         )
-                    )
+                    elif model in (GcnEvent, GcnEventExtraction):
+                        stmt = stmt.where(
+                            model.dateobs.in_(
+                                sa.select(GcnEventHighlight.dateobs).where(
+                                    GcnEventHighlight.created_at
+                                    > highlight_filter_since
+                                )
+                            )
+                        )
+                    else:
+                        stmt = stmt.where(
+                            model.obj_id.in_(
+                                sa.select(SourceHighlight.obj_id).where(
+                                    SourceHighlight.created_at > highlight_filter_since
+                                )
+                            )
+                        )
                 if hidden_objs and name not in EXTERNAL_KINDS:
                     stmt = stmt.where(model.obj_id.notin_(hidden_objs))
 
@@ -1964,7 +2042,7 @@ class NewsFeedActivityHandler(BaseHandler):
 
             ranked_items = []
             for name in kinds:
-                if (highlighted_only or disagreement_only) and name in EXTERNAL_KINDS:
+                if disagreement_only and name in EXTERNAL_KINDS:
                     continue
                 model, column, detail = NEWSFEED_ACTIVITY[name]
                 rows = []
@@ -2075,9 +2153,25 @@ class NewsFeedActivityHandler(BaseHandler):
                 )
 
             page_obj_ids = {item["obj_id"] for item in page_items if item["obj_id"]}
+            page_astronote_ids = {
+                item["astronote"]["astronote_id"]
+                for item in page_items
+                if item.get("astronote")
+            }
+            page_gcn_dateobs = {
+                item["gcn"]["dateobs"]
+                for item in page_items
+                if item.get("gcn") and item["gcn"].get("dateobs") is not None
+            }
             objs, filter_colors = await activity_objs(session, viewer, page_obj_ids)
             highlights = await highlight_summary_for_objs(
                 session, viewer, me_id, page_obj_ids
+            )
+            astronote_highlights = await highlight_summary_for_astronotes(
+                session, viewer, me_id, page_astronote_ids
+            )
+            gcn_highlights = await highlight_summary_for_gcns(
+                session, viewer, me_id, page_gcn_dateobs
             )
             reactions = await reaction_summary_for_objs(
                 session, viewer, me_id, page_obj_ids
@@ -2088,6 +2182,20 @@ class NewsFeedActivityHandler(BaseHandler):
             for obj_id, highlight in highlights.items():
                 if obj_id in objs:
                     objs[obj_id]["highlight"] = highlight
+            for item in page_items:
+                if item.get("astronote"):
+                    an_id = item["astronote"]["astronote_id"]
+                    if an_id in astronote_highlights:
+                        item["astronote"]["highlight"] = astronote_highlights[an_id]
+                if item.get("gcn") and item["gcn"].get("dateobs") is not None:
+                    raw_dt = item["gcn"]["dateobs"]
+                    dt_key = (
+                        raw_dt.replace(tzinfo=None).isoformat()
+                        if isinstance(raw_dt, datetime)
+                        else str(raw_dt)
+                    )
+                    if dt_key in gcn_highlights:
+                        item["gcn"]["highlight"] = gcn_highlights[dt_key]
             for obj_id, react_map in reactions.items():
                 if obj_id in objs:
                     objs[obj_id]["reactions"] = react_map

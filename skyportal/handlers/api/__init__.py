@@ -332,6 +332,8 @@ from .source import (
 from .source_exists import SourceExistsHandler
 from .source_groups import SourceGroupsHandler
 from .source_highlight import (
+    AstroNoteHighlightHandler,
+    GcnEventHighlightHandler,
     SourceHighlightHandler,
     SourcePredictionHandler,
     SourceReactionHandler,
