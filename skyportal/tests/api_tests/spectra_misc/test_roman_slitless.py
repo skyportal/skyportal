@@ -657,6 +657,19 @@ def test_service_runs_the_analysis_service_and_posts_its_spectra(
         svc.poll_once(settings)
         assert spectra_of(source.id) == []
 
+        for status, message in (
+            ("completed", ""),
+            (
+                "failure",
+                analysis_handlers.start_request_timeout_message(service.url),
+            ),
+        ):
+            analysis.status, analysis.status_message = status, message
+            DBSession().commit()
+            svc.collect_once(settings)
+            row = rows_of(source.id)[prism]
+            assert (row.status, row.attempts) == ("queued", 0)
+
         bundle = bridge_bundle(source.id, [prism], 61318.16)
         status, data = api(
             "POST", f"webhook/obj_analysis/{analysis.token}", data=bundle

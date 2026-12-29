@@ -11,6 +11,8 @@ from baselayer.app.env import load_env
 from baselayer.app.flow import Flow
 from baselayer.app.models import init_db, new_session, session_context_id
 from baselayer.log import make_log
+from skyportal.facility_apis.roman import RESULTS_DELAY, RUNNING
+from skyportal.handlers.api.analysis import start_request_timeout_message
 from skyportal.handlers.api.spectrum import post_spectrum
 from skyportal.models import (
     AnalysisService,
@@ -405,15 +407,25 @@ def collect_finished(instrument_id, settings):
                 if analysis_id is not None
                 else None
             )
-            if analysis is not None and analysis.status in ("queued", "pending"):
+            if analysis is None:
+                status, message, data = "failure", "the analysis was deleted", {}
+            elif (
+                analysis.status in RUNNING
+                or analysis.status_message
+                == start_request_timeout_message(analysis.analysis_service.url)
+            ):
                 if (
                     analysis.invalid_after is None
                     or utcnow_naive() < analysis.invalid_after
                 ):
                     continue
                 status, message, data = "failure", "timed out", {}
-            elif analysis is None:
-                status, message, data = "failure", "the analysis was deleted", {}
+            elif (
+                analysis.status == "completed"
+                and not rs.results_data(analysis.data)
+                and utcnow_naive() < analysis.last_activity + RESULTS_DELAY
+            ):
+                continue
             else:
                 status = "success" if analysis.status == "completed" else "failure"
                 message = analysis.status_message
