@@ -5,15 +5,15 @@ from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 
 import sqlalchemy as sa
-from sqlalchemy import desc, func, or_
-from sqlalchemy.orm import load_only, selectinload
-
-from baselayer.app.access import auth_or_token
 from skyportal_py_models.news_feed import (
     DEFAULT_NEWSFEED_ITEMS,
     MAX_NEWSFEED_ITEMS,
     NewsFeedGetQuery,
 )
+from sqlalchemy import desc, func, or_
+from sqlalchemy.orm import load_only, selectinload
+
+from baselayer.app.access import auth_or_token
 
 from ...models import (
     HIGHLIGHT_WINDOW_DAYS,
