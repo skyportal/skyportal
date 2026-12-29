@@ -1,13 +1,13 @@
 from typing import Annotated
 
 from pydantic import Field
+from skyportal_py_models.analysis import AnalysisWebhookPostBody
 from sqlalchemy.orm import selectinload
 
 from baselayer.app import models as baselayer_models
 from baselayer.app.env import load_env
 from baselayer.app.flow import Flow
 from baselayer.log import make_log
-from skyportal_py_models.analysis import AnalysisWebhookPostBody
 
 from ...models import Annotation, Classification, Group, ObjAnalysis, Source, Taxonomy
 from ...utils.embedding_store import delete_embedding, upsert_embedding

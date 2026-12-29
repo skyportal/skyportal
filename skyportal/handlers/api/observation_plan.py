@@ -49,6 +49,21 @@ from matplotlib import animation, dates
 from pydantic import Field
 from simsurvey.models import AngularTimeSeriesSource
 from simsurvey.utils import model_tools
+from skyportal_py_models.observation_plans import (
+    MAX_OBSERVATION_PLAN_REQUESTS,
+    DefaultObservationPlanPostBody,
+    DefaultObservationPlanPostResponse,
+    ObservationPlanCreateObservingRunPostBody,
+    ObservationPlanFieldsDeleteBody,
+    ObservationPlanManualPostBody,
+    ObservationPlanManualPostResponse,
+    ObservationPlanNameGetQuery,
+    ObservationPlanPlotGetQuery,
+    ObservationPlanRequestGetQuery,
+    ObservationPlanRequestPostBody,
+    ObservationPlanRequestPostResponse,
+    ObservationPlanSimSurveyGetQuery,
+)
 from sncosmo import get_bandpass
 from sqlalchemy import func
 from sqlalchemy.orm import (
@@ -72,21 +87,6 @@ from skyportal.utils.calculations import get_rise_set_time, get_target
 from skyportal.utils.observation_plan import (
     convert_plan_to_rubin_format,
     generate_observation_plan_statistics,
-)
-from skyportal_py_models.observation_plans import (
-    MAX_OBSERVATION_PLAN_REQUESTS,
-    DefaultObservationPlanPostBody,
-    DefaultObservationPlanPostResponse,
-    ObservationPlanCreateObservingRunPostBody,
-    ObservationPlanFieldsDeleteBody,
-    ObservationPlanManualPostBody,
-    ObservationPlanManualPostResponse,
-    ObservationPlanNameGetQuery,
-    ObservationPlanPlotGetQuery,
-    ObservationPlanRequestGetQuery,
-    ObservationPlanRequestPostBody,
-    ObservationPlanRequestPostResponse,
-    ObservationPlanSimSurveyGetQuery,
 )
 
 from ...models import (

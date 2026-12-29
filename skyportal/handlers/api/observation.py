@@ -19,18 +19,6 @@ from astropy.time import Time, TimeDelta
 from marshmallow.exceptions import ValidationError
 from pydantic import BaseModel, ConfigDict, Field
 from regions import Regions
-from sqlalchemy.orm import (
-    joinedload,
-    selectinload,
-    undefer,
-)
-from tornado.ioloop import IOLoop
-
-from baselayer.app.access import auth_or_token, permissions
-from baselayer.app.custom_exceptions import AccessError
-from baselayer.app.env import load_env
-from baselayer.app.flow import Flow
-from baselayer.log import make_log
 from skyportal_py_models.observations import (
     MAX_OBSERVATIONS,
     ObservationAirmassPostBody,
@@ -46,6 +34,18 @@ from skyportal_py_models.observations import (
     ObservationTreasureMapPostBody,
     ObservationTreasureMapPostQuery,
 )
+from sqlalchemy.orm import (
+    joinedload,
+    selectinload,
+    undefer,
+)
+from tornado.ioloop import IOLoop
+
+from baselayer.app.access import auth_or_token, permissions
+from baselayer.app.custom_exceptions import AccessError
+from baselayer.app.env import load_env
+from baselayer.app.flow import Flow
+from baselayer.log import make_log
 
 from ...models import (
     Allocation,
