@@ -1882,3 +1882,186 @@ def test_newsfeed_astronote_and_gcn_highlights(
         )
         DBSession().execute(sa.delete(GcnEvent).where(GcnEvent.dateobs == dateobs))
         DBSession().commit()
+
+
+def test_newsfeed_impressions_demote_seen_and_reset_on_new_activity(
+    user,
+    super_admin_token,
+    view_only_token,
+    public_group,
+):
+    """Scroll-past impressions demote already-seen items in For you while
+    keeping Latest chronological and resurfacing items when new activity lands."""
+    unseen_obj = str(uuid.uuid4())
+    seen_obj = str(uuid.uuid4())
+    for obj_id in (unseen_obj, seen_obj):
+        status, data = api(
+            "POST",
+            "sources",
+            data={
+                "id": obj_id,
+                "ra": 210.1,
+                "dec": 15.2,
+                "group_ids": [public_group.id],
+            },
+            token=super_admin_token,
+        )
+        assert status == 200, data
+
+    unseen_an = f"2026-{uuid.uuid4().int % 80000 + 10000}"
+    seen_an = f"2026-{uuid.uuid4().int % 80000 + 10000}"
+    while seen_an == unseen_an:
+        seen_an = f"2026-{uuid.uuid4().int % 80000 + 10000}"
+    now = datetime.now(UTC).replace(tzinfo=None)
+    DBSession().add_all(
+        [
+            TNSAstroNote(
+                astronote_id=unseen_an,
+                url=f"https://www.wis-tns.org/astronotes/astronote/{unseen_an}",
+                title="Older unseen AstroNote",
+                note_type="General",
+                released_at=now - timedelta(minutes=2),
+                created_at=now - timedelta(minutes=2),
+            ),
+            TNSAstroNote(
+                astronote_id=seen_an,
+                url=f"https://www.wis-tns.org/astronotes/astronote/{seen_an}",
+                title="Newer seen AstroNote",
+                note_type="General",
+                released_at=now - timedelta(seconds=5),
+                created_at=now - timedelta(seconds=5),
+            ),
+        ]
+    )
+    DBSession().commit()
+
+    try:
+        # Invalid payload rejected cleanly.
+        status, _ = api(
+            "POST",
+            "newsfeed/impressions",
+            data={"items": "not-a-list"},
+            token=view_only_token,
+        )
+        assert status == 400
+
+        # Record scroll-past impressions on the newer source and newer AstroNote.
+        status, data = api(
+            "POST",
+            "newsfeed/impressions",
+            data={
+                "items": [
+                    {"key": f"source:{seen_obj}", "dwell_ms": 2200},
+                    {"key": f"astronote:{seen_an}", "dwell_ms": 4800},
+                    {"key": "invalid:ignored", "dwell_ms": 5000},
+                ]
+            },
+            token=view_only_token,
+        )
+        assert status == 200, data
+        assert data["data"]["recorded"] == 2
+
+        # Same-session duplicate updates max dwell without double-counting.
+        status, data = api(
+            "POST",
+            "newsfeed/impressions",
+            data={"items": [{"key": f"source:{seen_obj}", "dwell_ms": 5100}]},
+            token=view_only_token,
+        )
+        assert status == 200, data
+        DBSession().expire_all()
+        stored = DBSession().scalar(
+            sa.select(User.preferences).where(User.id == user.id)
+        )
+        impressions = (stored or {}).get("newsFeedImpressions") or {}
+        assert impressions[f"source:{seen_obj}"]["count"] == 1
+        assert impressions[f"source:{seen_obj}"]["dwell_ms"] == 5100
+
+        # For you ranks the unseen source and unseen AstroNote above the seen ones.
+        status, data = api(
+            "GET",
+            "newsfeed/activity",
+            token=view_only_token,
+            params={"kinds": "sources_saved", "mode": "for_you", "limit": 50},
+        )
+        assert status == 200, data
+        src_pos = {
+            i["obj_id"]: idx
+            for idx, i in enumerate(data["data"]["items"])
+            if i["obj_id"] in (unseen_obj, seen_obj)
+        }
+        assert unseen_obj in src_pos and seen_obj in src_pos
+        assert src_pos[unseen_obj] < src_pos[seen_obj]
+
+        status, data = api(
+            "GET",
+            "newsfeed/activity",
+            token=view_only_token,
+            params={"kinds": "tns_astronotes", "mode": "for_you", "limit": 50},
+        )
+        assert status == 200, data
+        an_pos = {
+            i["astronote"]["astronote_id"]: idx
+            for idx, i in enumerate(data["data"]["items"])
+            if i.get("astronote")
+            and i["astronote"]["astronote_id"] in (unseen_an, seen_an)
+        }
+        assert unseen_an in an_pos and seen_an in an_pos
+        assert an_pos[unseen_an] < an_pos[seen_an]
+
+        # Latest mode stays strictly chronological regardless of impressions.
+        status, data = api(
+            "GET",
+            "newsfeed/activity",
+            token=view_only_token,
+            params={"kinds": "tns_astronotes", "mode": "latest", "limit": 50},
+        )
+        assert status == 200, data
+        latest_an_pos = {
+            i["astronote"]["astronote_id"]: idx
+            for idx, i in enumerate(data["data"]["items"])
+            if i.get("astronote")
+            and i["astronote"]["astronote_id"] in (unseen_an, seen_an)
+        }
+        assert latest_an_pos[seen_an] < latest_an_pos[unseen_an]
+
+        # New activity arriving after the impression resets the seen penalty.
+        status, data = api(
+            "POST",
+            f"sources/{seen_obj}/comments",
+            data={"text": "Fresh spectrum just arrived!"},
+            token=super_admin_token,
+        )
+        assert status == 200, data
+        DBSession().execute(
+            sa.update(Comment).where(Comment.obj_id == seen_obj).values(bot=False)
+        )
+        DBSession().commit()
+
+        status, data = api(
+            "GET",
+            "newsfeed/activity",
+            token=view_only_token,
+            params={"kinds": "comments", "mode": "for_you", "limit": 50},
+        )
+        assert status == 200, data
+        fresh_items = [
+            i
+            for i in data["data"]["items"]
+            if i["kind"] == "comments" and i["obj_id"] == seen_obj
+        ]
+        assert fresh_items
+        assert fresh_items[0]["reason"] == "New since you saw it"
+    finally:
+        DBSession().rollback()
+        db_user = DBSession().get(User, user.id)
+        if db_user is not None and isinstance(db_user.preferences, dict):
+            prefs = dict(db_user.preferences)
+            prefs.pop("newsFeedImpressions", None)
+            db_user.preferences = prefs
+        DBSession().execute(
+            sa.delete(TNSAstroNote).where(
+                TNSAstroNote.astronote_id.in_([unseen_an, seen_an])
+            )
+        )
+        DBSession().commit()
