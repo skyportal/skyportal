@@ -2153,10 +2153,13 @@ class ObservationSimSurveyHandler(BaseHandler):
 
         from ...utils.survey_sim import (
             ALL_EFFICIENCY_MODEL_NAMES,
+            DEFAULT_INLINE_SKYMAP_NSIDE,
             LEGACY_SIMSURVEY_MODELS,
             build_survey_sim_parameters,
             dispatch_survey_sim_analysis,
             find_survey_sim_service_async,
+            normalize_inline_observations,
+            serialize_inline_skymap,
         )
 
         if model_name not in ALL_EFFICIENCY_MODEL_NAMES:
@@ -2278,13 +2281,33 @@ class ObservationSimSurveyHandler(BaseHandler):
             sea_id = survey_efficiency_analysis.id
 
             if survey_sim_service is not None:
-                author = await session.get(User, self.associated_user_object.id)
-                skymap_url = (
-                    f"/api/localization/{localization.dateobs.isoformat()}"
-                    f"/name/{localization.localization_name}/download"
-                    if localization is not None
-                    else None
+                obs_data = await get_observations(
+                    session,
+                    start_date,
+                    end_date,
+                    telescope_name=instrument.telescope.name,
+                    instrument_name=instrument.name,
+                    localization_dateobs=localization.dateobs,
+                    localization_name=localization.localization_name,
+                    localization_cumprob=localization_cumprob,
                 )
+                inline_obs = normalize_inline_observations(
+                    obs_data.get("observations") or [], instrument=instrument
+                )
+                if not inline_obs:
+                    survey_efficiency_analysis.status = (
+                        "failed: no matching observations found"
+                    )
+                    await session.commit()
+                    return self.error(
+                        "Need at least one observation to evaluate efficiency"
+                    )
+                nside = int(
+                    optional_injection_parameters.get("skymap_nside")
+                    or DEFAULT_INLINE_SKYMAP_NSIDE
+                )
+                inline_skymap = serialize_inline_skymap(localization, nside=nside)
+                author = await session.get(User, self.associated_user_object.id)
                 analysis_params = build_survey_sim_parameters(
                     model_name=model_name,
                     number_of_injections=number_of_injections,
@@ -2297,7 +2320,6 @@ class ObservationSimSurveyHandler(BaseHandler):
                     start_date=Time(start_date).isot,
                     end_date=Time(end_date).isot,
                     localization_cumprob=localization_cumprob,
-                    skymap_url=skymap_url,
                     survey_efficiency_id=sea_id,
                     survey_efficiency_type="SurveyEfficiencyForObservations",
                 )
@@ -2309,6 +2331,8 @@ class ObservationSimSurveyHandler(BaseHandler):
                     author=author,
                     groups=groups,
                     analysis_parameters=analysis_params,
+                    inline_skymap=inline_skymap,
+                    inline_observations=inline_obs,
                     background=True,
                 )
                 survey_efficiency_analysis.payload = {

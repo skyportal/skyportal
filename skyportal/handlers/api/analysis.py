@@ -606,6 +606,19 @@ def _build_gcnevent_analysis(
         "gps": float(Time(event.dateobs).gps),
         **_localization_payload(localization),
     }
+    from ...utils.survey_sim import (
+        is_survey_sim_service,
+        populate_inline_survey_sim_inputs_sync,
+    )
+
+    if is_survey_sim_service(analysis_service):
+        populate_inline_survey_sim_inputs_sync(
+            session,
+            inputs,
+            event=event,
+            localization=localization,
+            analysis_parameters=analysis_parameters,
+        )
 
     stmt = (
         GcnEventAnalysis.select(current_user)
@@ -1019,6 +1032,19 @@ async def post_analysis_async(
             "gps": float(Time(event.dateobs).gps),
             **_localization_payload(localization),
         }
+        from ...utils.survey_sim import (
+            is_survey_sim_service,
+            populate_inline_survey_sim_inputs,
+        )
+
+        if is_survey_sim_service(analysis_service):
+            await populate_inline_survey_sim_inputs(
+                session,
+                inputs,
+                event=event,
+                localization=localization,
+                analysis_parameters=analysis_parameters,
+            )
         stmt = (
             GcnEventAnalysis.select(current_user)
             .where(GcnEventAnalysis.dateobs == event.dateobs)

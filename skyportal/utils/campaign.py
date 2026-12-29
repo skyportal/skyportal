@@ -46,9 +46,13 @@ from .campaign_rules import (
 from .campaign_trigger import NOTICE_TYPES_BY_TRIGGER, discover_campaigns
 from .naive_datetime import utcnow_naive
 from .survey_sim import (
+    DEFAULT_INLINE_SKYMAP_NSIDE,
     build_survey_sim_parameters,
     dispatch_survey_sim_analysis,
+    fetch_inline_executed_observations,
     find_survey_sim_service,
+    normalize_inline_observations,
+    serialize_inline_skymap,
 )
 from .target_visibility import observability_inputs, observability_window
 
@@ -1479,6 +1483,7 @@ async def run_campaign_survey_sim(campaign_id, row_id, spec):
     from ..models import (
         AnalysisService,
         EventObservationPlan,
+        PlannedObservation,
         SurveyEfficiencyForObservationPlan,
         SurveyEfficiencyForObservations,
     )
@@ -1498,9 +1503,10 @@ async def run_campaign_survey_sim(campaign_id, row_id, spec):
             sa.select(CampaignStep)
             .where(CampaignStep.id == row_id)
             .options(
-                selectinload(CampaignStep.request).selectinload(
-                    ObservationPlanRequest.observation_plans
-                ),
+                selectinload(CampaignStep.request)
+                .selectinload(ObservationPlanRequest.observation_plans)
+                .selectinload(EventObservationPlan.planned_observations)
+                .joinedload(PlannedObservation.field),
                 selectinload(CampaignStep.request)
                 .selectinload(ObservationPlanRequest.allocation)
                 .selectinload(Allocation.instrument)
@@ -1544,10 +1550,39 @@ async def run_campaign_survey_sim(campaign_id, row_id, spec):
             if alloc is not None:
                 instrument = alloc.instrument
 
-        skymap_url = (
-            f"/api/localization/{localization.dateobs.isoformat()}"
-            f"/name/{localization.localization_name}/download"
+        inline_skymap = serialize_inline_skymap(
+            localization, nside=DEFAULT_INLINE_SKYMAP_NSIDE
         )
+        inline_obs = []
+        if stage == "planned" and step.request is not None:
+            planned = [
+                obs
+                for plan in (step.request.observation_plans or [])
+                for obs in (plan.planned_observations or [])
+            ]
+            inline_obs = normalize_inline_observations(planned, instrument=instrument)
+        elif stage == "observed" and instrument is not None:
+            window_days = float(sim_cfg.get("window_days", 3.0))
+            inline_obs, _ = await fetch_inline_executed_observations(
+                session,
+                instrument_id=instrument.id,
+                start_date=campaign.event.dateobs,
+                end_date=campaign.event.dateobs + timedelta(days=window_days),
+                localization=localization,
+            )
+
+        if not inline_obs:
+            ctx = dict(step.context or {})
+            sim_ctx = dict(ctx.get("survey_sim") or {})
+            entry = dict(sim_ctx.get(stage) or {})
+            entry["status"] = "skipped"
+            entry["message"] = "No matching observations available for survey-sim"
+            sim_ctx[stage] = entry
+            ctx["survey_sim"] = sim_ctx
+            step.context = ctx
+            await session.commit()
+            return
+
         optional_params = {
             "model": sim_cfg.get("model", "auto"),
             "min_bands": sim_cfg.get("min_bands", 1),
@@ -1625,7 +1660,6 @@ async def run_campaign_survey_sim(campaign_id, row_id, spec):
             window_days=(
                 sim_cfg.get("window_days", 3.0) if stage == "observed" else None
             ),
-            skymap_url=skymap_url,
             survey_efficiency_id=eff_id,
             survey_efficiency_type=eff_type,
             campaign_step_id=step.id,
@@ -1641,6 +1675,8 @@ async def run_campaign_survey_sim(campaign_id, row_id, spec):
             author=author,
             groups=groups,
             analysis_parameters=analysis_params,
+            inline_skymap=inline_skymap,
+            inline_observations=inline_obs,
             background=False,
         )
 

@@ -22,8 +22,11 @@ from skyportal.utils.survey_sim import (
     _KEY_STEP_REQUEST_ID,
     _KEY_STEP_STAGE,
     build_survey_sim_parameters,
+    dispatch_survey_sim_analysis,
     extract_survey_sim_summary,
     map_model_to_survey_sim,
+    normalize_inline_observations,
+    serialize_inline_skymap,
     sync_survey_sim_webhook_results,
 )
 
@@ -65,7 +68,6 @@ def test_build_survey_sim_parameters_plan_and_campaign():
         maximum_phase=3.0,
         observation_plan_request_id=42,
         instrument_name="ZTF",
-        skymap_url="/api/localization/2027-01-01T00:00:00/name/bayestar.fits.gz/download",
         survey_efficiency_id=7,
         survey_efficiency_type="SurveyEfficiencyForObservationPlan",
         campaign_step_id=99,
@@ -86,6 +88,158 @@ def test_build_survey_sim_parameters_plan_and_campaign():
     assert params[_KEY_STEP_ID] == 99
     assert params[_KEY_STEP_STAGE] == "planned"
     assert params[_KEY_STEP_REQUEST_ID] == 42
+
+
+def test_normalize_inline_observations_and_skymap():
+    import numpy as np
+    from astropy.table import Table
+
+    inst = SimpleNamespace(
+        sensitivity_data={
+            "ztfg": {
+                "exposure_time": 30.0,
+                "limiting_magnitude": 20.8,
+                "zeropoint": 26.0,
+            }
+        }
+    )
+    obs_obj = SimpleNamespace(
+        field=SimpleNamespace(ra=120.5, dec=-25.25),
+        obstime=datetime(2027, 1, 15, 4, 12, 0),
+        filt="ztfg",
+        limmag=None,
+        exposure_time=300.0,
+        seeing=1.3,
+        airmass=1.15,
+        sky_brightness=20.9,
+    )
+    obs_dict = {
+        "ra": 121.0,
+        "dec": -24.0,
+        "obstime": "2027-01-15T05:00:00",
+        "filt": "lsstr",
+        "limmag": 24.4,
+        "exposure_time": 30.0,
+    }
+    rows = normalize_inline_observations([obs_obj, obs_dict], instrument=inst)
+    assert len(rows) == 2
+    assert rows[0]["band"] == "g"
+    assert rows[0]["ra"] == 120.5
+    # 300s vs 30s -> +1.25 mag deeper than 20.8 = 22.05
+    assert rows[0]["five_sigma_depth"] == pytest.approx(22.05, abs=0.01)
+    assert rows[1]["band"] == "r"
+    assert rows[1]["five_sigma_depth"] == pytest.approx(24.4)
+
+    # Synthetic 3D UNIQ skymap with an inf/nan distance entry -> strict JSON safe.
+    nside = 4
+    npix = 12 * nside * nside
+    base = 4 * nside * nside
+    uniq = np.arange(base, base + npix, dtype=np.int64)
+    prob_density = np.full(npix, 1.0 / (4.0 * np.pi), dtype=np.float64)
+    distmu = np.full(npix, 120.0, dtype=np.float64)
+    distmu[0] = np.inf
+    distsigma = np.full(npix, 25.0, dtype=np.float64)
+    distsigma[1] = np.nan
+    distnorm = np.full(npix, 1e-4, dtype=np.float64)
+    loc = SimpleNamespace(
+        table=Table(
+            [uniq, prob_density, distmu, distsigma, distnorm],
+            names=["UNIQ", "PROBDENSITY", "DISTMU", "DISTSIGMA", "DISTNORM"],
+        )
+    )
+    skymap = serialize_inline_skymap(loc, nside=4)
+    assert skymap is not None
+    assert skymap["nside"] == 4
+    assert len(skymap["prob"]) == npix
+    assert skymap["distmu"][0] == 0.0
+    assert skymap["distsigma"][1] == 0.0
+    # Must serialize as strict RFC 8259 JSON (no NaN/Infinity tokens).
+    encoded = json.dumps(skymap, allow_nan=False)
+    assert "Infinity" not in encoded and "NaN" not in encoded
+
+
+def test_dispatch_survey_sim_inlines_without_persisting_arrays(monkeypatch):
+    from skyportal.handlers.api import analysis as analysis_mod
+
+    captured = {}
+
+    def fake_call_external(
+        url, callback_url, *, inputs, authentication_type, authinfo, **kwargs
+    ):
+        captured["url"] = url
+        captured["inputs"] = inputs
+        return SimpleNamespace(status_code=200, text="ok")
+
+    monkeypatch.setattr(
+        analysis_mod, "call_external_analysis_service", fake_call_external
+    )
+
+    added = []
+
+    class FakeAsyncSession:
+        def add(self, obj):
+            obj.id = 777
+            obj.token = "tok-777"
+            added.append(obj)
+
+        async def commit(self):
+            return None
+
+        async def get(self, model_cls, obj_id):
+            return added[0] if added else None
+
+    from skyportal.models import AnalysisService, User
+
+    service = AnalysisService(
+        id=9,
+        name="SURVEY_SIM_OSG",
+        url="http://localhost:7100/analysis/survey_sim_osg",
+        timeout=3600,
+        authentication_type="header_token",
+    )
+    service._authinfo = json.dumps({"header_token": {"Authorization": "Bearer secret"}})
+    author = User(id=1, username="tester")
+    event = SimpleNamespace(dateobs=datetime(2027, 1, 15, 4, 12, 0))
+    loc = SimpleNamespace(
+        dateobs=event.dateobs,
+        localization_name="bayestar.multiorder.fits",
+        center={"ra": 120.0, "dec": -25.0},
+    )
+    skymap = {"nside": 4, "prob": [0.1, 0.9]}
+    obs = [
+        {
+            "ra": 120.0,
+            "dec": -25.0,
+            "mjd": 61420.2,
+            "band": "r",
+            "five_sigma_depth": 21.0,
+        }
+    ]
+
+    aid = asyncio.run(
+        dispatch_survey_sim_analysis(
+            FakeAsyncSession(),
+            analysis_service=service,
+            event=event,
+            localization=loc,
+            author=author,
+            groups=[],
+            analysis_parameters={"mode": "gcn_efficiency", "instrument_name": "ZTF"},
+            inline_skymap=skymap,
+            inline_observations=obs,
+            background=False,
+        )
+    )
+    assert aid == 777
+    # Persisted DB row stays lean (no huge skymap or observation arrays).
+    assert "skymap" not in added[0].analysis_parameters
+    assert "observations" not in added[0].analysis_parameters
+    # Outbound HTTP payload carries both inline and disables SkyPortal callback staging.
+    out_params = captured["inputs"]["analysis_parameters"]
+    assert out_params["skymap"] == skymap
+    assert out_params["observations"] == obs
+    assert out_params["stage_from_skyportal"] is False
+    assert "skymap_url" not in captured["inputs"]["gcn_event"]
 
 
 def test_extract_survey_sim_summary_wrapped_and_model_properties():

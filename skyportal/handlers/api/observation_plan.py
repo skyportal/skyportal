@@ -543,10 +543,13 @@ async def post_survey_efficiency_analysis(
     instrument = allocation.instrument
 
     from ...utils.survey_sim import (
+        DEFAULT_INLINE_SKYMAP_NSIDE,
         LEGACY_SIMSURVEY_MODELS,
         build_survey_sim_parameters,
         dispatch_survey_sim_analysis,
         find_survey_sim_service_async,
+        normalize_inline_observations,
+        serialize_inline_skymap,
     )
 
     survey_sim_service = await find_survey_sim_service_async(session)
@@ -582,12 +585,11 @@ async def post_survey_efficiency_analysis(
         )
         author = await session.get(User, user_id)
         if event is not None and author is not None:
-            skymap_url = (
-                f"/api/localization/{localization.dateobs.isoformat()}"
-                f"/name/{localization.localization_name}/download"
-                if localization is not None
-                else None
+            inline_obs = normalize_inline_observations(
+                observation_plans[0].planned_observations, instrument=instrument
             )
+            nside = int(parsed_opts.get("skymap_nside") or DEFAULT_INLINE_SKYMAP_NSIDE)
+            inline_skymap = serialize_inline_skymap(localization, nside=nside)
             analysis_params = build_survey_sim_parameters(
                 model_name=payload["modelName"],
                 number_of_injections=payload["numberInjections"],
@@ -597,7 +599,6 @@ async def post_survey_efficiency_analysis(
                 optional_injection_parameters=payload["optionalInjectionParameters"],
                 observation_plan_request_id=observation_plan_request.id,
                 instrument_name=instrument.name,
-                skymap_url=skymap_url,
                 survey_efficiency_id=sea_row.id,
                 survey_efficiency_type="SurveyEfficiencyForObservationPlan",
             )
@@ -609,6 +610,8 @@ async def post_survey_efficiency_analysis(
                 author=author,
                 groups=observation_plan_request.target_groups,
                 analysis_parameters=analysis_params,
+                inline_skymap=inline_skymap,
+                inline_observations=inline_obs,
                 background=asynchronous,
             )
             sea_row.payload = {**payload, "survey_sim_analysis_id": analysis_id}
@@ -3645,10 +3648,13 @@ class ObservationPlanSimSurveyHandler(BaseHandler):
 
         from ...utils.survey_sim import (
             ALL_EFFICIENCY_MODEL_NAMES,
+            DEFAULT_INLINE_SKYMAP_NSIDE,
             LEGACY_SIMSURVEY_MODELS,
             build_survey_sim_parameters,
             dispatch_survey_sim_analysis,
             find_survey_sim_service_async,
+            normalize_inline_observations,
+            serialize_inline_skymap,
         )
 
         if model_name not in ALL_EFFICIENCY_MODEL_NAMES:
@@ -3763,10 +3769,14 @@ class ObservationPlanSimSurveyHandler(BaseHandler):
                 if event is None:
                     return self.error("GCN event not found")
                 author = await session.get(User, self.associated_user_object.id)
-                skymap_url = (
-                    f"/api/localization/{localization.dateobs.isoformat()}"
-                    f"/name/{localization.localization_name}/download"
+                inline_obs = normalize_inline_observations(
+                    planned_observations, instrument=instrument
                 )
+                nside = int(
+                    optional_injection_parameters.get("skymap_nside")
+                    or DEFAULT_INLINE_SKYMAP_NSIDE
+                )
+                inline_skymap = serialize_inline_skymap(localization, nside=nside)
                 analysis_params = build_survey_sim_parameters(
                     model_name=model_name,
                     number_of_injections=number_of_injections,
@@ -3776,7 +3786,6 @@ class ObservationPlanSimSurveyHandler(BaseHandler):
                     optional_injection_parameters=optional_injection_parameters,
                     observation_plan_request_id=observation_plan_request.id,
                     instrument_name=instrument.name,
-                    skymap_url=skymap_url,
                     survey_efficiency_id=survey_efficiency_analysis.id,
                     survey_efficiency_type="SurveyEfficiencyForObservationPlan",
                 )
@@ -3788,6 +3797,8 @@ class ObservationPlanSimSurveyHandler(BaseHandler):
                     author=author,
                     groups=groups,
                     analysis_parameters=analysis_params,
+                    inline_skymap=inline_skymap,
+                    inline_observations=inline_obs,
                     background=True,
                 )
                 survey_efficiency_analysis.payload = {
