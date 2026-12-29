@@ -446,7 +446,9 @@ async def top_highlighted_this_week(session, viewer, user_id, limit=5):
         events = (
             (
                 await session.scalars(
-                    GcnEvent.select(viewer).where(GcnEvent.dateobs.in_(gcn_dateobs))
+                    GcnEvent.select(
+                        viewer, options=[selectinload(GcnEvent._tags)]
+                    ).where(GcnEvent.dateobs.in_(gcn_dateobs))
                 )
             )
             .unique()
