@@ -18057,7 +18057,10 @@ export interface paths {
          */
         delete: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Only delete the points of this object. Much faster when the photometry table is large, since it is not indexed by upload ID. */
+                    obj_id?: string | null;
+                };
                 header?: never;
                 path: {
                     upload_id: string;
