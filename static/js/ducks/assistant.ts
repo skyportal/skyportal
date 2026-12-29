@@ -1,5 +1,6 @@
 import { skyportalApi } from "../api/skyportalApi";
 import { invalidateOnMessage } from "../api/wsInvalidation";
+import type { NotebookContextSnapshot } from "../contexts/NotebookBridgeContext";
 
 export interface AssistantToolCall {
   name: string;
@@ -27,9 +28,18 @@ export interface AssistantAnalysisRun {
   show_corner: boolean;
 }
 
-// A filter proposal's fields are absent when an answer offers only analyses.
+// Code for the source's notebook; it runs only from its card.
+export interface AssistantNotebookCell {
+  obj_id: string;
+  title: string | null;
+  description: string | null;
+  code: string;
+}
+
+// A filter proposal's fields are absent when an answer offers only the others.
 export type AssistantOffer = Partial<AssistantProposal> & {
   analyses?: AssistantAnalysisRun[];
+  notebook_cells?: AssistantNotebookCell[];
 };
 
 export const isFilterProposal = (
@@ -70,6 +80,7 @@ export interface AssistantQuestion {
   model?: string;
   context_type?: string | undefined;
   context_id?: string | undefined;
+  notebook_context?: NotebookContextSnapshot;
 }
 
 const conversationUrl = (channel: string) =>

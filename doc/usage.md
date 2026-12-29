@@ -131,7 +131,7 @@ a break; **Refresh** reloads them now.
 
 ## Source notebooks
 
-**Notebook**, under the photometry plot on a source page, makes a Jupyter
+**Download notebook**, under the photometry plot on a source page, makes a Jupyter
 notebook with the source, its photometry in AB magnitudes and fluxes, its
 spectra and its annotations, limited to what you can access. The notebook plots
 the light curve and spectra and lists the annotations. **Download notebook**
@@ -139,6 +139,26 @@ saves it as an `.ipynb` file. **Open in Colab** copies a cell with the same data
 and opens [tools/source_notebook.ipynb](https://github.com/skyportal/skyportal/blob/main/tools/source_notebook.ipynb)
 in Google Colab; paste the cell over the first code cell, then run all cells.
 Colab runs on Google's servers, so the data goes there with the cell.
+
+**Jupyter notebook**, beside **Interested** at the top of the source page, opens
+the same notebook in SkyPortal at `/source/<id>/notebook`.
+Python (Pyodide) runs in your own browser tab, with numpy, scipy, pandas,
+matplotlib and astropy; it loads when you run the first cell. Cells read the
+SkyPortal API as you; writes and requests to other sites are blocked. Your
+cells last until you reload or close the tab, so use **Download** to keep them.
+
+For heavier work, `run_analysis("service name", analysis_parameters={...})`
+starts an analysis service on the source and `get_analysis_results(id)` loads
+the results of a finished run; **Analyses** lists the runs. In the browser,
+`run_analysis` and `upload_analysis` show a card and send nothing until you
+press its button. In a downloaded notebook they send the request at once, with
+your API token.
+
+On this page the chat assistant sees the cells you wrote or ran, with their
+output, and can write new ones for you to insert.
+
+Administrators can turn this off, or load Python from their own server instead
+of the jsDelivr CDN, under `app.notebook` in the configuration.
 
 Set `REFRESH = True` in the first code cell to reload the data through the API.
 The notebook then reads an API token from the Secrets panel in Colab

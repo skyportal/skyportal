@@ -62155,6 +62155,14 @@ export interface components {
             notify: {
                 [key: string]: number[];
             } | null;
+            /**
+             * Notebook Context
+             * @description Optional ephemeral snapshot of an open in-browser source notebook (cells, outputs, tracebacks) forwarded to the assistant for this turn.
+             * @default null
+             */
+            notebook_context: {
+                [key: string]: unknown;
+            } | null;
         };
         /**
          * AssistantQueryPostBody

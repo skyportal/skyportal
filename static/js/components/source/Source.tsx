@@ -1,4 +1,5 @@
 import ObservationLogPanel from "./ObservationLogPanel";
+import { useGetConfigQuery } from "../../ducks/config";
 import { useGetProfileQuery, useIsReadOnly } from "../../ducks/profile";
 import { useGetGroupsQuery } from "../../ducks/groups";
 import { useActiveTeam } from "../../ducks/teams";
@@ -370,6 +371,8 @@ const SourceContent = ({ source }: SourceContentProps) => {
 
   const { data: currentUser } = useGetProfileQuery();
   const isReadOnly = useIsReadOnly();
+  const notebookEnabled =
+    useGetConfigQuery().data?.["notebookEnabled"] === true;
   const teamFeatures = useActiveTeam().activeTeam?.features ?? [];
   const [searchParams, setSearchParams] = useSearchParams();
   const urlPreset = searchParams.get("preset");
@@ -1113,7 +1116,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 onClick={() => setShowNotebook(true)}
                 data-testid="open-notebook-dialog"
               >
-                Notebook
+                Download notebook
               </Button>
             </Box>
             <SourceNotebookDialog
@@ -1942,6 +1945,17 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   sourceID={source.id}
                   onDiscuss={() => commentPanel.openChannel(INTERESTED_CHANNEL)}
                 />
+              )}
+              {notebookEnabled && (
+                <Button
+                  secondary
+                  size="small"
+                  component={Link}
+                  to={`/source/${source.id}/notebook`}
+                  data-testid="notebook-button"
+                >
+                  Jupyter notebook
+                </Button>
               )}
               {!isReadOnly && isExpert && (
                 <RequestDataAccess sourceID={source.id} />

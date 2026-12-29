@@ -12,8 +12,11 @@ import pytest
 from skyportal.handlers.mcp import TOOLS
 from skyportal.utils.assistant import (
     FILTER_WRITE_TOOLS,
+    SOURCE_NOTEBOOK_TOOLS,
     SOURCE_PROPOSAL_TOOLS,
     check_analysis_request,
+    check_notebook_cell_request,
+    format_notebook_context,
     offered_run,
     offered_tools,
     page_refusal,
@@ -84,7 +87,7 @@ def test_every_gated_tool_is_a_tool_that_exists():
     # A name that drifts is a tool silently never offered, which reads from the
     # chat panel as the assistant refusing to do something it can do.
     gated = FILTER_WRITE_TOOLS | SOURCE_PROPOSAL_TOOLS
-    assert gated <= set(TOOLS)
+    assert gated | SOURCE_NOTEBOOK_TOOLS <= set(TOOLS)
     assert all(not TOOLS[name]["annotations"]["readOnlyHint"] for name in gated)
 
 
@@ -217,6 +220,38 @@ def test_the_rewritten_descriptions_explain_osg_runs():
     assert "_OSG" in listing and "optional_analysis_parameters" in listing
     assert "timed_out" in TOOLS["get_analyses"]["description"]
     assert "OSPool" in TOOLS["run_analysis"]["description"]
+
+
+CELL = TOOLS["propose_notebook_cell"]
+CELL_SCHEMA = TOOLS["propose_notebook_cell"]["inputSchema"]
+
+
+def test_a_notebook_cell_is_offered_only_for_the_page_source():
+    # It runs in the person's browser, so it needs no ACL.
+    assert names([CELL], "source") == {"propose_notebook_cell"}
+    assert names([CELL], "filter") == names([CELL]) == set()
+    assert page_refusal(CELL["name"], {"obj_id": "2026wpy"}, "2026wpy") is None
+    assert page_refusal(CELL["name"], {"obj_id": "2026zjg"}, "2026wpy")
+
+
+@pytest.mark.parametrize(
+    "code, problem",
+    [("print(", "syntax error on line 1"), ("  ", "code must not be empty")],
+)
+def test_a_cell_that_cannot_run_is_refused(code, problem):
+    with pytest.raises(ValueError, match=problem):
+        check_notebook_cell_request({"obj_id": "2026wpy", "code": code}, CELL_SCHEMA)
+
+
+def test_the_notebook_note_keeps_the_failed_cell_when_short_of_room():
+    cells = [{"source": "bad()", "error": "x" * 2000 + "NameError: bad"}]
+    cells += [{"source": f"print({i})", "output": "y" * 500} for i in range(30)]
+    note = format_notebook_context({"obj_id": "2026wpy", "cells": cells}, budget=3000)
+    assert "NameError: bad" in note and "print(29)" in note
+    assert "print(0)" not in note
+    assert "other cells left out" in note
+    assert len(note) < 3200
+    assert format_notebook_context("not a notebook") is None
 
 
 def test_mcp_position_search_makes_one_api_call():

@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Any
 
 import sqlalchemy as sa
 from pydantic import BaseModel, ConfigDict, Field
@@ -48,6 +49,13 @@ class AssistantMessagePostBody(BaseModel):
             "Who to notify with the answer once it is ready, as "
             '{"users": [ids], "groups": [ids]}. The author is always notified; '
             "named recipients must share a group with the author."
+        ),
+    )
+    notebook_context: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Optional ephemeral snapshot of an open in-browser source notebook "
+            "(cells, outputs, tracebacks) forwarded to the assistant for this turn."
         ),
     )
 
@@ -170,7 +178,10 @@ class AssistantMessageHandler(BaseHandler):
 
             message_id = message.id
             posted = await IOLoop.current().run_in_executor(
-                None, lambda: post_to_assistant(cfg, message_id)
+                None,
+                lambda: post_to_assistant(
+                    cfg, message_id, notebook_context=body.notebook_context
+                ),
             )
             if not posted:
                 # Nothing else will ever answer it, so do not leave it waiting.

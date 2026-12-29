@@ -15,6 +15,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import type { CommentTarget } from "../../contexts/CommentPanelContext";
+import { useNotebookBridge } from "../../contexts/NotebookBridgeContext";
 import {
   AssistantUsage,
   isFilterProposal,
@@ -24,6 +25,7 @@ import {
 } from "../../ducks/assistant";
 import AssistantAnalysisProposal from "./AssistantAnalysisProposal";
 import AssistantFilterProposal from "./AssistantFilterProposal";
+import AssistantNotebookProposal from "./AssistantNotebookProposal";
 import AssistantSourceSave from "./AssistantSourceSave";
 import AssistantToolTrace from "./AssistantToolTrace";
 import { bubbleSx, composerSx, markdownSx, sendButtonSx } from "./chatStyles";
@@ -226,6 +228,7 @@ const AssistantThread = ({ channel, target }: AssistantThreadProps) => {
   const { data: messages = [] } = useGetAssistantConversationQuery(channel);
   const { data: usage } = useGetAssistantUsageQuery();
   const [askAssistant] = useAskAssistantMutation();
+  const { activeObjId, getNotebookContext } = useNotebookBridge();
   const [question, setQuestion] = useState("");
   const [selectedModel, setSelectedModel] = useState("");
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -248,10 +251,13 @@ const AssistantThread = ({ channel, target }: AssistantThreadProps) => {
       : pathname === "/sources"
         ? { context_type: "sources", context_id: pathname }
         : {};
+    const notebook =
+      target?.type === "source" ? getNotebookContext(target.id) : null;
     askAssistant({
       text,
       channel,
       ...(selectedModel ? { model: selectedModel } : {}),
+      ...(notebook ? { notebook_context: notebook } : {}),
       ...(target
         ? {
             context_type: target.type,
@@ -321,7 +327,8 @@ const AssistantThread = ({ channel, target }: AssistantThreadProps) => {
             </Box>
             {targetLabel && (
               <Box sx={{ fontSize: "0.8rem", color: "text.secondary" }}>
-                I can see you are on {targetLabel}.
+                I can see you are on {targetLabel}
+                {activeObjId === targetLabel && ", and its open notebook"}.
               </Box>
             )}
             <Box
@@ -404,6 +411,9 @@ const AssistantThread = ({ channel, target }: AssistantThreadProps) => {
                   run={run}
                   offeredAt={message.created_at}
                 />
+              ))}
+              {(message.proposal?.notebook_cells ?? []).map((cell, index) => (
+                <AssistantNotebookProposal key={index} cell={cell} />
               ))}
             </Box>
           ) : (

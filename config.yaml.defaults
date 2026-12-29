@@ -367,6 +367,9 @@ app:
     - path: "/source/:id/periodogram"
       component: Periodogram
       anonymous_ok: true
+    - path: "/source/:id/notebook"
+      component: source/notebook/SourceNotebookPage
+      anonymous_ok: true
     - path: "/source/:obj_id/analysis/:analysis_id"
       component: source/SourceAnalysisPage
       anonymous_ok: true
@@ -808,6 +811,14 @@ app:
     # Master switch for autonomous triage: on completion
     analysis_triage:
       enabled: false
+
+  notebook:
+    # Run source notebooks in the browser, on /source/:id/notebook. When false,
+    # notebooks can still be downloaded or opened in Colab.
+    enabled: true
+    # Where browsers load Python (Pyodide) and its packages from: a URL, or a
+    # path on this server such as /static/pyodide/ for a self-hosted copy.
+    pyodide_url: https://cdn.jsdelivr.net/pyodide/v0.27.5/full/
 
   valency:
     # Valency Hub CLI API v1 (/api/cli/v1/*) configuration.

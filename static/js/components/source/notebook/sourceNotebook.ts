@@ -7,6 +7,7 @@ export interface SourceNotebookData {
   photometry: Record<string, any>[];
   spectra: Record<string, any>[];
   annotations: Record<string, any>[];
+  analyses?: Record<string, any>[];
 }
 
 export interface SourceCellOptions {
@@ -17,13 +18,13 @@ export interface SourceCellOptions {
   savedAt?: string;
 }
 
-interface NotebookCell {
+export interface NotebookCell {
   cell_type: "markdown" | "code";
   id: string;
   metadata: Record<string, unknown>;
   source: string[];
-  execution_count?: null;
-  outputs?: never[];
+  execution_count?: number | null;
+  outputs?: Record<string, unknown>[];
 }
 
 export interface Notebook {
@@ -38,12 +39,28 @@ export const COLAB_TEMPLATE_URL =
 
 const LOAD_CELL = String.raw`import base64
 import gzip
+import io
 import json
 import os
+import sys
 from getpass import getpass
 
 import pandas as pd
-import requests
+
+IN_BROWSER = sys.platform == "emscripten"
+if not IN_BROWSER:
+    import requests
+
+ANALYSIS_KEYS = [
+    "id",
+    "analysis_service_id",
+    "analysis_service_name",
+    "analysis_parameters",
+    "status",
+    "status_message",
+    "created_at",
+    "last_activity",
+]
 
 assert OBJ_ID, "Paste the cell copied from SkyPortal over the first code cell."
 
@@ -58,11 +75,21 @@ def api_token():
         return os.environ.get("SKYPORTAL_TOKEN") or getpass("SkyPortal API token: ")
 
 
+def _ensure_token():
+    global TOKEN
+    if "TOKEN" not in globals() or not TOKEN:
+        TOKEN = api_token()
+    return TOKEN
+
+
 def fetch(path, **params):
+    if IN_BROWSER and "_skyportal_fetch" in globals():
+        return _skyportal_fetch("GET", path, params)
+    token = _ensure_token()
     response = requests.get(
         f"{HOST}/api/{path}",
         params=params,
-        headers={"Authorization": f"token {TOKEN}"},
+        headers={"Authorization": f"token {token}"},
         timeout=300,
     )
     body = response.json()
@@ -71,25 +98,171 @@ def fetch(path, **params):
     return body["data"]
 
 
+def list_analysis_services():
+    """Return analysis services visible to your account."""
+    return fetch("analysis_service")
+
+
+def list_analyses():
+    """Return analysis runs for this source, without their results."""
+    runs = fetch("obj/analysis", objID=OBJ_ID)
+    return [{key: run.get(key) for key in ANALYSIS_KEYS} for run in runs]
+
+
+def get_analysis_results(analysis_id):
+    """Fetch the serialized JSON results payload of a completed analysis."""
+    return fetch(f"obj/analysis/{analysis_id}/results")
+
+
+def _resolve_service(service_id_or_name):
+    services = list_analysis_services()
+    if isinstance(service_id_or_name, int):
+        for service in services:
+            if service.get("id") == service_id_or_name:
+                return service
+        raise ValueError(f"Unknown analysis service id: {service_id_or_name}")
+    needle = str(service_id_or_name).strip().lower()
+    for service in services:
+        if needle in {
+            str(service.get("name") or "").lower(),
+            str(service.get("display_name") or "").lower(),
+        }:
+            return service
+    raise ValueError(f"Unknown analysis service: {service_id_or_name}")
+
+
+def run_analysis(
+    service_id_or_name,
+    analysis_parameters=None,
+    group_ids=None,
+    show_plots=True,
+    show_parameters=True,
+    show_corner=True,
+):
+    """Start a compute-backed analysis service (including OSG services) on this source.
+
+    In the browser notebook this renders an approval card under the cell so no
+    shared compute job starts without an explicit click.
+    """
+    service = _resolve_service(service_id_or_name)
+    payload = {
+        "analysis_parameters": analysis_parameters or {},
+        "show_plots": show_plots,
+        "show_parameters": show_parameters,
+        "show_corner": show_corner,
+    }
+    if group_ids is not None:
+        payload["group_ids"] = group_ids
+    if IN_BROWSER and "_skyportal_propose_action" in globals():
+        return _skyportal_propose_action(
+            "run_analysis",
+            {
+                "obj_id": OBJ_ID,
+                "analysis_service_id": service["id"],
+                "service_name": service.get("display_name") or service.get("name"),
+                "payload": payload,
+            },
+        )
+    token = _ensure_token()
+    response = requests.post(
+        f"{HOST}/api/obj/{OBJ_ID}/analysis/{service['id']}",
+        json=payload,
+        headers={"Authorization": f"token {token}"},
+        timeout=300,
+    )
+    body = response.json()
+    if body.get("status") != "success":
+        raise RuntimeError(f"run_analysis: {body.get('message')}")
+    return body["data"]
+
+
+def _plain(value):
+    """numpy and pandas values as JSON types."""
+    if hasattr(value, "tolist"):
+        return value.tolist()
+    if hasattr(value, "to_dict"):
+        return value.to_dict()
+    return str(value)
+
+
+def _figure_png(figure):
+    buffer = io.BytesIO()
+    figure.savefig(buffer, format="png", dpi=120, bbox_inches="tight")
+    return base64.b64encode(buffer.getvalue()).decode()
+
+
+def upload_analysis(
+    service_id_or_name,
+    results=None,
+    plots=None,
+    group_ids=None,
+    show_plots=True,
+    show_parameters=True,
+):
+    """Upload a dict of results and matplotlib figures to an upload_only service."""
+    service = _resolve_service(service_id_or_name)
+    analysis = {}
+    if results:
+        analysis["results"] = {
+            "format": "json",
+            "data": json.loads(json.dumps(results, default=_plain)),
+        }
+    if plots:
+        analysis["plots"] = [
+            {"format": "png", "data": _figure_png(figure)} for figure in plots
+        ]
+    payload = {
+        "analysis": analysis,
+        "show_plots": show_plots,
+        "show_parameters": show_parameters,
+    }
+    if group_ids is not None:
+        payload["group_ids"] = group_ids
+    if IN_BROWSER and "_skyportal_propose_action" in globals():
+        return _skyportal_propose_action(
+            "upload_analysis",
+            {
+                "obj_id": OBJ_ID,
+                "analysis_service_id": service["id"],
+                "service_name": service.get("display_name") or service.get("name"),
+                "payload": payload,
+            },
+        )
+    token = _ensure_token()
+    response = requests.post(
+        f"{HOST}/api/obj/{OBJ_ID}/analysis_upload/{service['id']}",
+        json=payload,
+        headers={"Authorization": f"token {token}"},
+        timeout=300,
+    )
+    body = response.json()
+    if body.get("status") != "success":
+        raise RuntimeError(f"upload_analysis: {body.get('message')}")
+    return body["data"]
+
+
 if SNAPSHOT and not REFRESH:
     data = json.loads(gzip.decompress(base64.b64decode(SNAPSHOT)))
 else:
-    TOKEN = api_token()
+    if not IN_BROWSER:
+        TOKEN = api_token()
     data = {
         "source": fetch(f"sources/{OBJ_ID}"),
         "photometry": fetch(f"sources/{OBJ_ID}/photometry", format="both"),
         "spectra": fetch(f"sources/{OBJ_ID}/spectra")["spectra"],
         "annotations": fetch(f"sources/{OBJ_ID}/annotations"),
+        "analyses": list_analyses(),
     }
 
 source = data["source"]
 photometry = pd.DataFrame(data["photometry"])
 spectra = data["spectra"]
 annotations = data["annotations"]
+analyses = data.get("analyses") or []
 print(f"{OBJ_ID} at RA {source['ra']:.5f}, Dec {source['dec']:.5f}")
 print(
     f"Photometry points: {len(photometry)}, spectra: {len(spectra)}, "
-    f"annotations: {len(annotations)}"
+    f"annotations: {len(annotations)}, analyses: {len(analyses)}"
 )`;
 
 const LIGHT_CURVE_CELL = String.raw`import matplotlib.pyplot as plt
@@ -155,7 +328,47 @@ const ANNOTATIONS_CELL = String.raw`if annotations:
 else:
     print("No annotations.")`;
 
+const ANALYSES_CELL = String.raw`if analyses:
+    display(
+        pd.DataFrame(
+            [
+                {
+                    "id": a.get("id"),
+                    "service": a.get("analysis_service_name")
+                    or a.get("analysis_service_id"),
+                    "status": a.get("status"),
+                    "created_at": str(a.get("created_at") or "")[:19],
+                }
+                for a in analyses
+            ]
+        ).set_index("id")
+    )
+    print(
+        "Use get_analysis_results(analysis_id) to inspect a completed run, "
+        "or run_analysis(service_name, analysis_parameters={...}) to start one."
+    )
+else:
+    print(
+        "No analyses yet. Call list_analysis_services() to see available services "
+        "or run_analysis(service_name, analysis_parameters={...}) to start one."
+    )`;
+
 const pythonString = (value: string) => JSON.stringify(value);
+
+const ANALYSIS_KEYS = [
+  "id",
+  "analysis_service_id",
+  "analysis_service_name",
+  "analysis_parameters",
+  "status",
+  "status_message",
+  "created_at",
+  "last_activity",
+];
+
+/** A run as the notebook's list_analyses gives it: the API adds model curves. */
+export const analysisSummary = (run: Record<string, any>) =>
+  Object.fromEntries(ANALYSIS_KEYS.map((key) => [key, run[key] ?? null]));
 
 /** The first code cell: which source, and its saved data. */
 export function sourceCell({
@@ -174,7 +387,7 @@ export function sourceCell({
         `SNAPSHOT = ${pythonString(snapshot)}`,
       ]
     : [
-        `# Paste the cell copied from a SkyPortal source page's Notebook dialog over this one.`,
+        `# Paste the cell copied from a SkyPortal source page's Download notebook dialog over this one.`,
         `HOST = ${pythonString(host)}`,
         `OBJ_ID = ${pythonString(objId)}`,
         `REFRESH = False`,
@@ -184,7 +397,7 @@ export function sourceCell({
 }
 
 // Lines keep their newlines, as Jupyter and ruff write them.
-const asLines = (text: string) =>
+export const asLines = (text: string) =>
   text
     ? text
         .split("\n")
@@ -228,7 +441,7 @@ export function buildSourceNotebook(options: SourceCellOptions): Notebook {
     : [
         "# A SkyPortal source",
         "",
-        "On a source page in SkyPortal, open **Notebook** and choose **Open in Colab**. That copies a cell with the source's data; paste it over the first code cell below, then run all cells.",
+        "On a source page in SkyPortal, open **Download notebook** and choose **Open in Colab**. That copies a cell with the source's data; paste it over the first code cell below, then run all cells.",
         "",
         "To reload newer data, set `REFRESH = True` in that cell. It then asks for an API token, from the Secrets panel in Colab (`SKYPORTAL_TOKEN`), the `SKYPORTAL_TOKEN` environment variable, or a prompt. Tokens are made on your SkyPortal profile page.",
       ];
@@ -261,9 +474,11 @@ export function buildSourceNotebook(options: SourceCellOptions): Notebook {
       code("spectra", SPECTRA_CELL),
       markdown("annotations-heading", "## Annotations"),
       code("annotations", ANNOTATIONS_CELL),
+      markdown("analyses-heading", "## Analyses"),
+      code("analyses", ANALYSES_CELL),
       markdown(
         "analysis-heading",
-        "## Your analysis\n\n`source` is the source as a dict, `photometry` a pandas DataFrame with AB magnitudes and fluxes, `spectra` a list of dicts with `wavelengths` and `fluxes`, and `annotations` a list of dicts.",
+        "## Your analysis\n\n`source` is the source as a dict, `photometry` a pandas DataFrame with AB magnitudes and fluxes, `spectra` a list of dicts with `wavelengths` and `fluxes`, `annotations` a list of dicts, and `analyses` a list of its analysis runs. Helpers: `list_analysis_services()`, `list_analyses()`, `get_analysis_results(id)`, `run_analysis(...)`, `upload_analysis(...)`.",
       ),
       code("analysis", ""),
     ],

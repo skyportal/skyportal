@@ -132,6 +132,29 @@ def test_a_checked_run_is_offered_with_plots_shown():
     }
 
 
+def test_a_notebook_cell_is_offered_with_its_code():
+    arguments = {"obj_id": "2026wpy", "code": "print(1)", "title": "One"}
+    call = record_call("propose_notebook_cell", arguments, "{}", True)
+    assert proposal([call]) == {
+        "notebook_cells": [
+            {
+                "obj_id": "2026wpy",
+                "title": "One",
+                "description": None,
+                "code": "print(1)",
+            }
+        ]
+    }
+
+
+def test_a_long_notebook_cell_is_offered_whole():
+    code = "\n".join(f"value_{i} = {i}" for i in range(2000))
+    call = record_call(
+        "propose_notebook_cell", {"obj_id": "2026wpy", "code": code}, "{}", True
+    )
+    assert proposal([call])["notebook_cells"][0]["code"] == code
+
+
 def test_a_refused_run_is_not_offered():
     assert proposal([analysis_call(ok=False, elements="UV")]) is None
 

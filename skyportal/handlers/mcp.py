@@ -47,6 +47,7 @@ from ..models.photometry import PHOT_DETECTION_THRESHOLD, REDUCED_IMAGE_ORIGIN
 from ..openapi import public_reference, search_reference
 from ..utils import source_code, sso
 from ..utils.app import app_worker_urls, get_app_base_url
+from ..utils.assistant import notebook_enabled
 from ..utils.broker_alerts import summarize_alerts
 from ..utils.gcn_circulars import compute_localization_offset
 from ..utils.paper_corner import valency_search_enabled
@@ -1559,6 +1560,42 @@ async def run_analysis(handler, args):
     return await handler.api(
         "POST", f"/api/obj/{obj_id}/analysis/{service_id}", body=args
     )
+
+
+@tool(
+    "propose_notebook_cell",
+    "Propose a Python code cell for the source's in-browser notebook. In "
+    "SkyPortal's own chat it appears as a card under your answer, and nothing "
+    "runs until the person clicks it there; other clients see no card, so give "
+    "the person the code instead. Code runs client-side in Pyodide (numpy, scipy, pandas, "
+    "matplotlib, astropy) with preloaded variables: source (dict), photometry "
+    "(pandas DataFrame with AB mags and fluxes), spectra (list of dicts), "
+    "annotations (list of dicts), analyses (list of ObjAnalysis dicts), and "
+    "helpers list_analysis_services(), list_analyses(), "
+    "get_analysis_results(analysis_id), run_analysis(...), and "
+    "upload_analysis(...).",
+    {
+        "obj_id": _prop("string", "Source ID."),
+        "title": _prop("string", "Short heading describing what the cell does."),
+        "description": _prop(
+            "string", "Brief plain-English note shown on the proposal card."
+        ),
+        "code": _prop(
+            "string",
+            "Self-contained Python code for the notebook cell (valid Python 3).",
+        ),
+    },
+    required=("obj_id", "code"),
+    available=notebook_enabled,
+)
+async def propose_notebook_cell(handler, args):
+    return {
+        "status": "offered, not run",
+        "obj_id": args["obj_id"],
+        "title": args.get("title") or "",
+        "description": args.get("description") or "",
+        "code": args["code"],
+    }
 
 
 @tool(

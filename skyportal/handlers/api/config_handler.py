@@ -8,6 +8,7 @@ from baselayer.app.auth_backends import configured_backends
 from baselayer.app.env import load_env
 from skyportal.models import cosmo
 from skyportal.utils.assistant import is_enabled as assistant_enabled
+from skyportal.utils.assistant import notebook_enabled
 from skyportal.utils.paper_corner import paper_corner_enabled
 from skyportal.utils.telegram import telegram_enabled
 from skyportal.utils.tns import TNS_INSTRUMENT_IDS
@@ -153,6 +154,9 @@ class ConfigHandler(BaseHandler):
                     & set(self.current_user.permissions)
                 ),
                 "assistantEnabled": assistant_enabled(cfg),
+                "notebookEnabled": notebook_enabled(cfg),
+                "notebookPyodideUrl": (cfg.get("app.notebook") or {}).get("pyodide_url")
+                or "https://cdn.jsdelivr.net/pyodide/v0.27.5/full/",
                 "paperCornerEnabled": paper_corner_enabled(cfg),
                 "valencyHubUrl": (cfg.get("app.valency") or {}).get("hub_url")
                 or VALENCY_HUB_URL,

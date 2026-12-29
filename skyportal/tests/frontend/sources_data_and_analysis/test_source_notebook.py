@@ -52,7 +52,7 @@ def test_source_notebook_runs_from_saved_data_and_from_the_api(
     page.goto(f"/source/{public_source.id}")
     page.locator('[data-testid="open-notebook-dialog"]').click()
     expect(page.locator('[data-testid="notebook-summary"]')).to_contain_text(
-        "1 annotation,"
+        "1 annotation and"
     )
     with page.expect_download() as download:
         page.locator('[data-testid="notebook-download"]').click()
