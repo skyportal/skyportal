@@ -4,6 +4,7 @@ The API tests only cover the disabled default: the test server runs in its own
 process, so enabling the terms there would block every other frontend test.
 """
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -125,17 +126,21 @@ class _StubHandler:
         self.request = SimpleNamespace(headers=headers, method="GET")
         self.errors = []
 
-    def acting_user_id(self):
+    async def acting_user_id(self):
         return 999
 
     def error(self, message, status=None):
         self.errors.append((message, status))
 
 
+async def _never_accepted(*_):
+    return False
+
+
 def _run_gate(authorization):
     handler = _StubHandler(authorization)
     try:
-        BaseHandler.enforce_terms_of_service(handler)
+        asyncio.run(BaseHandler.enforce_terms_of_service(handler))
     except Finish:
         pass
     return handler.errors
@@ -143,14 +148,14 @@ def _run_gate(authorization):
 
 def test_a_token_is_refused_until_its_owner_accepts(terms_config, monkeypatch):
     terms_config(enabled=True, text="Some terms.", exempt_tokens=False)
-    monkeypatch.setattr(base_module, "has_accepted", lambda *_: False)
+    monkeypatch.setattr(base_module, "has_accepted", _never_accepted)
     errors = _run_gate("token abc123")
     assert [status for _, status in errors] == [403]
 
 
 def test_an_exempt_token_acts_before_its_owner_accepts(terms_config, monkeypatch):
     terms_config(enabled=True, text="Some terms.", exempt_tokens=True)
-    monkeypatch.setattr(base_module, "has_accepted", lambda *_: False)
+    monkeypatch.setattr(base_module, "has_accepted", _never_accepted)
     assert _run_gate("token abc123") == []
 
 
@@ -159,7 +164,7 @@ def test_a_browser_session_is_still_gated_when_tokens_are_exempt(
 ):
     """The exemption is for tokens only; a signed-in human still sees the dialog."""
     terms_config(enabled=True, text="Some terms.", exempt_tokens=True)
-    monkeypatch.setattr(base_module, "has_accepted", lambda *_: False)
+    monkeypatch.setattr(base_module, "has_accepted", _never_accepted)
     errors = _run_gate(None)
     assert [status for _, status in errors] == [403]
 
@@ -179,8 +184,6 @@ def test_accept_rejected_when_instance_configures_none(view_only_token):
 def test_has_accepted_matches_user_and_version(
     user, user2, public_terms_of_service_acceptance
 ):
-    # has_accepted closes the scoped session, detaching the fixtures' users.
-    accepted_id, other_id = user.id, user2.id
-    assert tos_module.has_accepted(accepted_id, "1")
-    assert not tos_module.has_accepted(accepted_id, "2")
-    assert not tos_module.has_accepted(other_id, "1")
+    assert asyncio.run(tos_module.has_accepted(user.id, "1"))
+    assert not asyncio.run(tos_module.has_accepted(user.id, "2"))
+    assert not asyncio.run(tos_module.has_accepted(user2.id, "1"))
