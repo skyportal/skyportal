@@ -109,12 +109,16 @@ const PostActions = ({ item, obj }: PostActionsProps) => {
     );
   }
 
+  // AstroNote cards can reference multiple objects (or none); don't attach
+  // single-source actions (Highlight, React, Comment, Predict class, Favorite)
+  // that would silently act on only the first matched source.
+  if (item.astronote) return null;
+
   const objId = item.obj_id;
   if (!objId || !obj) return null;
 
   const { author } = item;
-  const { classification, reactions } = obj;
-  const prediction = item.astronote ? null : obj.prediction;
+  const { classification, prediction, reactions } = obj;
   const highlighted = Boolean(obj.highlight?.highlighted_by_me);
   const highlightCount = obj.highlight?.count ?? 0;
   const result = prediction && predictionText(prediction);

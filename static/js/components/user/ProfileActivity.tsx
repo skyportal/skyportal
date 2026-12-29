@@ -507,7 +507,7 @@ const PostSentence = ({ group }: { group: ActivityGroup }) => {
         >
           AstroNote {astronote.astronote_id}
         </Link>
-        {source && <> on {source}</>}
+        {source && astronote.matched_objs.length === 1 && <> on {source}</>}
       </>
     );
   }
@@ -651,7 +651,9 @@ const Post = ({
             <Comments items={comments} />
           ) : (
             objId &&
-            obj && (
+            obj &&
+            (!newest.astronote ||
+              newest.astronote.matched_objs.length === 1) && (
               <Media
                 objId={objId}
                 obj={obj}
