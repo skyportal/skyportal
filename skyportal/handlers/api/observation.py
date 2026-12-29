@@ -62,6 +62,7 @@ from ...models import (
     SurveyEfficiencyForObservationPlan,
     SurveyEfficiencyForObservations,
     Telescope,
+    User,
     new_session,
 )
 from ...models.schema import ObservationExternalAPIHandlerPost
@@ -1988,7 +1989,7 @@ def retrieve_observations_and_simsurvey(
             raise ValueError(
                 f"No SurveyEfficiencyForObservations with ID {survey_efficiency_analysis_id}"
             )
-    elif survey_efficiency_analysis_type == "SurveyEfficiencyForObservations":
+    elif survey_efficiency_analysis_type == "SurveyEfficiencyForObservationPlan":
         survey_efficiency_analysis = session.scalars(
             sa.select(SurveyEfficiencyForObservationPlan).where(
                 SurveyEfficiencyForObservationPlan.id == survey_efficiency_analysis_id
@@ -2151,14 +2152,27 @@ class ObservationSimSurveyHandler(BaseHandler):
         model_name = query.modelName
         optional_injection_parameters = json.loads(query.optionalInjectionParameters)
 
-        if model_name not in ["kilonova", "afterglow", "linear"]:
+        from ...utils.survey_sim import (
+            ALL_EFFICIENCY_MODEL_NAMES,
+            DEFAULT_INLINE_SKYMAP_NSIDE,
+            DEFAULT_MAX_INLINE_OBSERVATIONS,
+            LEGACY_SIMSURVEY_MODELS,
+            build_survey_sim_parameters,
+            dispatch_survey_sim_analysis,
+            find_survey_sim_service_async,
+            normalize_inline_observations,
+            serialize_inline_skymap,
+        )
+
+        if model_name not in ALL_EFFICIENCY_MODEL_NAMES:
             return self.error(
-                f"{model_name} must be one of kilonova, afterglow or linear"
+                f"{model_name} must be one of {', '.join(ALL_EFFICIENCY_MODEL_NAMES)}"
             )
 
-        optional_injection_parameters = get_simsurvey_parameters(
-            model_name, optional_injection_parameters
-        )
+        if model_name in LEGACY_SIMSURVEY_MODELS:
+            optional_injection_parameters = get_simsurvey_parameters(
+                model_name, optional_injection_parameters
+            )
 
         group_ids = query.group_ids
 
@@ -2169,6 +2183,15 @@ class ObservationSimSurveyHandler(BaseHandler):
 
         async with self.AsyncSession() as session:
             from ...utils.data_access import accessible_group_ids_async
+
+            survey_sim_service = await find_survey_sim_service_async(
+                session, self.current_user
+            )
+            if survey_sim_service is None and model_name not in LEGACY_SIMSURVEY_MODELS:
+                return self.error(
+                    f"{model_name} requires a configured survey-sim analysis service "
+                    f"(legacy simsurvey only supports {', '.join(LEGACY_SIMSURVEY_MODELS)})"
+                )
 
             if not group_ids:
                 group_ids = await accessible_group_ids_async(self.current_user, session)
@@ -2197,7 +2220,7 @@ class ObservationSimSurveyHandler(BaseHandler):
             if instrument is None:
                 return self.error(message=f"Invalid instrument ID {instrument_id}")
 
-            if instrument.sensitivity_data is None:
+            if survey_sim_service is None and instrument.sensitivity_data is None:
                 return self.error("Need sensitivity_data to evaluate efficiency")
 
             if localization_name is None:
@@ -2241,6 +2264,33 @@ class ObservationSimSurveyHandler(BaseHandler):
                 "model_name": model_name,
                 "optional_injection_parameters": optional_injection_parameters,
             }
+            if survey_sim_service is not None:
+                payload["backend"] = "survey-sim"
+                obs_data = await get_observations(
+                    session,
+                    start_date,
+                    end_date,
+                    telescope_name=instrument.telescope.name,
+                    instrument_name=instrument.name,
+                    localization_dateobs=localization.dateobs,
+                    localization_name=localization.localization_name,
+                    localization_cumprob=localization_cumprob,
+                    n_per_page=DEFAULT_MAX_INLINE_OBSERVATIONS,
+                )
+                inline_obs = normalize_inline_observations(
+                    obs_data.get("observations") or [], instrument=instrument
+                )
+                if not inline_obs:
+                    return self.error(
+                        "Need at least one observation to evaluate efficiency"
+                    )
+                nside = int(
+                    optional_injection_parameters.get("skymap_nside")
+                    or DEFAULT_INLINE_SKYMAP_NSIDE
+                )
+                inline_skymap = await session.run_sync(
+                    lambda _: serialize_inline_skymap(localization, nside=nside)
+                )
 
             survey_efficiency_analysis = SurveyEfficiencyForObservations(
                 requester_id=self.associated_user_object.id,
@@ -2255,6 +2305,52 @@ class ObservationSimSurveyHandler(BaseHandler):
             session.add(survey_efficiency_analysis)
             await session.commit()
 
+            sea_id = survey_efficiency_analysis.id
+
+            if survey_sim_service is not None:
+                author = await session.get(User, self.associated_user_object.id)
+                analysis_params = build_survey_sim_parameters(
+                    model_name=model_name,
+                    number_of_injections=number_of_injections,
+                    number_of_detections=number_of_detections,
+                    detection_threshold=detection_threshold,
+                    maximum_phase=maximum_phase,
+                    optional_injection_parameters=optional_injection_parameters,
+                    instrument_name=instrument.name,
+                    telescope_name=instrument.telescope.name,
+                    start_date=Time(start_date).isot,
+                    end_date=Time(end_date).isot,
+                    localization_cumprob=localization_cumprob,
+                    survey_efficiency_id=sea_id,
+                    survey_efficiency_type="SurveyEfficiencyForObservations",
+                )
+                analysis_id = await dispatch_survey_sim_analysis(
+                    session,
+                    analysis_service=survey_sim_service,
+                    event=event,
+                    localization=localization,
+                    author=author,
+                    groups=groups,
+                    analysis_parameters=analysis_params,
+                    inline_skymap=inline_skymap,
+                    inline_observations=inline_obs,
+                    background=True,
+                )
+                survey_efficiency_analysis.payload = {
+                    **payload,
+                    "survey_sim_analysis_id": analysis_id,
+                }
+                await session.commit()
+
+                self.push_all(
+                    "skyportal/REFRESH_GCNEVENT_SURVEY_EFFICIENCY",
+                    payload={"gcnEvent_dateobs": localization_dateobs},
+                )
+                self.push_notification(
+                    f"survey-sim analysis queued (ID {analysis_id}). Results will appear when complete."
+                )
+                return self.success(data={"id": sea_id, "analysis_id": analysis_id})
+
             self.push_all(
                 "skyportal/REFRESH_GCNEVENT_SURVEY_EFFICIENCY",
                 payload={"gcnEvent_dateobs": localization_dateobs},
@@ -2267,7 +2363,6 @@ class ObservationSimSurveyHandler(BaseHandler):
             # retrieve_observations_and_simsurvey is sync and runs in an executor
             # thread. Open a fresh sync Session inside that helper rather than
             # passing the async session through.
-            sea_id = survey_efficiency_analysis.id
             localization_id_final = localization.id
             instrument_id_final = instrument.id
 

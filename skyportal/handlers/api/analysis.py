@@ -514,6 +514,16 @@ def _record_service_response(
             analysis.status = "failure"
             analysis.status_message = str(future.exception())[:1024]
         finally:
+            notifications = []
+            if (
+                analysis.status == "failure"
+                and analysis_resource_type.lower() == "gcn_event"
+            ):
+                from ...utils.survey_sim import sync_survey_sim_results
+
+                notifications = sync_survey_sim_results(
+                    session, analysis, None, succeeded=False
+                )
             logger(
                 f"[id={analysis_id} service={analysis_service_id}] status='{analysis.status}' message='{analysis.status_message}'"
             )
@@ -532,6 +542,8 @@ def _record_service_response(
                         "skyportal/REFRESH_GCNEVENT",
                         payload={"gcnEvent_dateobs": analysis.dateobs.isoformat()},
                     )
+                    for action_type, payload in notifications:
+                        flow.push("*", action_type, payload=payload)
             except Exception as e:
                 logger(f"Could not refresh analyses: {e}")
 
@@ -606,6 +618,20 @@ def _build_gcnevent_analysis(
         "gps": float(Time(event.dateobs).gps),
         **_localization_payload(localization),
     }
+    from ...utils.survey_sim import (
+        is_survey_sim_service,
+        populate_inline_survey_sim_inputs,
+    )
+
+    if is_survey_sim_service(analysis_service):
+        populate_inline_survey_sim_inputs(
+            session,
+            inputs,
+            user=current_user,
+            event=event,
+            localization=localization,
+            analysis_parameters=analysis_parameters,
+        )
 
     stmt = (
         GcnEventAnalysis.select(current_user)
@@ -1019,6 +1045,20 @@ async def post_analysis_async(
             "gps": float(Time(event.dateobs).gps),
             **_localization_payload(localization),
         }
+        from ...utils.survey_sim import (
+            is_survey_sim_service,
+            populate_inline_survey_sim_inputs,
+        )
+
+        if is_survey_sim_service(analysis_service):
+            await session.run_sync(
+                populate_inline_survey_sim_inputs,
+                inputs,
+                user=current_user,
+                event=event,
+                localization=localization,
+                analysis_parameters=analysis_parameters,
+            )
         stmt = (
             GcnEventAnalysis.select(current_user)
             .where(GcnEventAnalysis.dateobs == event.dateobs)

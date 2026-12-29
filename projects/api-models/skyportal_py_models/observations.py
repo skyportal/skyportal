@@ -79,6 +79,7 @@ class ObservationSimSurveyResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: int
+    analysis_id: int | None = None
 
 
 class ObservationPost(BaseModel):

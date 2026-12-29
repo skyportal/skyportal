@@ -22,6 +22,7 @@ from ..models import (
     GcnEventObj,
     GcnNotice,
     Group,
+    Instrument,
     InstrumentField,
     Localization,
     Obj,
@@ -38,12 +39,22 @@ from .campaign_counterpart import (
 from .campaign_rules import (
     TERMINAL_STEPS,
     CampaignStepInput,
+    effective_survey_sim_config,
     step_dependency_outcome,
     step_is_complete,
     waiting_step_state,
 )
 from .campaign_trigger import NOTICE_TYPES_BY_TRIGGER, discover_campaigns
 from .naive_datetime import utcnow_naive
+from .survey_sim import (
+    DEFAULT_INLINE_SKYMAP_NSIDE,
+    build_survey_sim_parameters,
+    dispatch_survey_sim_analysis,
+    fetch_inline_executed_observations,
+    find_survey_sim_service,
+    normalize_inline_observations,
+    serialize_inline_skymap,
+)
 from .target_visibility import observability_inputs, observability_window
 
 log = make_log("campaign")
@@ -1362,6 +1373,11 @@ def advance_campaign(session, campaign, now):
                         row.state = "sending"
                         action = ("send", row.id, request.id)
 
+    if action is None:
+        action = next_campaign_survey_sim_action(
+            session, campaign, settings, steps, now
+        )
+
     if all(
         step_is_complete(
             s, steps[s.key].state, getattr(steps[s.key], "quality_state", None), minute
@@ -1370,6 +1386,323 @@ def advance_campaign(session, campaign, now):
     ):
         campaign.state = "stopped" if campaign.stopped_at else "closed"
     return action
+
+
+def next_campaign_survey_sim_action(session, campaign, settings, steps, now):
+    """Return a ('survey_sim', row.id, spec) action if a step needs efficiency evaluation."""
+    if session is None or not hasattr(session, "scalars"):
+        return None
+    if campaign.stopped_at or campaign.localization_id is None:
+        return None
+
+    plan_def = getattr(campaign.plan, "definition", None) or {}
+    service_cache = {}
+
+    def _get_service(service_name):
+        if service_name not in service_cache:
+            try:
+                service_cache[service_name] = find_survey_sim_service(
+                    session, service_name=service_name
+                )
+            except Exception:
+                service_cache[service_name] = None
+        return service_cache[service_name]
+
+    for step in settings:
+        sim_cfg = effective_survey_sim_config(plan_def, step)
+        if sim_cfg is None:
+            continue
+        row = steps[step.key]
+        existing = dict((row.context or {}).get("survey_sim") or {})
+
+        # 1. Executed observations efficiency once a step has been observed.
+        if (
+            sim_cfg.on_observed
+            and row.state == "observed"
+            and (row.evidence or {}).get("source") != "rehearsal"
+            and "observed" not in existing
+        ):
+            service = _get_service(sim_cfg.service_name)
+            if service is None:
+                continue
+            existing["observed"] = {
+                "status": "queued",
+                "request_id": row.request.id if row.request is not None else None,
+                "queued_at": now.isoformat(),
+            }
+            row.context = {**(row.context or {}), "survey_sim": existing}
+            return (
+                "survey_sim",
+                row.id,
+                {
+                    "stage": "observed",
+                    "service_id": service.id,
+                    "request_id": row.request.id if row.request is not None else None,
+                    "allocation_id": step.allocation_id,
+                    "config": sim_cfg.model_dump(mode="json"),
+                },
+            )
+
+        # 2. Planned schedule efficiency once an observation plan completes.
+        request = row.request
+        if (
+            sim_cfg.on_planned
+            and request is not None
+            and request.status in ({"complete"} | SUBMITTED)
+            and any(
+                getattr(plan, "planned_observations", None)
+                for plan in (getattr(request, "observation_plans", None) or [])
+            )
+            and (existing.get("planned") or {}).get("request_id") != request.id
+        ):
+            service = _get_service(sim_cfg.service_name)
+            if service is None:
+                continue
+            existing["planned"] = {
+                "status": "queued",
+                "request_id": request.id,
+                "queued_at": now.isoformat(),
+            }
+            row.context = {**(row.context or {}), "survey_sim": existing}
+            return (
+                "survey_sim",
+                row.id,
+                {
+                    "stage": "planned",
+                    "service_id": service.id,
+                    "request_id": request.id,
+                    "allocation_id": step.allocation_id,
+                    "config": sim_cfg.model_dump(mode="json"),
+                },
+            )
+
+    return None
+
+
+async def run_campaign_survey_sim(campaign_id, row_id, spec):
+    """Dispatch an automated survey-sim GcnEventAnalysis for a campaign step."""
+    from ..models import (
+        AnalysisService,
+        EventObservationPlan,
+        PlannedObservation,
+        SurveyEfficiencyForObservationPlan,
+        SurveyEfficiencyForObservations,
+    )
+
+    stage = spec["stage"]
+    sim_cfg = spec.get("config") or {}
+    async with models.async_plain_session_factory() as session:
+        campaign = await session.scalar(
+            sa.select(Campaign)
+            .where(Campaign.id == campaign_id)
+            .options(
+                selectinload(Campaign.event),
+                selectinload(Campaign.group),
+            )
+        )
+        step = await session.scalar(
+            sa.select(CampaignStep)
+            .where(CampaignStep.id == row_id)
+            .options(
+                selectinload(CampaignStep.request)
+                .selectinload(ObservationPlanRequest.observation_plans)
+                .selectinload(EventObservationPlan.planned_observations)
+                .joinedload(PlannedObservation.field),
+                selectinload(CampaignStep.request)
+                .selectinload(ObservationPlanRequest.allocation)
+                .selectinload(Allocation.instrument)
+                .selectinload(Instrument.telescope),
+            )
+        )
+        service = await session.get(AnalysisService, spec["service_id"])
+        if campaign is None or step is None or service is None:
+            return
+        localization = (
+            await session.get(Localization, campaign.localization_id)
+            if campaign.localization_id is not None
+            else None
+        )
+        if localization is None:
+            return
+
+        author = (
+            await session.get(User, campaign.approved_by_id)
+            if campaign.approved_by_id is not None
+            else None
+        )
+        if author is None:
+            author = await session.scalar(sa.select(User).order_by(User.id.asc()))
+        if author is None:
+            return
+
+        instrument = None
+        if step.request is not None and step.request.allocation is not None:
+            instrument = step.request.allocation.instrument
+        elif spec.get("allocation_id") is not None:
+            alloc = await session.scalar(
+                sa.select(Allocation)
+                .where(Allocation.id == spec["allocation_id"])
+                .options(
+                    selectinload(Allocation.instrument).selectinload(
+                        Instrument.telescope
+                    )
+                )
+            )
+            if alloc is not None:
+                instrument = alloc.instrument
+
+        inline_skymap = await session.run_sync(
+            lambda _: serialize_inline_skymap(
+                localization, nside=DEFAULT_INLINE_SKYMAP_NSIDE
+            )
+        )
+        inline_obs = []
+        if stage == "planned" and step.request is not None:
+            planned = [
+                obs
+                for plan in (step.request.observation_plans or [])
+                for obs in (plan.planned_observations or [])
+            ]
+            inline_obs = normalize_inline_observations(planned, instrument=instrument)
+        elif stage == "observed" and instrument is not None:
+            window_days = float(sim_cfg.get("window_days", 3.0))
+            inline_obs, _ = await session.run_sync(
+                fetch_inline_executed_observations,
+                instrument_id=instrument.id,
+                start_date=campaign.event.dateobs,
+                end_date=campaign.event.dateobs + timedelta(days=window_days),
+                localization=localization,
+            )
+
+        if not inline_obs:
+            ctx = dict(step.context or {})
+            sim_ctx = dict(ctx.get("survey_sim") or {})
+            entry = dict(sim_ctx.get(stage) or {})
+            entry["status"] = "skipped"
+            entry["message"] = "No matching observations available for survey-sim"
+            sim_ctx[stage] = entry
+            ctx["survey_sim"] = sim_ctx
+            step.context = ctx
+            await session.commit()
+            return
+
+        optional_params = {
+            "model": sim_cfg.get("model", "auto"),
+            "min_bands": sim_cfg.get("min_bands", 1),
+        }
+        if sim_cfg.get("peak_abs_mag") is not None:
+            optional_params["peak_abs_mag"] = sim_cfg["peak_abs_mag"]
+        if sim_cfg.get("fade_rate_mag_per_day") is not None:
+            optional_params["fade_rate_mag_per_day"] = sim_cfg["fade_rate_mag_per_day"]
+
+        eff_id = None
+        eff_type = None
+        eff_row = None
+        groups = [campaign.group] if campaign.group is not None else []
+        eff_payload = {
+            "backend": "survey-sim",
+            "campaign_id": campaign.id,
+            "campaign_step_key": step.key,
+            "stage": stage,
+            "model_name": sim_cfg.get("population", "kilonova"),
+            "number_of_injections": sim_cfg.get("n_transients", 10000),
+            "number_of_detections": sim_cfg.get("min_detections", 2),
+            "detection_threshold": sim_cfg.get("snr_threshold", 5.0),
+            "optional_injection_parameters": optional_params,
+        }
+
+        if stage == "planned" and step.request is not None:
+            obs_plans = step.request.observation_plans or []
+            if obs_plans:
+                eff_row = SurveyEfficiencyForObservationPlan(
+                    requester_id=author.id,
+                    observation_plan_id=obs_plans[0].id,
+                    payload=eff_payload,
+                    groups=groups,
+                    status="running",
+                )
+                session.add(eff_row)
+                await session.flush()
+                eff_id = eff_row.id
+                eff_type = "SurveyEfficiencyForObservationPlan"
+        elif stage == "observed" and instrument is not None:
+            eff_row = SurveyEfficiencyForObservations(
+                requester_id=author.id,
+                instrument_id=instrument.id,
+                gcnevent_id=campaign.event_id,
+                localization_id=localization.id,
+                payload={
+                    **eff_payload,
+                    "instrument_name": instrument.name,
+                    "window_days": sim_cfg.get("window_days", 3.0),
+                },
+                groups=groups,
+                status="running",
+            )
+            session.add(eff_row)
+            await session.flush()
+            eff_id = eff_row.id
+            eff_type = "SurveyEfficiencyForObservations"
+
+        analysis_params = build_survey_sim_parameters(
+            model_name=sim_cfg.get("population", "kilonova"),
+            number_of_injections=sim_cfg.get("n_transients", 10000),
+            number_of_detections=sim_cfg.get("min_detections", 2),
+            detection_threshold=sim_cfg.get("snr_threshold", 5.0),
+            maximum_phase=sim_cfg.get("window_days", 3.0),
+            optional_injection_parameters=optional_params,
+            observation_plan_request_id=(
+                step.request_id if stage == "planned" else None
+            ),
+            instrument_name=instrument.name if instrument is not None else None,
+            telescope_name=(
+                instrument.telescope.name
+                if instrument is not None and getattr(instrument, "telescope", None)
+                else None
+            ),
+            window_days=(
+                sim_cfg.get("window_days", 3.0) if stage == "observed" else None
+            ),
+            survey_efficiency_id=eff_id,
+            survey_efficiency_type=eff_type,
+            campaign_step_id=step.id,
+            campaign_stage=stage,
+            campaign_request_id=spec.get("request_id"),
+        )
+
+        analysis_id = await dispatch_survey_sim_analysis(
+            session,
+            analysis_service=service,
+            event=campaign.event,
+            localization=localization,
+            author=author,
+            groups=groups,
+            analysis_parameters=analysis_params,
+            inline_skymap=inline_skymap,
+            inline_observations=inline_obs,
+            background=False,
+        )
+
+        if eff_row is not None:
+            eff_row.payload = {
+                **(eff_row.payload or {}),
+                "survey_sim_analysis_id": analysis_id,
+            }
+
+        # The service may have answered already.
+        await session.refresh(step, ["context"], with_for_update=True)
+        ctx = dict(step.context or {})
+        sim_ctx = dict(ctx.get("survey_sim") or {})
+        entry = dict(sim_ctx.get(stage) or {})
+        if entry.get("analysis_id") != analysis_id:
+            entry["analysis_id"] = analysis_id
+            entry["status"] = "pending"
+        if eff_id is not None:
+            entry["survey_efficiency_id"] = eff_id
+        sim_ctx[stage] = entry
+        ctx["survey_sim"] = sim_ctx
+        step.context = ctx
+        await session.commit()
 
 
 async def perform_facility_action(action, request_id):
@@ -1542,6 +1875,36 @@ def run_campaigns(runner):
                             if step_def is not None:
                                 _sync_step_execution(session, step_def, row)
                             session.commit()
+                    continue
+                if kind == "survey_sim":
+                    try:
+                        runner.run(
+                            asyncio.wait_for(
+                                run_campaign_survey_sim(
+                                    campaign_id, row_id, request_id
+                                ),
+                                90,
+                            )
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        log(
+                            f"Campaign {campaign_id} survey-sim dispatch failed: {type(exc).__name__}"
+                        )
+                        with DBSession() as session:
+                            row = session.get(CampaignStep, row_id)
+                            if row is not None:
+                                stage = request_id.get("stage", "planned")
+                                ctx = dict(row.context or {})
+                                sim_ctx = dict(ctx.get("survey_sim") or {})
+                                entry = dict(sim_ctx.get(stage) or {})
+                                entry["status"] = "failure"
+                                entry["message"] = (
+                                    f"Dispatch failed: {type(exc).__name__}"
+                                )
+                                sim_ctx[stage] = entry
+                                ctx["survey_sim"] = sim_ctx
+                                row.context = ctx
+                                session.commit()
                     continue
                 cancel_not_supported = False
                 try:

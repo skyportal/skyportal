@@ -248,6 +248,45 @@ class GalacticSnTriggerCriteria(CampaignInput):
     require_not_retracted: bool = True
 
 
+class SurveySimCheckInput(CampaignInput):
+    enabled: bool = True
+    on_planned: bool = True
+    on_observed: bool = True
+    population: str = "kilonova"
+    model: str = "auto"
+    n_transients: int = Field(default=10000, ge=100, le=1000000)
+    min_detections: int = Field(default=2, ge=1)
+    min_bands: int = Field(default=1, ge=1)
+    snr_threshold: float = Field(default=5.0, gt=0, allow_inf_nan=False)
+    peak_abs_mag: float | None = Field(default=None, allow_inf_nan=False)
+    fade_rate_mag_per_day: float | None = Field(default=None, allow_inf_nan=False)
+    window_days: float = Field(default=3.0, gt=0, le=30.0, allow_inf_nan=False)
+    service_name: str | None = None
+
+
+def effective_survey_sim_config(
+    plan_definition: dict | None, step: "CampaignStepInput"
+) -> SurveySimCheckInput | None:
+    """Resolve the active survey-sim efficiency check config for a campaign step.
+
+    Observation-plan steps in GW campaigns default to automatic survey-sim runs
+    whenever a survey-sim AnalysisService is configured, unless explicitly
+    disabled with ``survey_sim: {"enabled": false}``. Other trigger types are
+    opt-in via ``survey_sim`` on the plan or step.
+    """
+    if step.request_kind != "observation_plan":
+        return None
+    if step.survey_sim is not None:
+        return step.survey_sim if step.survey_sim.enabled else None
+    plan_def = plan_definition or {}
+    if plan_def.get("survey_sim") is not None:
+        plan_cfg = SurveySimCheckInput.model_validate(plan_def["survey_sim"])
+        return plan_cfg if plan_cfg.enabled else None
+    if plan_def.get("trigger_type", "gw") == "gw":
+        return SurveySimCheckInput()
+    return None
+
+
 class CampaignStepInput(CampaignInput):
     key: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,23}$")
     phase: str = Field(min_length=1, max_length=40)
@@ -278,6 +317,7 @@ class CampaignStepInput(CampaignInput):
     start_after: str | None = None
     cancel_if_observed: str | None = None
     fallback_for: str | None = None
+    survey_sim: SurveySimCheckInput | None = None
 
     @model_validator(mode="after")
     def validate_step(self):
@@ -319,6 +359,8 @@ class CampaignStepInput(CampaignInput):
             raise ValueError(
                 "adapt_on_skymap_update applies only to observation_plan steps"
             )
+        if self.survey_sim is not None and self.request_kind != "observation_plan":
+            raise ValueError("survey_sim applies only to observation_plan steps")
         if self.start_after and self.fallback_for:
             raise ValueError("Use either start_after or fallback_for")
         return self
@@ -345,6 +387,7 @@ class CampaignPlanInput(CampaignInput):
         validation_alias=AliasChoices("broker_filter_ids", "boom_filter_ids"),
     )
     steps: list[CampaignStepInput] = Field(default_factory=list, max_length=30)
+    survey_sim: SurveySimCheckInput | None = None
 
     @model_validator(mode="before")
     @classmethod

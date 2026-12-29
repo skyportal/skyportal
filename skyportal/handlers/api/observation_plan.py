@@ -542,6 +542,87 @@ async def post_survey_efficiency_analysis(
 
     instrument = allocation.instrument
 
+    from ...utils.survey_sim import (
+        DEFAULT_INLINE_SKYMAP_NSIDE,
+        LEGACY_SIMSURVEY_MODELS,
+        build_survey_sim_parameters,
+        dispatch_survey_sim_analysis,
+        find_survey_sim_service_async,
+        normalize_inline_observations,
+        serialize_inline_skymap,
+    )
+
+    survey_sim_service = await find_survey_sim_service_async(session)
+
+    payload = dict(survey_efficiency_analysis["payload"])
+    raw_opts = payload.get("optionalInjectionParameters", "{}")
+    parsed_opts = (
+        json.loads(raw_opts) if isinstance(raw_opts, str) else dict(raw_opts or {})
+    )
+    if payload["modelName"] in LEGACY_SIMSURVEY_MODELS:
+        payload["optionalInjectionParameters"] = get_simsurvey_parameters(
+            payload["modelName"], parsed_opts
+        )
+    else:
+        payload["optionalInjectionParameters"] = parsed_opts
+
+    if survey_sim_service is not None:
+        event = await session.scalar(
+            sa.select(GcnEvent).where(
+                GcnEvent.id == observation_plan_request.gcnevent_id
+            )
+        )
+        author = await session.get(User, user_id)
+        if event is not None and author is not None:
+            payload["backend"] = "survey-sim"
+            inline_obs = normalize_inline_observations(
+                observation_plans[0].planned_observations, instrument=instrument
+            )
+            nside = int(parsed_opts.get("skymap_nside") or DEFAULT_INLINE_SKYMAP_NSIDE)
+            inline_skymap = await session.run_sync(
+                lambda _: serialize_inline_skymap(localization, nside=nside)
+            )
+            sea_row = SurveyEfficiencyForObservationPlan(
+                requester_id=user_id,
+                observation_plan_id=observation_plans[0].id,
+                payload=payload,
+                groups=observation_plan_request.target_groups,
+                status="running",
+            )
+            session.add(sea_row)
+            await session.commit()
+
+            analysis_params = build_survey_sim_parameters(
+                model_name=payload["modelName"],
+                number_of_injections=payload["numberInjections"],
+                number_of_detections=payload["numberDetections"],
+                detection_threshold=payload["detectionThreshold"],
+                maximum_phase=payload.get("maximumPhase"),
+                optional_injection_parameters=payload["optionalInjectionParameters"],
+                observation_plan_request_id=observation_plan_request.id,
+                instrument_name=instrument.name,
+                survey_efficiency_id=sea_row.id,
+                survey_efficiency_type="SurveyEfficiencyForObservationPlan",
+            )
+            analysis_id = await dispatch_survey_sim_analysis(
+                session,
+                analysis_service=survey_sim_service,
+                event=event,
+                localization=localization,
+                author=author,
+                groups=observation_plan_request.target_groups,
+                analysis_parameters=analysis_params,
+                inline_skymap=inline_skymap,
+                inline_observations=inline_obs,
+                background=asynchronous,
+            )
+            sea_row.payload = {**payload, "survey_sim_analysis_id": analysis_id}
+            await session.commit()
+            log(
+                f"survey-sim analysis queued (ID {analysis_id}) for survey efficiency ID {sea_row.id}."
+            )
+            return
+
     unique_filters = list(
         {
             planned_observation.filt
@@ -559,14 +640,6 @@ async def post_survey_efficiency_analysis(
             raise ValueError(
                 f"Sensitivity_data dictionary missing keys for filter {filt}"
             )
-
-    payload = survey_efficiency_analysis["payload"]
-    payload["optionalInjectionParameters"] = json.loads(
-        payload.get("optionalInjectionParameters", "{}")
-    )
-    payload["optionalInjectionParameters"] = get_simsurvey_parameters(
-        payload["modelName"], payload["optionalInjectionParameters"]
-    )
 
     survey_efficiency_analysis = SurveyEfficiencyForObservationPlan(
         requester_id=user_id,
@@ -3452,6 +3525,58 @@ def observation_simsurvey_plot(
     """
 
     matplotlib.use("Agg")
+    if isinstance(lcs, dict) and lcs.get("backend") == "survey-sim":
+        fig, ax = plt.subplots(figsize=figsize)
+        labels = []
+        values = []
+        if lcs.get("prob_2d") is not None:
+            labels.append("2D Skymap\nCoverage")
+            values.append(float(lcs["prob_2d"]) * 100.0)
+        if lcs.get("prob_3d") is not None:
+            labels.append("3D Volume\nCoverage")
+            values.append(float(lcs["prob_3d"]) * 100.0)
+        if lcs.get("efficiency") is not None:
+            labels.append("Transient\nRecovery")
+            values.append(float(lcs["efficiency"]) * 100.0)
+        if not labels:
+            labels = ["Recovery"]
+            values = [0.0]
+        bars = ax.bar(
+            labels, values, color=["#1f77b4", "#2ca02c", "#d62728"][: len(labels)]
+        )
+        for bar, val in zip(bars, values):
+            ax.text(
+                bar.get_x() + bar.get_width() / 2.0,
+                val + 1.5,
+                f"{val:.1f}%",
+                ha="center",
+                va="bottom",
+            )
+        ax.set_ylim(0, max(100.0, max(values) * 1.15))
+        ax.set_ylabel("Percentage (%)")
+        subtitle_parts = []
+        if lcs.get("n_detected") is not None and lcs.get("n_simulated") is not None:
+            subtitle_parts.append(f"{lcs['n_detected']}/{lcs['n_simulated']} detected")
+        if lcs.get("area_deg2") is not None:
+            subtitle_parts.append(f"{float(lcs['area_deg2']):.1f} deg²")
+        if lcs.get("n_observations") is not None:
+            subtitle_parts.append(f"{lcs['n_observations']} obs")
+        title = "survey-sim Efficiency Summary"
+        if subtitle_parts:
+            title += f" ({', '.join(subtitle_parts)})"
+        ax.set_title(title)
+        plt.tight_layout()
+        buf = io.BytesIO()
+        fig.savefig(buf, format=output_format)
+        plt.close(fig)
+        buf.seek(0)
+        return {
+            "success": True,
+            "name": f"survey_sim.{output_format}",
+            "data": buf.read(),
+            "reason": "",
+        }
+
     fig = plt.figure(figsize=figsize, constrained_layout=False)
     ax = plt.axes([0.05, 0.05, 0.9, 0.9], projection="geo degrees mollweide")
     ax.grid()
@@ -3523,14 +3648,26 @@ class ObservationPlanSimSurveyHandler(BaseHandler):
         model_name = query.modelName
         optional_injection_parameters = json.loads(query.optionalInjectionParameters)
 
-        if model_name not in ["kilonova", "afterglow", "linear"]:
+        from ...utils.survey_sim import (
+            ALL_EFFICIENCY_MODEL_NAMES,
+            DEFAULT_INLINE_SKYMAP_NSIDE,
+            LEGACY_SIMSURVEY_MODELS,
+            build_survey_sim_parameters,
+            dispatch_survey_sim_analysis,
+            find_survey_sim_service_async,
+            normalize_inline_observations,
+            serialize_inline_skymap,
+        )
+
+        if model_name not in ALL_EFFICIENCY_MODEL_NAMES:
             return self.error(
-                f"{model_name} must be one of kilonova, afterglow or linear"
+                f"{model_name} must be one of {', '.join(ALL_EFFICIENCY_MODEL_NAMES)}"
             )
 
-        optional_injection_parameters = get_simsurvey_parameters(
-            model_name, optional_injection_parameters
-        )
+        if model_name in LEGACY_SIMSURVEY_MODELS:
+            optional_injection_parameters = get_simsurvey_parameters(
+                model_name, optional_injection_parameters
+            )
 
         group_ids = query.group_ids
 
@@ -3543,6 +3680,15 @@ class ObservationPlanSimSurveyHandler(BaseHandler):
 
         async with self.AsyncSession() as session:
             from ...utils.data_access import accessible_group_ids_async
+
+            survey_sim_service = await find_survey_sim_service_async(
+                session, self.current_user
+            )
+            if survey_sim_service is None and model_name not in LEGACY_SIMSURVEY_MODELS:
+                return self.error(
+                    f"{model_name} requires a configured survey-sim analysis service "
+                    f"(legacy simsurvey only supports {', '.join(LEGACY_SIMSURVEY_MODELS)})"
+                )
 
             if not group_ids:
                 group_ids = await accessible_group_ids_async(self.current_user, session)
@@ -3588,15 +3734,95 @@ class ObservationPlanSimSurveyHandler(BaseHandler):
 
             instrument = allocation.instrument
 
-            if instrument.sensitivity_data is None:
-                return self.error("Need sensitivity_data to evaluate efficiency")
-
             observation_plans = observation_plan_request.observation_plans
             if not observation_plans or not observation_plans[0].planned_observations:
                 return self.error(
                     "Need at least one observation to evaluate efficiency"
                 )
             planned_observations = observation_plans[0].planned_observations
+
+            payload = {
+                "number_of_injections": number_of_injections,
+                "number_of_detections": number_of_detections,
+                "detection_threshold": detection_threshold,
+                "minimum_phase": minimum_phase,
+                "maximum_phase": maximum_phase,
+                "model_name": model_name,
+                "optional_injection_parameters": optional_injection_parameters,
+            }
+
+            if survey_sim_service is not None:
+                payload["backend"] = "survey-sim"
+                event = await session.scalar(
+                    GcnEvent.select(self.current_user).where(
+                        GcnEvent.id == observation_plan_request.gcnevent_id
+                    )
+                )
+                if event is None:
+                    return self.error("GCN event not found")
+                author = await session.get(User, self.associated_user_object.id)
+                inline_obs = normalize_inline_observations(
+                    planned_observations, instrument=instrument
+                )
+                nside = int(
+                    optional_injection_parameters.get("skymap_nside")
+                    or DEFAULT_INLINE_SKYMAP_NSIDE
+                )
+                inline_skymap = await session.run_sync(
+                    lambda _: serialize_inline_skymap(localization, nside=nside)
+                )
+                survey_efficiency_analysis = SurveyEfficiencyForObservationPlan(
+                    requester_id=self.associated_user_object.id,
+                    observation_plan_id=observation_plans[0].id,
+                    payload=payload,
+                    groups=groups,
+                    status="running",
+                )
+                session.add(survey_efficiency_analysis)
+                await session.commit()
+
+                analysis_params = build_survey_sim_parameters(
+                    model_name=model_name,
+                    number_of_injections=number_of_injections,
+                    number_of_detections=number_of_detections,
+                    detection_threshold=detection_threshold,
+                    maximum_phase=maximum_phase,
+                    optional_injection_parameters=optional_injection_parameters,
+                    observation_plan_request_id=observation_plan_request.id,
+                    instrument_name=instrument.name,
+                    survey_efficiency_id=survey_efficiency_analysis.id,
+                    survey_efficiency_type="SurveyEfficiencyForObservationPlan",
+                )
+                analysis_id = await dispatch_survey_sim_analysis(
+                    session,
+                    analysis_service=survey_sim_service,
+                    event=event,
+                    localization=localization,
+                    author=author,
+                    groups=groups,
+                    analysis_parameters=analysis_params,
+                    inline_skymap=inline_skymap,
+                    inline_observations=inline_obs,
+                    background=True,
+                )
+                survey_efficiency_analysis.payload = {
+                    **payload,
+                    "survey_sim_analysis_id": analysis_id,
+                }
+                await session.commit()
+
+                self.push_notification(
+                    f"survey-sim analysis queued (ID {analysis_id}) for efficiency ID {survey_efficiency_analysis.id}."
+                )
+                return self.success(
+                    data={
+                        "id": survey_efficiency_analysis.id,
+                        "analysis_id": analysis_id,
+                    }
+                )
+
+            if instrument.sensitivity_data is None:
+                return self.error("Need sensitivity_data to evaluate efficiency")
 
             unique_filters = list(
                 {
@@ -3617,16 +3843,6 @@ class ObservationPlanSimSurveyHandler(BaseHandler):
                     return self.error(
                         f"Sensitivity_data dictionary missing keys for filter {filt}"
                     )
-
-            payload = {
-                "number_of_injections": number_of_injections,
-                "number_of_detections": number_of_detections,
-                "detection_threshold": detection_threshold,
-                "minimum_phase": minimum_phase,
-                "maximum_phase": maximum_phase,
-                "model_name": model_name,
-                "optional_injection_parameters": optional_injection_parameters,
-            }
 
             survey_efficiency_analysis = SurveyEfficiencyForObservationPlan(
                 requester_id=self.associated_user_object.id,

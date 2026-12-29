@@ -2019,6 +2019,10 @@ analysis_rerun:
 analysis_services:
   analysis_folder: persistentdata/analysis
   max_analysis_per_obj_per_user: 50
+  survey_sim:
+    # Optional AnalysisService name override (e.g. "SURVEY_SIM_OSG"). When null,
+    # SkyPortal auto-discovers any enabled survey-sim AnalysisService.
+    service_name: null
   sn_analysis_service:
     port: 6801
   ngsf_analysis_service:

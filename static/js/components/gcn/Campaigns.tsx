@@ -405,6 +405,63 @@ export const CampaignCardContent = ({
                     </Typography>
                   )}
 
+                  {step.context?.survey_sim && (
+                    <Stack spacing={0.25}>
+                      {(["planned", "observed"] as const).map((stage) => {
+                        const sim = step.context?.survey_sim?.[stage];
+                        if (!sim) return null;
+                        const pct = (val: number | null | undefined) =>
+                          val != null ? `${(val * 100).toFixed(1)}%` : null;
+                        const parts: string[] = [];
+                        if (sim.efficiency != null) {
+                          parts.push(`${pct(sim.efficiency)} recovery`);
+                        }
+                        if (sim.prob_2d != null) {
+                          parts.push(`${pct(sim.prob_2d)} 2D`);
+                        }
+                        if (sim.prob_3d != null) {
+                          parts.push(`${pct(sim.prob_3d)} 3D`);
+                        }
+                        if (sim.n_detected != null && sim.n_simulated != null) {
+                          parts.push(
+                            `${sim.n_detected}/${sim.n_simulated} detected`,
+                          );
+                        }
+                        const summaryText =
+                          parts.length > 0
+                            ? parts.join(" · ")
+                            : sim.status || "queued";
+                        return (
+                          <Typography
+                            key={stage}
+                            variant="caption"
+                            color={
+                              sim.status === "failure"
+                                ? "error.main"
+                                : "text.secondary"
+                            }
+                            sx={{ fontVariantNumeric: "tabular-nums" }}
+                          >
+                            survey-sim ({stage}): {summaryText}
+                            {sim.analysis_id != null &&
+                              campaign.event_dateobs && (
+                                <>
+                                  {" · "}
+                                  <Link
+                                    component={RouterLink}
+                                    to={`/gcn_events/${campaign.event_dateobs}/analysis/${sim.analysis_id}`}
+                                    underline="hover"
+                                  >
+                                    Analysis #{sim.analysis_id}
+                                  </Link>
+                                </>
+                              )}
+                          </Typography>
+                        );
+                      })}
+                    </Stack>
+                  )}
+
                   {step.followups && step.followups.length > 0 && (
                     <Stack
                       direction="row"

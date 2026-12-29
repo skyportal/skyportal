@@ -13,6 +13,7 @@ from ...models import Annotation, Classification, Group, ObjAnalysis, Source, Ta
 from ...utils.embedding_store import delete_embedding, upsert_embedding
 from ...utils.embedding_store_config import summary_embeddings_enabled
 from ...utils.naive_datetime import utcnow_naive
+from ...utils.survey_sim import sync_survey_sim_results
 from ..base import BaseHandler
 from .analysis import start_request_timeout_message
 from .candidate.candidate import (
@@ -95,6 +96,10 @@ class AnalysisWebhookHandler(BaseHandler):
                     analysis.duration = (
                         analysis.last_activity - last_active
                     ).total_seconds()
+                    if analysis_resource_type.lower() == "gcn_event":
+                        await session.run_sync(
+                            sync_survey_sim_results, analysis, None, succeeded=False
+                        )
                     await session.commit()
                     return self.error("Token has expired", status=400)
 
@@ -131,10 +136,18 @@ class AnalysisWebhookHandler(BaseHandler):
             # than piling up; default the origin to the service name. Obj-scoped
             # only (annotations attach to an Obj).
             made_classification = False
+            extra_notifications = []
             if analysis_resource_type.lower() == "obj":
                 await _upsert_analysis_annotations(session, analysis, results)
                 made_classification = await _upsert_analysis_classifications(
                     session, analysis, results
+                )
+            elif analysis_resource_type.lower() == "gcn_event":
+                extra_notifications = await session.run_sync(
+                    sync_survey_sim_results,
+                    analysis,
+                    results,
+                    succeeded=(body.status or "error") == "success",
                 )
 
             await session.commit()
@@ -229,6 +242,8 @@ class AnalysisWebhookHandler(BaseHandler):
                             "skyportal/REFRESH_GCNEVENT",
                             payload={"gcnEvent_dateobs": analysis.dateobs.isoformat()},
                         )
+                    for action_type, ws_payload in extra_notifications:
+                        flow.push("*", action_type, payload=ws_payload)
             except Exception as e:
                 log(f"Error pushing update to source: {e}")
 
