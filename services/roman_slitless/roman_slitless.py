@@ -11,6 +11,8 @@ from baselayer.app.env import load_env
 from baselayer.app.flow import Flow
 from baselayer.app.models import init_db, new_session, session_context_id
 from baselayer.log import make_log
+from skyportal.facility_apis.roman import RESULTS_DELAY, RUNNING
+from skyportal.handlers.api.analysis import start_request_timeout_message
 from skyportal.handlers.api.spectrum import post_spectrum
 from skyportal.models import (
     AnalysisService,
@@ -43,6 +45,7 @@ def load_settings(config):
     window = section.get("detection_window_days") or [-30, 365]
     return {
         "interval": section.get("interval_seconds", 3600),
+        "collect_interval": section.get("collect_interval_seconds", 300),
         "look_back_days": section.get("look_back_days", 60),
         "runner": section.get("runner", "analysis_service"),
         "analysis_service_id": section.get("analysis_service_id"),
@@ -404,15 +407,25 @@ def collect_finished(instrument_id, settings):
                 if analysis_id is not None
                 else None
             )
-            if analysis is not None and analysis.status in ("queued", "pending"):
+            if analysis is None:
+                status, message, data = "failure", "the analysis was deleted", {}
+            elif (
+                analysis.status in RUNNING
+                or analysis.status_message
+                == start_request_timeout_message(analysis.analysis_service.url)
+            ):
                 if (
                     analysis.invalid_after is None
                     or utcnow_naive() < analysis.invalid_after
                 ):
                     continue
                 status, message, data = "failure", "timed out", {}
-            elif analysis is None:
-                status, message, data = "failure", "the analysis was deleted", {}
+            elif (
+                analysis.status == "completed"
+                and not rs.results_data(analysis.data)
+                and utcnow_naive() < analysis.last_activity + RESULTS_DELAY
+            ):
+                continue
             else:
                 status = "success" if analysis.status == "completed" else "failure"
                 message = analysis.status_message
@@ -550,20 +563,37 @@ def poll_once(settings, fetch_exposures=rs.recent_exposures):
     request_extractions(instrument_id, settings)
 
 
+def collect_once(settings):
+    """Post the spectra of finished analyses, without asking MAST for new exposures."""
+    if settings["runner"] != "analysis_service":
+        return
+    with new_session() as session:
+        instrument_id = find_instrument_id(session, settings)
+    if instrument_id is not None:
+        collect_finished(instrument_id, settings)
+
+
 @check_loaded(logger=log)
 def service(*args, **kwargs):
     settings = load_settings(cfg)
     log(
         f"Extracting Roman WFI slitless spectra from MAST every {settings['interval']}s"
     )
+    polled = None
     while True:
         # A fresh scoped session for anything a pass reaches through DBSession.
         session_context_id.set(uuid.uuid4().hex)
+        due = polled is None or time.monotonic() - polled >= settings["interval"]
         try:
-            poll_once(settings)
+            if due:
+                poll_once(settings)
+            else:
+                collect_once(settings)
         except Exception as e:
             log(f"Error extracting Roman slitless spectra: {e}")
-        time.sleep(settings["interval"])
+        if due:
+            polled = time.monotonic()
+        time.sleep(min(settings["interval"], settings["collect_interval"]))
 
 
 if __name__ == "__main__":

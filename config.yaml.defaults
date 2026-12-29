@@ -1770,7 +1770,8 @@ roman_pointings:
 
 roman_slitless:
   enabled: False # extracts new Roman WFI prism and grism spectra of saved sources from MAST
-  interval_seconds: 3600
+  interval_seconds: 3600 # between MAST queries
+  collect_interval_seconds: 300 # between checks for finished analyses
   look_back_days: 60 # exposures observed in this window; MAST may publish them weeks later
   # analysis_service: start the roman_slitless analysis service of osg-skyportal-plugin.
   # command: run that plugin's roman_slitless_wrapper.py here, in a directory holding
