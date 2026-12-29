@@ -49,7 +49,7 @@ from ...models import (
 )
 from ...utils.astronotes import astronote_payload, match_astronote_objs
 from ...utils.calculations import downsample_spectrum
-from ...utils.data_access import team_scoped_group_ids
+from ...utils.data_access import accessible_group_ids_async, team_scoped_group_ids
 from ...utils.embedding_store import centroid_similarity
 from ...utils.parse import get_list_typed
 from ...utils.similarity import detect_ml_disagreements
@@ -388,9 +388,9 @@ class NewsFeedHandler(BaseHandler):
         )
 
         async with self.AsyncSession() as session:
-            user_accessible_group_ids = [
-                g.id for g in self.associated_user_object.accessible_groups
-            ]
+            user_accessible_group_ids = await accessible_group_ids_async(
+                self.associated_user_object, session
+            )
 
             # Optionally scope the feed to a single team (view filter, never a
             # permission — intersected with the user's accessible groups).
@@ -1232,13 +1232,14 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
 
         # Group-size-weighted affinity (IDF-style): smaller working groups carry
         # stronger signal than huge sitewide groups.
-        my_groups = [
-            g
-            for g in me.accessible_groups
-            if not getattr(g, "single_user_group", False)
-        ]
-        if my_groups:
-            my_group_names = {g.id: g.name for g in my_groups}
+        my_groups = await session.execute(
+            sa.select(Group.id, Group.name).where(
+                Group.id.in_(await accessible_group_ids_async(me, session)),
+                Group.single_user_group.is_(False),
+            )
+        )
+        my_group_names = dict(my_groups.all())
+        if my_group_names:
             member_counts = dict(
                 (
                     await session.execute(
@@ -1825,9 +1826,9 @@ class NewsFeedActivityHandler(BaseHandler):
                 if is_first_page
                 else None
             )
-            user_accessible_group_ids = [
-                g.id for g in self.associated_user_object.accessible_groups
-            ]
+            user_accessible_group_ids = await accessible_group_ids_async(
+                self.associated_user_object, session
+            )
             try:
                 scoped_group_ids = await team_scoped_group_ids(
                     session,

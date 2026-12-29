@@ -10,6 +10,7 @@ from baselayer.app.handlers.base import BaseHandler as BaselayerHandler
 from baselayer.app.models import Token, new_async_session
 
 from .. import __version__
+from ..models import Group
 from ..utils.api_validate import (
     format_validation_errors,
     path_adapters_for,
@@ -108,6 +109,12 @@ class BaseHandler(BaselayerHandler):
             except PydanticValidationError:
                 self.error(f"Invalid {name}: {value}")
                 raise Finish() from None
+
+    async def accessible_group_ids(self, session):
+        """Ids of `current_user.accessible_groups`, which blocks on the database for admins."""
+        if "System admin" in self.current_user.permissions:
+            return (await session.scalars(sa.select(Group.id))).all()
+        return [g.id for g in self.current_user.groups]
 
     @property
     def associated_user_object(self):

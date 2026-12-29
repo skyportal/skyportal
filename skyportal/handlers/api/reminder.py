@@ -390,9 +390,9 @@ class ReminderHandler(BaseHandler):
             try:
                 group_ids = body.group_ids
                 if not group_ids:
-                    group_ids = [g.id for g in self.current_user.accessible_groups]
+                    group_ids = await self.accessible_group_ids(session)
                 elif not set(group_ids).issubset(
-                    {g.id for g in self.current_user.accessible_groups}
+                    await self.accessible_group_ids(session)
                 ):
                     return self.error(
                         "cannot find some of the requested groups", status=403
@@ -541,7 +541,7 @@ class ReminderHandler(BaseHandler):
                 groups = None
                 if body.group_ids:
                     if not set(body.group_ids).issubset(
-                        {g.id for g in self.current_user.accessible_groups}
+                        await self.accessible_group_ids(session)
                     ):
                         return self.error(
                             "cannot find some of the requested groups", status=403

@@ -56,10 +56,9 @@ class SourceGroupsHandler(BaseHandler):
                 return self.error(f"Obj {obj_id} not found", status=404)
 
             saved_to_group_ids = []
+            accessible_group_ids = await self.accessible_group_ids(session)
             for save_or_invite_group_id in save_or_invite_group_ids:
-                if int(save_or_invite_group_id) in [
-                    g.id for g in self.current_user.accessible_groups
-                ]:
+                if int(save_or_invite_group_id) in accessible_group_ids:
                     if not await self.can_save(session, save_or_invite_group_id):
                         return self.error(
                             f"Insufficient permissions to save to group w/ ID {save_or_invite_group_id}"

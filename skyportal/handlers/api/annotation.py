@@ -217,12 +217,10 @@ class AnnotationHandler(BaseHandler):
                 "Use the observation log endpoint to create observation logs."
             )
         annotation_data = body.data
-        group_ids = body.group_ids or [
-            g.id for g in self.current_user.accessible_groups
-        ]
         data = {"origin": origin, "data": annotation_data}
 
         async with self.AsyncSession() as session:
+            group_ids = body.group_ids or await self.accessible_group_ids(session)
             author_id = self.associated_user_object.id
             groups_result = await session.scalars(
                 Group.select(self.current_user).where(Group.id.in_(group_ids))

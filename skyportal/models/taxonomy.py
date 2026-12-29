@@ -49,17 +49,17 @@ def taxonomy_delete_logic(cls, user_or_token):
     )
 
 
-async def get_taxonomy_usable_by_user(taxonomy_id, user_or_token, session):
+async def get_taxonomy_usable_by_user(taxonomy_id, group_ids, session):
     """Query the database and return the requested Taxonomy if it is accessible
-    to the requesting User or Token owner. If the Taxonomy is not accessible or
-    if it does not exist, return an empty list.
+    to one of the given groups. If the Taxonomy is not accessible or if it does
+    not exist, return an empty list.
 
     Parameters
     ----------
     taxonomy_id : integer
        The ID of the requested Taxonomy.
-    user_or_token : `baselayer.app.models.User` or `baselayer.app.models.Token`
-       The requesting `User` or `Token` object.
+    group_ids : list of integer
+       The IDs of the groups the requester has access to.
     session: sqlalchemy.ext.asyncio.AsyncSession
         Async database session for this transaction.
 
@@ -72,11 +72,7 @@ async def get_taxonomy_usable_by_user(taxonomy_id, user_or_token, session):
     result = await session.scalars(
         Taxonomy.select(session.user_or_token)
         .where(Taxonomy.id == taxonomy_id)
-        .where(
-            Taxonomy.groups.any(
-                Group.id.in_([g.id for g in user_or_token.accessible_groups])
-            )
-        )
+        .where(Taxonomy.groups.any(Group.id.in_(group_ids)))
     )
     return result.all()
 

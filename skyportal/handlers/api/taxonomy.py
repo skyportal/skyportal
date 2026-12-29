@@ -61,7 +61,7 @@ class TaxonomyHandler(BaseHandler):
                     return self.error(f"Invalid taxonomy_id: {taxonomy_id}")
                 taxonomy = await Taxonomy.get_taxonomy_usable_by_user(
                     taxonomy_id,
-                    self.current_user,
+                    await self.accessible_group_ids(session),
                     session,
                 )
                 if taxonomy is None or len(taxonomy) == 0:
@@ -76,9 +76,7 @@ class TaxonomyHandler(BaseHandler):
                 .options(selectinload(Taxonomy.groups))
                 .where(
                     Taxonomy.groups.any(
-                        Group.id.in_(
-                            [g.id for g in self.current_user.accessible_groups]
-                        )
+                        Group.id.in_(await self.accessible_group_ids(session))
                     )
                 )
             )
@@ -136,9 +134,7 @@ class TaxonomyHandler(BaseHandler):
                 return self.error("Hierarchy does not validate against the schema.")
 
             # establish the groups to use
-            user_accessible_group_ids = [
-                g.id for g in self.current_user.accessible_groups
-            ]
+            user_accessible_group_ids = await self.accessible_group_ids(session)
 
             group_ids = body.group_ids
             if not group_ids:
@@ -233,9 +229,7 @@ class TaxonomyHandler(BaseHandler):
 
             group_ids = body.group_ids
             if group_ids:
-                user_accessible_group_ids = [
-                    g.id for g in self.current_user.accessible_groups
-                ]
+                user_accessible_group_ids = await self.accessible_group_ids(session)
                 group_ids = [
                     gid for gid in group_ids if gid in user_accessible_group_ids
                 ]

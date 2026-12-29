@@ -128,6 +128,7 @@ from ...models import (
     new_session,
 )
 from ...utils.crossmatch import skymap_overlap_integral
+from ...utils.data_access import accessible_group_ids_async
 from ...utils.gcn import (
     GW_STATE_TAGS,
     ICECUBE_PIPELINE_TO_NOTICE_TYPE,
@@ -5039,9 +5040,9 @@ class GcnSummaryHandler(BaseHandler):
 
             summary_id = gcn_summary.id
             user_id = self.associated_user_object.id
-            user_accessible_group_ids = [
-                group.id for group in self.associated_user_object.accessible_groups
-            ]
+            user_accessible_group_ids = await accessible_group_ids_async(
+                self.associated_user_object, session
+            )
             from skyportal.utils.asynchronous import run_async
 
             try:
@@ -5646,9 +5647,9 @@ class GcnReportHandler(BaseHandler):
 
             report_id = gcn_report.id
             user_id = self.associated_user_object.id
-            user_accessible_group_ids = [
-                group.id for group in self.associated_user_object.accessible_groups
-            ]
+            user_accessible_group_ids = await accessible_group_ids_async(
+                self.associated_user_object, session
+            )
 
             try:
                 IOLoop.current().run_in_executor(
