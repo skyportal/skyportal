@@ -20,11 +20,15 @@ const AREA_TAG = /^< (\d+) sq\. deg\.$/;
 
 // Area tags are cumulative ("< 200" implies "< 500"); show only the tightest.
 export const localizationTagTexts = (
-  localizations: { tags?: any[] }[] | undefined,
+  localizations: { localization_name?: string; tags?: any[] }[] | undefined,
 ): string[] => {
+  // Localizations come newest first; a GW event can also hold those of coincident events.
+  const gwMap = localizations?.find((loc) =>
+    loc.localization_name?.includes(".multiorder.fits"),
+  );
   const tags = [
     ...new Set(
-      localizations?.flatMap(
+      (gwMap ? [gwMap] : localizations)?.flatMap(
         (loc) => loc.tags?.map((tag: any) => tag.text as string) ?? [],
       ),
     ),

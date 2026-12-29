@@ -129,6 +129,7 @@ from ...models import (
 )
 from ...utils.crossmatch import skymap_overlap_integral
 from ...utils.gcn import (
+    GW_STATE_TAGS,
     ICECUBE_PIPELINE_TO_NOTICE_TYPE,
     from_bytes,
     from_cone,
@@ -696,6 +697,20 @@ async def _find_event_for_designation(event_id, session, window_hours, text=""):
     return events[0] if len(events) == 1 else None
 
 
+async def delete_outdated_gw_tags(session, dateobs, user_id, tag_texts):
+    """Delete the tags of earlier alerts that a new GW alert contradicts."""
+    # retractions and coincidence notices have neither, so they keep the tags
+    if not {"Significant", "Subthreshold"} & set(tag_texts):
+        return
+    await session.execute(
+        sa.delete(GcnTag).where(
+            GcnTag.dateobs == dateobs,
+            GcnTag.sent_by_id == user_id,
+            GcnTag.text.in_(GW_STATE_TAGS - set(tag_texts)),
+        )
+    )
+
+
 async def post_gcnevent_from_xml(
     payload,
     user_id,
@@ -807,6 +822,7 @@ async def post_gcnevent_from_xml(
     await session.commit()
 
     tags_text = list(get_tags(root, notice_type)) + tags_list
+    await delete_outdated_gw_tags(session, dateobs, user_id, tags_text)
     # Every notice for an event re-emits its tags; only store the new ones.
     existing_tags = set(
         (
@@ -1093,6 +1109,7 @@ async def post_gcnevent_from_json(
     event_id = event.id
 
     tag_texts = get_json_tags(payload)
+    await delete_outdated_gw_tags(session, event.dateobs, user_id, tag_texts)
 
     # A later notice for the same event (e.g. an IGWN update/retraction) re-emits
     # tags already stored; skip those to avoid a unique-constraint violation.
