@@ -107,6 +107,7 @@ from ...utils.data_access import (
     auto_source_publishing_async,
 )
 from ...utils.embedding_store import delete_embedding
+from ...utils.http import redact
 from ...utils.naive_datetime import UTCTZnaiveDateTime, utcnow_naive
 from ...utils.offset import (
     ALL_NGPS_SNCOSMO_BANDS,
@@ -473,7 +474,7 @@ async def get_source(
                     for transaction in req.transactions:
                         try:
                             transactions.append(
-                                json.loads(transaction.response["content"])
+                                redact(json.loads(transaction.response["content"]))
                             )
                         except Exception:
                             continue

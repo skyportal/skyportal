@@ -81,6 +81,25 @@ class ATLASRequest:
         return target
 
 
+def atlas_headers(altdata):
+    return {
+        "Authorization": f"Token {altdata['api_token']}",
+        "Accept": "application/json",
+    }
+
+
+def queue_request_args(req, altdata):
+    """The HTTP call asking ATLAS about a queued job, a FacilityTransactionRequest."""
+    # The token comes from the allocation because `req` is readable through the API.
+    return {
+        "method": req.method,
+        "url": req.endpoint,
+        "json": req.data,
+        "params": req.params,
+        "headers": {**(req.headers or {}), **atlas_headers(altdata)},
+    }
+
+
 def _parse_forced_photometry(content, request_id):
     """Flux-space photometry payload of an ATLAS forced photometry result file."""
     from ..models.photometry import PHOT_ZP
@@ -201,10 +220,7 @@ def commit_photometry(
 
         s = requests.get(
             result_url,
-            headers={
-                "Authorization": f"Token {altdata['api_token']}",
-                "Accept": "application/json",
-            },
+            headers=atlas_headers(altdata),
         )
         s.raise_for_status()
 
@@ -317,10 +333,7 @@ class ATLASAPI(FollowUpAPI):
             raise ValueError("Missing allocation information.")
 
         url = f"{ATLAS_URL}/forcedphot/queue/"
-        headers = {
-            "Authorization": f"Token {altdata['api_token']}",
-            "Accept": "application/json",
-        }
+        headers = atlas_headers(altdata)
 
         async with aiohttp.ClientSession() as http_session:
             async with http_session.post(url, headers=headers, data=requestgroup) as r:
@@ -333,10 +346,6 @@ class ATLASAPI(FollowUpAPI):
             request_body = {
                 "method": "GET",
                 "endpoint": json.loads(content)["url"],
-                "headers": {
-                    "Authorization": f"Token {altdata['api_token']}",
-                    "Accept": "application/json",
-                },
                 "followup_request_id": request.id,
                 "initiator_id": request.last_modified_by_id,
             }

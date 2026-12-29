@@ -494,7 +494,9 @@ class TAROTAPI(FollowUpAPI):
                 headers=headers,
                 timeout=aiohttp.ClientTimeout(total=7.0),
             ) as response:
-                response_text = await decode_response(response)
+                response_text = (await decode_response(response)).replace(
+                    hash_user, http.REDACTED
+                )
                 response_status = response.status
 
         if "New Scene Inserted" not in response_text:
@@ -783,7 +785,9 @@ class TAROTAPI(FollowUpAPI):
                         headers=headers,
                         timeout=aiohttp.ClientTimeout(total=7.0),
                     ) as response:
-                        response_text = await decode_response(response)
+                        response_text = (await decode_response(response)).replace(
+                            hash_user, http.REDACTED
+                        )
                         response_status = response.status
 
                 if response_status != 200:

@@ -358,6 +358,26 @@ def _parse_forced_photometry(content):
     return payload
 
 
+RECENT_JOBS_QUERY = {"option": "All recent jobs", "action": "Query Database"}
+
+
+def ipac_login(altdata):
+    return {"email": altdata["ipac_email"], "userpass": altdata["ipac_userpass"]}
+
+
+def queue_request_args(req, altdata):
+    """The HTTP call listing the forced photometry jobs of the IPAC account."""
+    # The login comes from the allocation because `req` is readable through the API.
+    # Any query in the endpoint would repeat it.
+    return {
+        "method": req.method,
+        "url": req.endpoint.split("?")[0],
+        "json": req.data,
+        "params": {**RECENT_JOBS_QUERY, **ipac_login(altdata)},
+        "auth": HTTPBasicAuth(altdata["ipac_http_user"], altdata["ipac_http_password"]),
+    }
+
+
 def commit_photometry(
     url,
     altdata,
@@ -644,9 +664,7 @@ class ZTFAPI(FollowUpAPI):
             requestgroup, error = await req._build_forced_payload(request, session)
             if error:
                 raise ValueError(error)
-            requestgroup["email"] = altdata["ipac_email"]
-            requestgroup["userpass"] = altdata["ipac_userpass"]
-            params = urllib.parse.urlencode(requestgroup)
+            params = urllib.parse.urlencode({**requestgroup, **ipac_login(altdata)})
             url = f"{ZTF_FORCED_URL}/cgi-bin/requestForcedPhotometry.cgi?{params}"
 
         if request.payload["request_type"] == "triggered":
@@ -693,21 +711,10 @@ class ZTFAPI(FollowUpAPI):
                 )
 
             if request.payload["request_type"] == "forced_photometry":
-                params = urllib.parse.urlencode(
-                    {
-                        "email": altdata["ipac_email"],
-                        "userpass": altdata["ipac_userpass"],
-                        "option": "All recent jobs",
-                        "action": "Query Database",
-                    }
-                )
-                url = (
-                    f"{ZTF_FORCED_URL}/cgi-bin/getForcedPhotometryRequests.cgi?{params}"
-                )
-
                 request_body = {
                     "method": "GET",
-                    "endpoint": url,
+                    "endpoint": f"{ZTF_FORCED_URL}/cgi-bin/getForcedPhotometryRequests.cgi",
+                    "params": RECENT_JOBS_QUERY,
                     "data": requestgroup,
                     "followup_request_id": request.id,
                     "initiator_id": request.last_modified_by_id,
