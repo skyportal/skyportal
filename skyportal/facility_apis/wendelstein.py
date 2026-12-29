@@ -88,6 +88,7 @@ CONTROL_CHARACTERS = r"[\x00-\x1f\x7f]"
 SEQUENCE_INSTRUMENTS = {"Wendelstein 3KK"}
 IMAGING_INSTRUMENTS = {"Wendelstein QHY600"}
 SPECTROGRAPH_INSTRUMENTS = {"SEDM-FTW"}
+SPECTROGRAPH_MINIMUM_DEC = -10
 SUPPORTED_INSTRUMENTS = set(REDMINE_INSTRUMENTS)
 
 
@@ -550,6 +551,17 @@ async def _sync_issue(request, session):
     science_case = request.payload.get("science_case")
     project_id = science_case or altdata.get("project_id")
     issue_id, opened = _issue(request)
+    if (
+        issue_id is None
+        and instrument.name in SPECTROGRAPH_INSTRUMENTS
+        and request.obj.dec < SPECTROGRAPH_MINIMUM_DEC
+        and not request.payload.get("allow_low_declination")
+    ):
+        raise ValueError(
+            f"{name} is at declination {request.obj.dec:.1f}, too low for"
+            f" {instrument.name}. Tick 'Submit even below declination"
+            f" {SPECTROGRAPH_MINIMUM_DEC}' to submit anyway."
+        )
     fields = _issue_fields(request, await _latest_photometry(request, session))
 
     async with _redmine_session() as http_session:
@@ -960,6 +972,13 @@ class WENDELSTEINAPI(FollowUpAPI):
                         "minimum": 1,
                     },
                     **properties,
+                    "allow_low_declination": {
+                        "type": "boolean",
+                        "title": "Submit even below declination"
+                        f" {SPECTROGRAPH_MINIMUM_DEC}",
+                        "default": False,
+                        "description": "For bright or important targets.",
+                    },
                 },
                 "required": ["exposure_time", "exposure_count", *required],
             }
