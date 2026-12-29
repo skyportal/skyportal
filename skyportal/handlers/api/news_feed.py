@@ -462,7 +462,14 @@ class NewsFeedHandler(BaseHandler):
                 include_ml_classifications=False,
             ):
                 newest = []
-                windows = list(FEED_WINDOWS_DAYS)
+                if mode == "for_you" and model in (
+                    GcnEvent,
+                    GcnEventExtraction,
+                    TNSAstroNote,
+                ):
+                    windows = [FOR_YOU_MAX_AGE_DAYS]
+                else:
+                    windows = list(FEED_WINDOWS_DAYS)
                 while windows:
                     window_days = windows.pop(0)
                     stmt = build_newest_stmt(
@@ -473,7 +480,7 @@ class NewsFeedHandler(BaseHandler):
                     )
                     fetch_result = await session.scalars(stmt)
                     newest = fetch_result.unique().all()
-                    if len(newest) >= fetch_n:
+                    if len(newest) >= fetch_n or (mode == "for_you" and newest):
                         break
                     if not newest:
                         # Nothing at all in this window, so widening by one
@@ -853,6 +860,7 @@ def _activity_detail(name, row, fallback):
 FOR_YOU_CANDIDATES_PER_KIND = 60
 FOR_YOU_MAX_RESULTS = 300
 FOR_YOU_HALF_LIFE_HOURS = 24.0
+FOR_YOU_MAX_AGE_DAYS = 30
 FOR_YOU_BURST_THRESHOLD = 8
 FOR_YOU_KIND_WEIGHTS = {
     "spectra": 1.6,
@@ -1367,7 +1375,7 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
                 reasons.append((0.5, f"ML models disagree: {pair_label}"))
 
         age_hours = max((now - created_at).total_seconds() / 3600.0, 0.0)
-        decay = max(2.0 ** (-age_hours / FOR_YOU_HALF_LIFE_HOURS), 0.05)
+        decay = 2.0 ** (-age_hours / FOR_YOU_HALF_LIFE_HOURS)
         self_factor = 0.6 if (author_id == me.id and not gcn) else 1.0
         muted_author_factor = (
             0.35 if (author_id is not None and author_id in muted_authors) else 1.0
@@ -1388,12 +1396,13 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         scored.append((base_score, key, {**item, "reason": top_reason}))
 
     # Greedy diversity rerank: penalize repeated sources/GCN events strongly and cap
-    # per-author dominance both globally and within the recent 5-card window.
+    # per-author (and per-external-stream) dominance both globally and within the
+    # recent 5-card window.
     remaining = list(scored)
     selected = []
     entity_counts = defaultdict(int)
-    author_counts = defaultdict(int)
-    recent_authors = []
+    actor_counts = defaultdict(int)
+    recent_actors = []
     target = min(len(remaining), max_select, FOR_YOU_MAX_RESULTS)
     while len(selected) < target:
         best_idx = 0
@@ -1410,19 +1419,20 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
                     else None
                 )
             )
-            author_id = (
-                item["author"]["id"]
-                if item["author"] and not gcn and not astronote
-                else None
-            )
+            if item["author"] and not gcn and not astronote:
+                actor_key = ("user", item["author"]["id"])
+            elif item["kind"] in EXTERNAL_KINDS:
+                actor_key = ("kind", item["kind"])
+            else:
+                actor_key = None
             entity_penalty = 0.2 ** entity_counts[entity_key] if entity_key else 1.0
-            author_penalty = (
-                (0.65 ** author_counts[author_id])
-                * (0.6 ** recent_authors.count(author_id))
-                if author_id is not None
+            actor_penalty = (
+                (0.65 ** actor_counts[actor_key])
+                * (0.6 ** recent_actors.count(actor_key))
+                if actor_key is not None
                 else 1.0
             )
-            rank = (base_score * entity_penalty * author_penalty, key)
+            rank = (base_score * entity_penalty * actor_penalty, key)
             if best_rank is None or rank > best_rank:
                 best_rank = rank
                 best_idx = idx
@@ -1446,11 +1456,16 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         if chosen_entity:
             entity_counts[chosen_entity] += 1
         if chosen["author"] and not chosen_gcn and not chosen_an:
-            uid = chosen["author"]["id"]
-            author_counts[uid] += 1
-            recent_authors.append(uid)
-            if len(recent_authors) > 5:
-                recent_authors.pop(0)
+            chosen_actor = ("user", chosen["author"]["id"])
+        elif chosen["kind"] in EXTERNAL_KINDS:
+            chosen_actor = ("kind", chosen["kind"])
+        else:
+            chosen_actor = None
+        if chosen_actor is not None:
+            actor_counts[chosen_actor] += 1
+            recent_actors.append(chosen_actor)
+            if len(recent_actors) > 5:
+                recent_actors.pop(0)
 
     return selected
 
@@ -1877,14 +1892,17 @@ class NewsFeedActivityHandler(BaseHandler):
                     continue
                 model, column, detail = NEWSFEED_ACTIVITY[name]
                 rows = []
-                windows = list(FEED_WINDOWS_DAYS)
+                if mode == "for_you" and name in EXTERNAL_KINDS:
+                    windows = [FOR_YOU_MAX_AGE_DAYS]
+                else:
+                    windows = list(FEED_WINDOWS_DAYS)
                 while windows:
                     window_days = windows.pop(0)
                     result = await session.scalars(
                         build_stmt(name, model, column, window_days)
                     )
                     rows = result.unique().all()
-                    if len(rows) >= fetch_limit:
+                    if len(rows) >= fetch_limit or (mode == "for_you" and rows):
                         break
                     if not rows:
                         windows = windows[-1:]

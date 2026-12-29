@@ -503,6 +503,18 @@ def _parse_tns_timestamp(raw: str | None) -> datetime | None:
         return None
 
 
+_SKIP_ASTRONOTE_CONTAINERS = frozenset(
+    {
+        "most-viewd",
+        "most-viewed",
+        "most-viewd-notes-wrapper",
+        "most-viewed-notes-wrapper",
+        "tech-pub",
+        "tech-pub-notes-wrapper",
+    }
+)
+
+
 class _TNSAstroNoteIndexFallbackParser(HTMLParser):
     """Minimal stdlib HTMLParser fallback when ``lxml`` is unavailable."""
 
@@ -513,12 +525,24 @@ class _TNSAstroNoteIndexFallbackParser(HTMLParser):
         self._seen: set[str] = set()
         self._note: dict[str, Any] | None = None
         self._note_depth = 0
+        self._skip_depth = 0
         self._capture: list[tuple[str, int]] = []
         self._buf: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attr_map = dict(attrs)
         classes = set((attr_map.get("class") or "").split())
+
+        if self._skip_depth > 0:
+            if tag == "div":
+                self._skip_depth += 1
+            return
+        if (
+            tag == "div"
+            and (attr_map.get("id") or "").strip() in _SKIP_ASTRONOTE_CONTAINERS
+        ):
+            self._skip_depth = 1
+            return
 
         if tag == "div" and attr_map.get("note-id") and self._note is None:
             an_id = (attr_map.get("note-id") or "").strip()
@@ -572,6 +596,10 @@ class _TNSAstroNoteIndexFallbackParser(HTMLParser):
             self._buf.append(data)
 
     def handle_endtag(self, tag: str) -> None:
+        if self._skip_depth > 0:
+            if tag == "div":
+                self._skip_depth -= 1
+            return
         if self._note is None:
             return
         if self._capture and self._capture[-1][1] == self._note_depth:
@@ -623,7 +651,20 @@ def parse_tns_astronotes_index_html(
     notes: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
 
-    for div in tree.xpath("//div[@note-id]"):
+    # The public TNS AstroNotes page also renders "Most Viewed" (#most-viewd)
+    # and "Recent Released Tools" (#tech-pub) sidebars using the same
+    # <div note-id="..."> markup. Prefer the main #notes-wrapper list when
+    # present, and skip sidebar containers otherwise.
+    main_containers = tree.xpath("//div[@id='notes-wrapper']")
+    if main_containers:
+        note_divs = main_containers[0].xpath(".//div[@note-id]")
+    else:
+        skip_pred = " or ".join(
+            f"@id='{cid}'" for cid in sorted(_SKIP_ASTRONOTE_CONTAINERS)
+        )
+        note_divs = tree.xpath(f"//div[@note-id and not(ancestor::div[{skip_pred}])]")
+
+    for div in note_divs:
         an_id = (div.get("note-id") or "").strip()
         if not an_id or not _BARE_ASTRONOTE_ID_RE.match(an_id) or an_id in seen_ids:
             continue

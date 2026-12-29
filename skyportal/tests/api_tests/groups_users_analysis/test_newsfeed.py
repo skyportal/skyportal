@@ -1057,6 +1057,45 @@ def test_parse_tns_astronotes_index_html():
     assert note["released_at"] == datetime(2026, 12, 19, 13, 47, 7)
     assert "fading infrared transient" in note["abstract"]
 
+    # Sidebar sections ("Most Viewed" and "Recent Released Tools") must be ignored
+    # by both the lxml parser and the stdlib HTMLParser fallback.
+    from skyportal.utils.astronotes import _TNSAstroNoteIndexFallbackParser
+
+    full_page_html = f"""
+    <div id="astronotoes-main">
+      <div id="notes-wrapper">
+        {sample_html}
+      </div>
+    </div>
+    <div id="most-viewd">
+      <div id="most-viewd-notes-wrapper">
+        <div id="note-2023-136" class="note" note-id="2023-136">
+          <img src="/logo.png" />
+          <a class="note-link" href="/astronotes/astronote/2023-136">AstroNote 2023-136</a>
+          <div class="note-title">Early multiband light curve of SN 2023ixf</div>
+          <span class="note-lastmodified">2023-05-23</span>
+        </div>
+      </div>
+    </div>
+    <div id="tech-pub">
+      <div id="tech-pub-notes-wrapper">
+        <div id="note-2026-260" class="note" note-id="2026-260">
+          <a class="note-link" href="/astronotes/astronote/2026-260">2026-260</a>
+          <div class="note-title">Automated host galaxy associations for TNS objects</div>
+          <span class="note-lastmodified">2026-08-31</span>
+        </div>
+      </div>
+    </div>
+    """
+    lxml_ids = [
+        n["astronote_id"] for n in parse_tns_astronotes_index_html(full_page_html)
+    ]
+    assert lxml_ids == ["2026-396"]
+
+    fallback = _TNSAstroNoteIndexFallbackParser("https://www.wis-tns.org")
+    fallback.feed(full_page_html)
+    assert [n["astronote_id"] for n in fallback.notes] == ["2026-396"]
+
 
 def test_newsfeed_tns_astronotes_crosslink(
     public_group, upload_data_token, view_only_token
@@ -1143,6 +1182,61 @@ def test_newsfeed_tns_astronotes_crosslink(
         assert len(widget_matches) == 1
         assert widget_matches[0]["source_id"] == obj_id
         assert widget_matches[0]["reason"] == "TNS AstroNote for a tracked source"
+
+        # A years-old AstroNote (e.g. from an earlier scrape) must not surface in For you.
+        old_an_id = f"2023-{uuid.uuid4().int % 80000 + 1000}"
+        old_ts = now - timedelta(days=365 * 3)
+        upsert_tns_astronotes(
+            [
+                {
+                    "astronote_id": old_an_id,
+                    "url": f"https://www.wis-tns.org/astronotes/astronote/{old_an_id}",
+                    "title": f"AT {tns_bare}: old sidebar note",
+                    "note_type": "Object/s-Discovery/Classification",
+                    "authors": "Old Team",
+                    "abstract": "Published years ago.",
+                    "keywords": ["Supernova"],
+                    "related_tns_names": [tns_bare],
+                    "released_at": old_ts,
+                }
+            ],
+            session=DBSession(),
+        )
+        try:
+            status, data = api(
+                "GET",
+                "newsfeed/activity",
+                token=view_only_token,
+                params={"kind": "tns_astronotes", "mode": "for_you", "limit": 50},
+            )
+            assert status == 200, data
+            seen_ids = {
+                i.get("astronote", {}).get("astronote_id")
+                for i in data["data"]["items"]
+            }
+            assert an_id in seen_ids
+            assert old_an_id not in seen_ids
+
+            status, data = api(
+                "GET",
+                "newsfeed",
+                token=view_only_token,
+                params={"numItems": 50, "mode": "for_you"},
+            )
+            assert status == 200, data
+            widget_ids = {
+                i.get("astronote", {}).get("astronote_id")
+                for i in data["data"]
+                if i["type"] == "tns_astronote"
+            }
+            assert an_id in widget_ids
+            assert old_an_id not in widget_ids
+        finally:
+            DBSession().rollback()
+            DBSession().execute(
+                sa.delete(TNSAstroNote).where(TNSAstroNote.astronote_id == old_an_id)
+            )
+            DBSession().commit()
     finally:
         DBSession().rollback()
         DBSession().execute(
