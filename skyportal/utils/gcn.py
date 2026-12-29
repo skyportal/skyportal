@@ -138,6 +138,19 @@ ICECUBE_PIPELINE_TO_NOTICE_TYPE = {
 }
 
 
+GW_STATE_TAGS = {
+    "BNS",
+    "NSBH",
+    "BBH",
+    "MassGap",
+    "Terrestrial",
+    "Significant",
+    "Subthreshold",
+    "< 1 per year",
+    "< 1 per 100 years",
+}
+
+
 def get_far_tags(far):
     """Tags for the false alarm rate of a GW event, in Hz."""
     per_year = far * 365 * 86400
