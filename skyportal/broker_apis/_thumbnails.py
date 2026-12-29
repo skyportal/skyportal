@@ -41,8 +41,9 @@ BRIGHT_STAR_RATIO = 5
 
 
 # Side, in pixels, of a survey's full stamp. One taken near a chip edge comes
-# clipped, which leaves the detection off-centre.
-STAMP_SIZE = {"ZTF": 63, "ROMAN": 129}
+# clipped, which leaves the detection off-centre. Roman's come filled to full
+# size at an edge, so they need no entry.
+STAMP_SIZE = {"ZTF": 63}
 
 VARIABLE_STAMP_PIXEL_SCALE = {"LSST": 0.2}
 

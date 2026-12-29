@@ -131,6 +131,7 @@ describe("edgePadding", () => {
   it("leaves whole stamps and surveys with no fixed size alone", () => {
     expect(edgePadding(stamp(63, 63, 31, 31), "ZTF")).toBeNull();
     expect(edgePadding(stamp(48, 63, 31, 31), "LSST")).toBeNull();
+    expect(edgePadding(stamp(63, 63, 31, 31), "ROMAN")).toBeNull();
     expect(edgePadding(undefined, "ZTF")).toBeNull();
   });
 });

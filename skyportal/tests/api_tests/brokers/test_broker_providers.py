@@ -2219,7 +2219,7 @@ def test_decode_cutout_rejects_a_url_placeholder():
 
 def test_edge_padding_recentres_a_clipped_stamp():
     """A ZTF stamp clipped at the chip edge is padded back to 63x63 on the side
-    that puts the detection at the centre."""
+    that puts the detection at the centre. Roman stamps are whole at any size."""
     import io
 
     import numpy as np
@@ -2240,6 +2240,8 @@ def test_edge_padding_recentres_a_clipped_stamp():
     assert edge_padding(cutouts((46, 63), (14, 31)), "ZTF") == ((17, 0), (0, 0))
     assert edge_padding(cutouts((46, 50), (14, 31)), "ZTF") == ((17, 0), (0, 13))
     assert edge_padding(cutouts((46, 63), (31, 31)), "LSST") is None
+    assert edge_padding(cutouts((63, 63), (31, 31)), "ROMAN") is None
+    assert edge_padding(cutouts((129, 129), (64, 64)), "ROMAN") is None
 
 
 def test_lasair_stream_message_object_ids():
