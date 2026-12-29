@@ -43,6 +43,7 @@ def load_settings(config):
     window = section.get("detection_window_days") or [-30, 365]
     return {
         "interval": section.get("interval_seconds", 3600),
+        "collect_interval": section.get("collect_interval_seconds", 300),
         "look_back_days": section.get("look_back_days", 60),
         "runner": section.get("runner", "analysis_service"),
         "analysis_service_id": section.get("analysis_service_id"),
@@ -550,20 +551,37 @@ def poll_once(settings, fetch_exposures=rs.recent_exposures):
     request_extractions(instrument_id, settings)
 
 
+def collect_once(settings):
+    """Post the spectra of finished analyses, without asking MAST for new exposures."""
+    if settings["runner"] != "analysis_service":
+        return
+    with new_session() as session:
+        instrument_id = find_instrument_id(session, settings)
+    if instrument_id is not None:
+        collect_finished(instrument_id, settings)
+
+
 @check_loaded(logger=log)
 def service(*args, **kwargs):
     settings = load_settings(cfg)
     log(
         f"Extracting Roman WFI slitless spectra from MAST every {settings['interval']}s"
     )
+    polled = None
     while True:
         # A fresh scoped session for anything a pass reaches through DBSession.
         session_context_id.set(uuid.uuid4().hex)
+        due = polled is None or time.monotonic() - polled >= settings["interval"]
         try:
-            poll_once(settings)
+            if due:
+                poll_once(settings)
+            else:
+                collect_once(settings)
         except Exception as e:
             log(f"Error extracting Roman slitless spectra: {e}")
-        time.sleep(settings["interval"])
+        if due:
+            polled = time.monotonic()
+        time.sleep(min(settings["interval"], settings["collect_interval"]))
 
 
 if __name__ == "__main__":

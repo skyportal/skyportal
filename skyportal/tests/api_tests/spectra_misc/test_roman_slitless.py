@@ -663,7 +663,8 @@ def test_service_runs_the_analysis_service_and_posts_its_spectra(
         )
         assert status == 200, data
 
-        svc.poll_once(settings)
+        # Posted without waiting for the next MAST poll.
+        svc.collect_once(settings)
         (spectrum,) = spectra_of(source.id)
         assert DBSession().get(ObjAnalysis, analysis_id) is None
         row = rows_of(source.id)[prism]
