@@ -98,6 +98,7 @@ def commit_photometry(analysis_id, request, session):
             duplicates="update",
             refresh=True,
             update_flux=True,
+            flux_tolerance=float("inf"),
         )
     )
     if ids is None:
