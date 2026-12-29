@@ -1304,6 +1304,9 @@ async def update_flux_of_resent_points(session, df, tolerance=RESENT_FLUX_TOLERA
         taken.add(p.id)
         p.flux = float(posted["flux"])
         p.fluxerr = float(posted["fluxerr"])
+        altdata = df.loc[i].get("altdata")
+        if isinstance(altdata, dict) and not isinstance(p.altdata, str):
+            p.altdata = {**(p.altdata or {}), **altdata}
         changed.add(p.obj_id)
     if changed:
         await session.flush()
