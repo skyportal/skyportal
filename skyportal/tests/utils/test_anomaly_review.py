@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from skyportal.utils.anomaly_review import (
+    add_flags,
     light_curve_features,
     multiband_light_curve_features,
     rank_anomalies,
@@ -75,3 +76,8 @@ def test_group_feedback_reranks_pending_sources():
 def test_empty_and_fully_reviewed_queues():
     assert rank_anomalies({}, {}) == {}
     assert rank_anomalies({"source": (0, 0, 0)}, {"source": "skip"}) == {}
+
+
+def test_flagged_sources_come_first_unless_reviewed():
+    scores = add_flags({"high": 1.4, "low": -0.4}, ["low", "sparse", "done"], {"done"})
+    assert sorted(scores, key=scores.get) == ["high", "low", "sparse"]

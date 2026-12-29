@@ -14,6 +14,7 @@ from skyportal.models import (
     AnomalyQueue,
     GroupPhotometry,
     GroupUser,
+    Obj,
     ObjPriorityScore,
     Photometry,
     Source,
@@ -21,6 +22,8 @@ from skyportal.models import (
 from skyportal.models.photometry import REDUCED_IMAGE_ORIGIN
 from skyportal.utils.anomaly_review import (
     REVIEW_LABELS,
+    add_flags,
+    flagging_comments,
     multiband_light_curve_features,
     publish_metric,
     rank_anomalies,
@@ -38,7 +41,7 @@ POLL_SECONDS = 10
 RESCORE_INTERVAL = timedelta(hours=1)
 # Outlives a few missed runs, so a short outage does not empty the queues.
 SCORE_LIFETIME = timedelta(hours=24)
-MAX_SOURCES = 500
+MAX_SOURCES = 5000
 
 
 def due_queue_ids(session):
@@ -64,7 +67,11 @@ def due_queue_ids(session):
 def rank_queue(session, queue, now):
     """Score the queue's unreviewed sources, keyed by object ID."""
     since = now - timedelta(days=queue.days)
-    cohort = (
+    statement = flagging_comments(queue, now)
+    flagged = (
+        [] if statement is None else [row.obj_id for row in session.execute(statement)]
+    )
+    recent = (
         sa.select(Source.obj_id)
         .where(
             Source.group_id == queue.group_id,
@@ -73,8 +80,12 @@ def rank_queue(session, queue, now):
         )
         .order_by(Source.saved_at.desc(), Source.obj_id)
         .limit(MAX_SOURCES)
-        .cte("cohort")
     )
+    # A slow riser can be flagged long after it was saved.
+    cohort = sa.union(
+        recent.subquery().select(),
+        sa.select(Obj.id.label("obj_id")).where(Obj.id.in_(flagged)),
+    ).cte("cohort")
     photometry = session.execute(
         sa.select(
             Photometry.obj_id,
@@ -113,7 +124,7 @@ def rank_queue(session, queue, now):
             )
         ).all()
     )
-    return rank_anomalies(features, reviews)
+    return add_flags(rank_anomalies(features, reviews), flagged, reviews)
 
 
 def publish_scores(session, queue, scores, now):
@@ -135,7 +146,7 @@ def publish_scores(session, queue, scores, now):
         row.score = score
         row.reason = (
             f"{'+'.join(queue.bands)} light-curve outlier score informed by "
-            "group reviews"
+            "group reviews and comments"
         )
         row.expires_at = now + SCORE_LIFETIME
         row.author_id = queue.author_id

@@ -27,6 +27,7 @@ import {
   useUpdateAnomalyQueueMutation,
   type AnomalyQueue,
 } from "../../ducks/anomalyQueues";
+import { useGetGroupQuery } from "../../ducks/group";
 import { useGetInstrumentsQuery } from "../../ducks/instruments";
 import Button from "../Button";
 import ConfirmDeletionDialog from "../ConfirmDeletionDialog";
@@ -35,6 +36,13 @@ dayjs.extend(relativeTime);
 dayjs.extend(utc);
 
 const DEFAULT_DAYS = 90;
+
+type Member = NonNullable<
+  ReturnType<typeof useGetGroupQuery>["data"]
+>["users"][number];
+
+const memberName = (user: Member) =>
+  [user.first_name, user.last_name].filter(Boolean).join(" ") || user.username;
 
 const queueStatus = (queue: AnomalyQueue) => {
   if (!queue.active) return "Off";
@@ -55,6 +63,7 @@ const QueueDialog = ({
   onClose: () => void;
 }) => {
   const { data: instruments = [] } = useGetInstrumentsQuery();
+  const { data: group } = useGetGroupQuery(groupId);
   const [createQueue, { isLoading: isCreating }] =
     useCreateAnomalyQueueMutation();
   const [updateQueue, { isLoading: isUpdating }] =
@@ -65,6 +74,20 @@ const QueueDialog = ({
   const [bands, setBands] = useState<string[]>(queue?.bands ?? []);
   const [days, setDays] = useState(String(queue?.days ?? DEFAULT_DAYS));
 
+  const [commenterIds, setCommenterIds] = useState<number[]>(
+    queue?.commenter_ids ?? [],
+  );
+  // null: the server's default words
+  const [terms, setTerms] = useState<string[] | null>(
+    queue?.comment_terms.length ? queue.comment_terms : null,
+  );
+  const members = [...(group?.users ?? [])].sort((a, b) =>
+    memberName(a).localeCompare(memberName(b)),
+  );
+  const commenters = members.filter((user) =>
+    commenterIds.includes(user.id as number),
+  );
+
   const options = instruments
     .filter((instrument) => instrument.filters?.length)
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -72,6 +95,7 @@ const QueueDialog = ({
   const window = Number(days);
   const valid =
     instrumentId != null &&
+    group != null &&
     bands.length > 0 &&
     Number.isInteger(window) &&
     window >= 1 &&
@@ -79,7 +103,13 @@ const QueueDialog = ({
 
   const handleSave = async () => {
     if (instrumentId == null) return;
-    const body = { instrument_id: instrumentId, bands, days: window };
+    const body = {
+      instrument_id: instrumentId,
+      bands,
+      days: window,
+      commenter_ids: commenters.map((user) => user.id as number),
+      ...(terms && { comment_terms: terms }),
+    };
     const { error } = queue
       ? await updateQueue({ groupId, queueId: queue.id, body })
       : await createQueue({ groupId, body });
@@ -122,6 +152,41 @@ const QueueDialog = ({
             onChange={(event) => setDays(event.target.value)}
             helperText="Sources need detections on at least five epochs in this window."
           />
+          <Autocomplete
+            multiple
+            disableCloseOnSelect
+            options={members}
+            value={commenters}
+            getOptionLabel={memberName}
+            getOptionKey={(user) => user.id as number}
+            onChange={(_event, value) =>
+              setCommenterIds(value.map((user) => user.id as number))
+            }
+            renderInput={(params) => (
+              <TextField
+                {...params}
+                label="Follow comments by"
+                helperText="Sources they describe as unusual are listed first, for someone to confirm."
+              />
+            )}
+          />
+          {commenters.length > 0 && terms && (
+            <Autocomplete
+              multiple
+              freeSolo
+              autoSelect
+              options={[]}
+              value={terms}
+              onChange={(_event, value) => setTerms(value)}
+              renderInput={(params) => (
+                <TextField
+                  {...params}
+                  label="Words to look for"
+                  helperText="The start of a word is enough: wiggl finds wiggly and wiggles."
+                />
+              )}
+            />
+          )}
         </Box>
       </DialogContent>
       <DialogActions>

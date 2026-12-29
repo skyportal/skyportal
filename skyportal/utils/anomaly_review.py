@@ -1,9 +1,19 @@
 """Light-curve features and feedback for the source anomaly review queue."""
 
+import re
+from datetime import timedelta
+
 import numpy as np
+import sqlalchemy as sa
+
+from baselayer.app.env import load_env
+
+_, cfg = load_env()
 
 METRIC_ORIGIN = "skyportal-anomaly-review"
 REVIEW_LABELS = frozenset({"interesting", "routine", "skip"})
+# Above any light-curve score, so that flagged sources are reviewed first.
+FLAG_BONUS = 2.0
 
 
 def metric_name(queue_id):
@@ -13,6 +23,64 @@ def metric_name(queue_id):
 def review_origin(queue_id):
     """The origin of the annotations holding a queue's verdicts."""
     return f"{METRIC_ORIGIN}:{metric_name(queue_id)}"
+
+
+def comment_pattern(terms):
+    """A Postgres regex finding words that start with a term, as in "50d rise"."""
+    return f"(^|[^[:alpha:]])({'|'.join(re.escape(term) for term in terms)})"
+
+
+def flagging_comments(queue, now):
+    """The latest comment flagging each of the group's sources, or None."""
+    from skyportal.models import Comment, Group, GroupComment, Source, User
+
+    if not queue.commenter_ids or not queue.comment_terms:
+        return None
+    return (
+        sa.select(
+            Comment.obj_id,
+            Comment.id.label("comment_id"),
+            Comment.text,
+            sa.func.coalesce(
+                sa.func.nullif(
+                    sa.func.concat_ws(" ", User.first_name, User.last_name), ""
+                ),
+                User.username,
+            ).label("author"),
+        )
+        .join(User, User.id == Comment.author_id)
+        .where(
+            Comment.author_id.in_(queue.commenter_ids),
+            Comment.created_at >= now - timedelta(days=queue.days),
+            Comment.text.op("~*")(comment_pattern(queue.comment_terms)),
+            Comment.system.is_(False),
+            Comment.bot.is_(False),
+            # The whole group sees the flags, so it must see the comments.
+            sa.exists().where(
+                GroupComment.comment_id == Comment.id,
+                GroupComment.group_id == Group.id,
+                sa.or_(
+                    Group.id == queue.group_id,
+                    Group.name == cfg["misc.public_group_name"],
+                ),
+            ),
+            sa.exists().where(
+                Source.obj_id == Comment.obj_id,
+                Source.group_id == queue.group_id,
+                Source.active.is_(True),
+            ),
+        )
+        .distinct(Comment.obj_id)
+        .order_by(Comment.obj_id, Comment.created_at.desc())
+    )
+
+
+def add_flags(scores, flagged, reviews):
+    """Put flagged sources first, even those too sparsely observed to be scored."""
+    for obj_id in flagged:
+        if obj_id not in reviews:
+            scores[obj_id] = scores.get(obj_id, 0) + FLAG_BONUS
+    return scores
 
 
 def publish_metric(queue):

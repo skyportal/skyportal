@@ -60,6 +60,20 @@ class AnomalyQueue(Base):
         nullable=False,
         doc="How many days back to look for saved sources and photometry.",
     )
+    commenter_ids = sa.Column(
+        ARRAY(sa.Integer),
+        nullable=False,
+        default=list,
+        server_default="{}",
+        doc="IDs of the Users whose comments can flag a source as unusual.",
+    )
+    comment_terms = sa.Column(
+        ARRAY(sa.String),
+        nullable=False,
+        default=list,
+        server_default="{}",
+        doc="Words that flag a source when one of those Users comments with them.",
+    )
     active = sa.Column(
         sa.Boolean,
         nullable=False,

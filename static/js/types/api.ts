@@ -30976,6 +30976,10 @@ export interface components {
             bands: string[];
             /** @description How many days back to look for saved sources and photometry. */
             days: number;
+            /** @description IDs of the Users whose comments can flag a source as unusual. */
+            commenter_ids?: number[];
+            /** @description Words that flag a source when one of those Users comments with them. */
+            comment_terms?: string[];
             /** @description Whether the queue is on. */
             active?: boolean;
             /**
@@ -31023,6 +31027,10 @@ export interface components {
             bands: string[];
             /** @description How many days back to look for saved sources and photometry. */
             days: number;
+            /** @description IDs of the Users whose comments can flag a source as unusual. */
+            commenter_ids?: number[];
+            /** @description Words that flag a source when one of those Users comments with them. */
+            comment_terms?: string[];
             /** @description Whether the queue is on. */
             active?: boolean;
             /**
@@ -56132,6 +56140,30 @@ export interface components {
              * @default 90
              */
             days: number;
+            /**
+             * Commenter Ids
+             * @description Group members whose comments can flag a source as unusual.
+             */
+            commenter_ids?: number[];
+            /**
+             * Comment Terms
+             * @description Words or word beginnings that flag a source in their comments.
+             */
+            comment_terms?: string[];
+        };
+        /**
+         * AnomalyCommentFlag
+         * @description A comment suggesting that a source is unusual.
+         */
+        AnomalyCommentFlag: {
+            /** Obj Id */
+            obj_id: string;
+            /** Comment Id */
+            comment_id: number;
+            /** Author */
+            author: string;
+            /** Text */
+            text: string;
         };
         /**
          * AnomalyQueueResponse
@@ -56150,6 +56182,15 @@ export interface components {
             bands: string[];
             /** Days */
             days: number;
+            /** Commenter Ids */
+            commenter_ids: number[];
+            /** Comment Terms */
+            comment_terms: string[];
+            /**
+             * Flags
+             * @description Latest flagging comment per source, while the queue is on.
+             */
+            flags?: components["schemas"]["AnomalyCommentFlag"][];
             /** Active */
             active: boolean;
             /**
@@ -56197,6 +56238,18 @@ export interface components {
              * @default null
              */
             days: number | null;
+            /**
+             * Commenter Ids
+             * @description Group members whose comments can flag a source as unusual.
+             * @default null
+             */
+            commenter_ids: number[] | null;
+            /**
+             * Comment Terms
+             * @description Words or word beginnings that flag a source in their comments.
+             * @default null
+             */
+            comment_terms: string[] | null;
             /**
              * Active
              * @description Whether the queue is on.

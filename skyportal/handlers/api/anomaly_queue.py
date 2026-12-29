@@ -1,5 +1,6 @@
 import sqlalchemy as sa
 from skyportal_py_models.anomaly_queues import (
+    DEFAULT_COMMENT_TERMS,
     AnomalyQueuePatchBody,
     AnomalyQueuePostBody,
     AnomalyQueueResponse,
@@ -21,7 +22,7 @@ from ...models import (
     ObjPriorityScore,
     Source,
 )
-from ...utils.anomaly_review import publish_metric, review_origin
+from ...utils.anomaly_review import flagging_comments, publish_metric, review_origin
 from ...utils.naive_datetime import utcnow_naive
 from ..base import BaseHandler
 
@@ -32,7 +33,7 @@ QUEUE_OPTIONS = (
 )
 
 
-def serialize_queue(queue):
+def serialize_queue(queue, flags=()):
     return {
         "id": queue.id,
         "group_id": queue.group_id,
@@ -40,6 +41,9 @@ def serialize_queue(queue):
         "instrument_name": queue.instrument.name,
         "bands": queue.bands,
         "days": queue.days,
+        "commenter_ids": queue.commenter_ids,
+        "comment_terms": queue.comment_terms,
+        "flags": [dict(flag._mapping) for flag in flags],
         "active": queue.active,
         "metric_id": queue.metric_id,
         "last_run": queue.last_run,
@@ -58,6 +62,22 @@ async def _resolve_instrument(session, instrument_id, bands):
     if unknown:
         return None, f"{instrument.name} does not have: {', '.join(unknown)}."
     return instrument, None
+
+
+async def _check_commenters(session, group_id, user_ids):
+    members = await session.scalars(
+        sa.select(GroupUser.user_id).where(
+            GroupUser.group_id == int(group_id), GroupUser.user_id.in_(user_ids)
+        )
+    )
+    unknown = sorted(set(user_ids) - set(members))
+    if unknown:
+        return f"Not members of this group: {', '.join(map(str, unknown))}."
+
+
+async def _get_flags(session, queue):
+    statement = flagging_comments(queue, utcnow_naive()) if queue.active else None
+    return [] if statement is None else (await session.execute(statement)).all()
 
 
 async def _notify(session, flow, group_id):
@@ -85,7 +105,12 @@ class AnomalyQueuesHandler(BaseHandler):
                 .options(*QUEUE_OPTIONS)
                 .order_by(AnomalyQueue.id)
             )
-            return self.success(data=[serialize_queue(q) for q in queues.unique()])
+            return self.success(
+                data=[
+                    serialize_queue(queue, await _get_flags(session, queue))
+                    for queue in queues.unique().all()
+                ]
+            )
 
     @auth_or_token
     async def post(
@@ -112,6 +137,8 @@ class AnomalyQueuesHandler(BaseHandler):
             instrument, err = await _resolve_instrument(
                 session, body.instrument_id, body.bands
             )
+            if err is None:
+                err = await _check_commenters(session, group_id, body.commenter_ids)
             if err:
                 return self.error(err)
 
@@ -121,6 +148,8 @@ class AnomalyQueuesHandler(BaseHandler):
                 author_id=self.associated_user_object.id,
                 bands=body.bands,
                 days=body.days,
+                commenter_ids=body.commenter_ids,
+                comment_terms=body.comment_terms,
                 active=True,
                 metric=None,
             )
@@ -176,6 +205,15 @@ class AnomalyQueueHandler(BaseHandler):
                 queue.bands = bands
             if body.days is not None:
                 queue.days = body.days
+            if body.commenter_ids is not None:
+                err = await _check_commenters(session, group_id, body.commenter_ids)
+                if err:
+                    return self.error(err)
+                queue.commenter_ids = body.commenter_ids
+            if body.comment_terms is not None:
+                queue.comment_terms = body.comment_terms
+            if queue.commenter_ids and not queue.comment_terms:
+                queue.comment_terms = list(DEFAULT_COMMENT_TERMS)
             if body.active is not None:
                 queue.active = body.active
 
