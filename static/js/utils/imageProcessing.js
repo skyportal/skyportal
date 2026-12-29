@@ -14,7 +14,7 @@ const BRIGHT_STAR_RATIO = 5;
 // Side, in pixels, of a survey's full stamp. One taken near a chip edge comes
 // clipped, which leaves the detection off-centre. Matches STAMP_SIZE on the
 // server.
-const STAMP_SIZE = { ztf: 63, roman: 129 };
+const STAMP_SIZE = { ztf: 63 };
 
 function bone(n) {
   const points = [
