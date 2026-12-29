@@ -184,9 +184,21 @@ rows. Use `--update-existing` to replace rows whose field values differ and
 ## Plotting epoch astrometry
 
 A source with a visible epoch astrometry annotation shows an **Epoch Astrometry**
-panel with RA vs Dec, RA vs time, and Dec vs time. Choose a dataset when the
-source has more than one. Each dataset keeps its own coordinate frame and
-reference point.
+panel with RA vs Dec, RA vs time, and Dec vs time. When the source has more than
+one dataset, click a name to switch it on or off in all three plots, or
+double-click it to show only that one.
+
+Datasets are drawn on the same axes when their positions can be compared:
+
+- offsets from the same `ra0` and `dec0`, or offsets that all leave them out
+- Gaia scans with the same tangent point
+- absolute positions
+
+Units are converted to those of the first dataset; epochs stay in each dataset's
+own time scale. Any other combination gets its own set of plots, because
+SkyPortal does not shift offsets from one reference position to another. State
+`ra0` and `dec0` (ICRS, degrees) for offsets when you know them: without them, a
+constant shift between two datasets may not be real.
 
 Upload a JSON document to `POST /api/sources/<source-id>/annotations` with an
 `origin` beginning with `Epoch astrometry/` and explicit `group_ids` for the

@@ -2,6 +2,8 @@ import { describe, expect, it } from "bun:test";
 
 import type { Annotation } from "../../types/domain";
 import {
+  type AstrometrySeries,
+  astrometryFrames,
   astrometryFromAnnotations,
   astrometryPlotCoordinates,
   projectedError,
@@ -207,5 +209,85 @@ describe("epoch astrometry", () => {
     ]);
     expect(dataset?.model).toBeUndefined();
     expect(dataset?.points).toHaveLength(1);
+  });
+});
+
+describe("overlaying datasets", () => {
+  const dataset = (
+    id: number,
+    data: Partial<AstrometrySeries> = {},
+  ): AstrometrySeries => ({
+    id,
+    name: `Dataset ${id}`,
+    type: "offset",
+    unit: "mas",
+    totalPoints: 1,
+    points: [
+      { mjd: 58000, ra: -20, dec: -110, errorAxes: [{ ra: 0.5, dec: 0 }] },
+    ],
+    ...data,
+  });
+  const reference = { ra: 270.125, dec: -30.25 };
+  const ids = (series: AstrometrySeries[]) =>
+    astrometryFrames(series).map((frame) => frame.series.map(({ id }) => id));
+
+  it("draws offsets from the same or no stated reference together", () => {
+    expect(ids([dataset(1), dataset(2)])).toEqual([[1, 2]]);
+    expect(
+      ids([
+        dataset(1, { reference }),
+        dataset(2, { reference: { ...reference, ra: 270.125 + 1e-12 } }),
+      ]),
+    ).toEqual([[1, 2]]);
+  });
+
+  it("separates offsets whose references differ or are only stated for some", () => {
+    expect(
+      ids([
+        dataset(1, { reference }),
+        dataset(2, { reference: { ...reference, ra: 270.1250001 } }),
+        dataset(3),
+        dataset(4, { reference }),
+      ]),
+    ).toEqual([[1, 4], [2], [3]]);
+  });
+
+  it("never mixes offsets, absolute positions and Gaia scans", () => {
+    expect(
+      ids([
+        dataset(1, { reference }),
+        dataset(2, { type: "gaia_scan", reference }),
+        dataset(3, { type: "absolute", unit: "deg", reference }),
+        dataset(4, { type: "absolute", unit: "deg" }),
+        dataset(5, { type: "gaia_scan", reference }),
+      ]),
+    ).toEqual([[1], [2, 5], [3, 4]]);
+  });
+
+  it("converts positions, uncertainties and models to the first dataset's unit", () => {
+    const [frame] = astrometryFrames([
+      dataset(1),
+      dataset(2, {
+        unit: "arcsec",
+        points: [
+          {
+            mjd: 58500,
+            ra: -0.0125,
+            dec: 0.25,
+            errorAxes: [{ ra: 0, dec: 2 }],
+          },
+        ],
+        model: { name: "Fit", points: [{ mjd: 58500, ra: 0.5, dec: -1 }] },
+      }),
+    ]);
+    expect(frame?.unit).toBe("mas");
+    expect(frame?.series[0]).toEqual(dataset(1));
+    expect(frame?.series[1]).toMatchObject({
+      unit: "mas",
+      points: [
+        { mjd: 58500, ra: -12.5, dec: 250, errorAxes: [{ ra: 0, dec: 2000 }] },
+      ],
+      model: { name: "Fit", points: [{ mjd: 58500, ra: 500, dec: -1000 }] },
+    });
   });
 });
