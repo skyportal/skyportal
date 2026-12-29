@@ -54453,6 +54453,15 @@ export interface components {
             chirp_mass_solar: components["schemas"]["ChirpMassRange"];
             /** Notice Stage */
             notice_stage?: ("early_warning" | "preliminary" | "initial" | "update")[];
+            /** Alert Group */
+            alert_group?: ("CBC" | "Burst")[];
+            /** Alert Search */
+            alert_search?: string[];
+            /**
+             * Min Instruments
+             * @default null
+             */
+            min_instruments: number | null;
             /**
              * Require Grb
              * @default false

@@ -92,6 +92,13 @@ def gw_notice_properties(notice_type, notice_format, content, mode="production")
         props = dict(event.get("properties") or {})
         if event.get("far") is not None:
             props["FAR"] = event["far"]
+        if event.get("group"):
+            props["Group"] = str(event["group"])
+        if event.get("search"):
+            props["Search"] = str(event["search"])
+        instruments = event.get("instruments")
+        if isinstance(instruments, list):
+            props["Instruments"] = [str(i) for i in instruments if i]
         classification = event.get("classification") or {}
         if "BNS" in classification or "NSBH" in classification:
             props["BNS_NSBH"] = float(classification.get("BNS") or 0.0) + float(
@@ -132,6 +139,15 @@ def gw_notice_properties(notice_type, notice_format, content, mode="production")
                 props[name] = float(node.get("value"))
         if "BNS" in props or "NSBH" in props:
             props["BNS_NSBH"] = props.get("BNS", 0.0) + props.get("NSBH", 0.0)
+        for text_name in ("Group", "Search"):
+            node = root.find(f".//Param[@name='{text_name}']")
+            if node is not None and node.get("value"):
+                props[text_name] = node.get("value").strip()
+        inst_node = root.find(".//Param[@name='Instruments']")
+        if inst_node is not None and inst_node.get("value"):
+            props["Instruments"] = [
+                s.strip() for s in inst_node.get("value").split(",") if s.strip()
+            ]
         return props
     return None
 
@@ -479,6 +495,10 @@ def discover_gw_campaigns(session, now):
             nsbh_prob = finite_number(gw_properties.get("NSBH"))
             far_hz = finite_number(gw_properties.get("FAR"))
             bns_nsbh_prob = finite_number(gw_properties.get("BNS_NSBH"))
+            alert_group = gw_properties.get("Group")
+            alert_search = gw_properties.get("Search")
+            instruments = gw_properties.get("Instruments")
+            n_instruments = len(instruments) if isinstance(instruments, list) else None
             notice_stage = GW_STAGE_BY_NOTICE_TYPE.get(notice.notice_type)
             has_grb = has_confirmed_grb(session, event, allowed_groups)
             waiting_for = {"require_grb"}
@@ -562,6 +582,9 @@ def discover_gw_campaigns(session, now):
                 chirp_mass_prob=chirp_mass_prob,
                 observable_probability=obs_prob,
                 notice_stage=notice_stage,
+                alert_group=alert_group,
+                alert_search=alert_search,
+                n_instruments=n_instruments,
             )
             if not passed:
                 if all(
@@ -580,6 +603,11 @@ def discover_gw_campaigns(session, now):
                         "distance_mpc": distance,
                         "has_ns": has_ns,
                         "confirmed_grb": has_grb,
+                        **(
+                            {"alert_group": alert_group}
+                            if alert_group is not None
+                            else {}
+                        ),
                     },
                 )
                 continue

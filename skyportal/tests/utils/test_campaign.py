@@ -2111,3 +2111,118 @@ def test_advisory_and_notify_only_campaign_decision_modes():
     text = campaign_evaluation_notification_text(content, str, bold="")
     assert "NOTIFY (decision requested)" in text
     assert "S260701burst" in text
+
+
+def test_gw_burst_alert_group_search_and_min_instruments():
+    import json
+
+    from skyportal.utils.campaign_rules import GwTriggerCriteria, evaluate_gw_trigger
+    from skyportal.utils.campaign_trigger import gw_notice_properties
+
+    # Burst-only plans auto-default min_has_ns and max_distance_mpc to None
+    # because LVK Burst notices are 2D-only and omit CBC properties.
+    burst_crit = GwTriggerCriteria(
+        max_area_deg2=100,
+        max_far_hz=3.2e-9,
+        alert_group=["Burst"],
+        alert_search=["AllSky"],
+        min_instruments=2,
+    )
+    assert burst_crit.min_has_ns is None
+    assert burst_crit.max_distance_mpc is None
+
+    # Multi-detector AllSky Burst alert (no HasNS, no distance) passes
+    burst_json = json.dumps(
+        {
+            "superevent_id": "S260901a",
+            "alert_type": "INITIAL",
+            "event": {
+                "significant": True,
+                "far": 1.0e-9,
+                "group": "Burst",
+                "search": "AllSky",
+                "instruments": ["H1", "L1"],
+            },
+        }
+    )
+    props = gw_notice_properties("LVC_INITIAL", "json", burst_json)
+    assert props["Group"] == "Burst"
+    assert props["Search"] == "AllSky"
+    assert props["Instruments"] == ["H1", "L1"]
+
+    ok, reasons = evaluate_gw_trigger(
+        burst_crit,
+        45.0,
+        None,
+        None,
+        False,
+        far_hz=props["FAR"],
+        alert_group=props["Group"],
+        alert_search=props["Search"],
+        n_instruments=len(props["Instruments"]),
+    )
+    assert ok and reasons == []
+
+    # High-significance CBC alert must NOT trigger a Burst-only plan
+    cbc_json = json.dumps(
+        {
+            "superevent_id": "S260901b",
+            "alert_type": "INITIAL",
+            "event": {
+                "significant": True,
+                "far": 1.0e-12,
+                "group": "CBC",
+                "search": "AllSky",
+                "instruments": ["H1", "L1", "V1"],
+                "properties": {"HasNS": 0.99},
+            },
+        }
+    )
+    cbc_props = gw_notice_properties("LVC_INITIAL", "json", cbc_json)
+    ok_cbc, reasons_cbc = evaluate_gw_trigger(
+        burst_crit,
+        20.0,
+        120.0,
+        cbc_props["HasNS"],
+        False,
+        far_hz=cbc_props["FAR"],
+        alert_group=cbc_props["Group"],
+        alert_search=cbc_props["Search"],
+        n_instruments=len(cbc_props["Instruments"]),
+    )
+    assert not ok_cbc
+    assert any("alert_group" in r for r in reasons_cbc)
+
+    # Burst cWB-BBH search and single-detector Burst alerts both fail
+    ok_bbh_search, reasons_bbh_search = evaluate_gw_trigger(
+        burst_crit,
+        30.0,
+        None,
+        None,
+        False,
+        far_hz=1.0e-9,
+        alert_group="Burst",
+        alert_search="BBH",
+        n_instruments=1,
+    )
+    assert not ok_bbh_search
+    assert any("alert_search" in r for r in reasons_bbh_search)
+    assert any("min_instruments" in r for r in reasons_bbh_search)
+
+    # VOEvent XML extraction of Group, Search, Instruments
+    burst_xml = b"""
+    <voe:VOEvent xmlns:voe="http://www.ivoa.net/xml/VOEvent/v2.0" role="observation">
+      <What>
+        <Param name="GraceID" value="S260901c"/>
+        <Param name="Significant" value="1"/>
+        <Param name="Group" value="Burst"/>
+        <Param name="Search" value="AllSky"/>
+        <Param name="Instruments" value="H1,L1,V1"/>
+        <Param name="FAR" value="1e-10"/>
+      </What>
+    </voe:VOEvent>
+    """
+    xml_props = gw_notice_properties("LVC_INITIAL", "voevent", burst_xml)
+    assert xml_props["Group"] == "Burst"
+    assert xml_props["Search"] == "AllSky"
+    assert xml_props["Instruments"] == ["H1", "L1", "V1"]
