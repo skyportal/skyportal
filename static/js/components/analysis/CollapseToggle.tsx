@@ -15,7 +15,10 @@ const CollapseToggle = ({
 }) => (
   <IconButton
     size="small"
-    onClick={onToggle}
+    onClick={(e) => {
+      e.stopPropagation();
+      onToggle();
+    }}
     aria-expanded={open}
     aria-label={`${open ? "Collapse" : "Expand"} ${label}`}
     data-testid={testId}

@@ -21,9 +21,13 @@ import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 
 import ReactJson from "react-json-view";
 
-import StyledDataGridBase, { DataGridToolbar } from "../StyledDataGrid";
+import StyledDataGridBase, {
+  DataGridToolbar,
+  FULL_PAGE_HEIGHT,
+} from "../StyledDataGrid";
 import Button from "../Button";
 
+import CancelTNSReport from "./CancelTNSReport";
 import UserAvatar from "../user/UserAvatar";
 import {
   useGetSharingServicesQuery,
@@ -313,7 +317,18 @@ const SharingServiceSubmissionsPage = () => {
             headerName: "TNS status",
             flex: 1.6,
             minWidth: 200,
-            renderCell: (params: any) => renderStatus(params.row.tns_status),
+            renderCell: ({ row }: any) => (
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                {renderStatus(row.tns_status)}
+                {row.tns_status === "pending" && (
+                  <CancelTNSReport
+                    submissionId={row.id}
+                    objId={row.obj_id}
+                    sendAfter={row.tns_send_after}
+                  />
+                )}
+              </Box>
+            ),
           },
           {
             field: "tns_info",
@@ -370,7 +385,7 @@ const SharingServiceSubmissionsPage = () => {
   return (
     <>
       <StyledDataGrid
-        autoHeight
+        height={FULL_PAGE_HEIGHT}
         loading={loading}
         rows={submissionsData?.submissions ?? []}
         columns={columns}

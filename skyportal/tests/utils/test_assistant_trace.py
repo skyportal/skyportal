@@ -100,3 +100,63 @@ def test_a_saved_version_is_offered_with_its_filter():
 
 def test_no_tools_means_nothing_to_offer():
     assert proposal([]) is None
+
+
+def analysis_call(service_id=13, ok=True, **parameters):
+    return record_call(
+        "run_analysis",
+        {
+            "obj_id": "2026wpy",
+            "analysis_service_id": service_id,
+            "analysis_parameters": parameters,
+        },
+        '{"status": "offered, not started"}',
+        ok,
+    )
+
+
+def test_a_checked_run_is_offered_with_plots_shown():
+    built = proposal([analysis_call(elements="PRISM")])
+    assert built == {
+        "analyses": [
+            {
+                "obj_id": "2026wpy",
+                "analysis_service_id": 13,
+                "analysis_parameters": {"elements": "PRISM"},
+                "group_ids": None,
+                "show_plots": True,
+                "show_parameters": True,
+                "show_corner": True,
+            }
+        ]
+    }
+
+
+def test_a_refused_run_is_not_offered():
+    assert proposal([analysis_call(ok=False, elements="UV")]) is None
+
+
+def test_the_last_call_per_service_is_offered():
+    built = proposal(
+        [
+            analysis_call(elements="PRISM"),
+            analysis_call(6, free_redshift=True),
+            analysis_call(elements="GRISM"),
+        ]
+    )
+    assert [
+        (run["analysis_service_id"], run["analysis_parameters"])
+        for run in built["analyses"]
+    ] == [(6, {"free_redshift": True}), (13, {"elements": "GRISM"})]
+
+
+def test_a_run_and_a_filter_are_offered_together():
+    built = proposal([previewed(), analysis_call()])
+    assert built["pipeline"] == PIPELINE
+    assert len(built["analyses"]) == 1
+
+
+def test_analysis_parameters_are_kept_whole():
+    # They are what the Start button sends.
+    big = {"obs_ids": ",".join(f"r{i:024d}_wfi04_prism" for i in range(40))}
+    assert trim({"analysis_parameters": big}, 400)["analysis_parameters"] == big

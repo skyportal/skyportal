@@ -29,6 +29,8 @@ dayjs.extend(utc);
 
 const defaultPrefs = {
   maxNumEvents: "5",
+  gcnTagKeep: [] as string[],
+  gcnTagRemove: [] as string[],
 };
 
 /** What an extraction found, in one line a scanner can read at a glance. */
@@ -214,8 +216,17 @@ const RecentGcnEvents = () => {
   const { data: extractions } = useGetRecentGcnExtractionsQuery();
   const { data: profile } = useGetProfileQuery();
   const [updateUserPreferences] = useUpdateUserPreferencesMutation();
-  const recentEventsPrefs: any =
-    (profile?.preferences as any)?.recentGcnEvents || defaultPrefs;
+  const recentEventsPrefs = {
+    ...defaultPrefs,
+    ...((profile?.preferences as any)?.recentGcnEvents ?? {}),
+  };
+  const gcnTagKeep: string[] = Array.isArray(recentEventsPrefs.gcnTagKeep)
+    ? recentEventsPrefs.gcnTagKeep
+    : [];
+  const gcnTagRemove: string[] = Array.isArray(recentEventsPrefs.gcnTagRemove)
+    ? recentEventsPrefs.gcnTagRemove
+    : [];
+  const hasTagFilter = gcnTagKeep.length > 0 || gcnTagRemove.length > 0;
 
   const extractionsByEvent = new Map<string, RecentGcnExtraction[]>();
   (extractions ?? []).forEach((extraction) => {
@@ -225,22 +236,45 @@ const RecentGcnEvents = () => {
     ]);
   });
 
+  const filterSummary = [
+    gcnTagKeep.length > 0 ? `Only: ${gcnTagKeep.join(", ")}` : null,
+    gcnTagRemove.length > 0 ? `Excluding: ${gcnTagRemove.join(", ")}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
   return (
     <WidgetCard
       title="Recent GCN events"
       actions={
         <WidgetPrefsDialog
-          initialValues={{ maxNumEvents: recentEventsPrefs.maxNumEvents }}
+          initialValues={{
+            maxNumEvents: String(recentEventsPrefs.maxNumEvents),
+            gcnTagKeep,
+            gcnTagRemove,
+          }}
           stateBranchName="recentGcnEvents"
           title="Recent GCN events"
           onSubmit={updateUserPreferences}
         />
       }
     >
+      {hasTagFilter && (
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          data-testid="recentGcnEventsFilterSummary"
+          sx={{ display: "block", pb: 0.75 }}
+        >
+          {filterSummary}
+        </Typography>
+      )}
       {isLoading ? (
         <WidgetLoading />
       ) : !gcnEvents?.length ? (
-        <WidgetEmpty>No recent events.</WidgetEmpty>
+        <WidgetEmpty>
+          {hasTagFilter ? "No matching recent events." : "No recent events."}
+        </WidgetEmpty>
       ) : (
         <Box component="ul" sx={{ listStyle: "none", m: 0, p: 0 }}>
           {gcnEvents.map((gcnEvent: any) => (

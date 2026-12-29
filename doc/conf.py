@@ -18,11 +18,13 @@ warnings.filterwarnings(
 from skyportal import models  # noqa
 
 extensions = [
-    "recommonmark",
+    "myst_parser",
     "sphinx.ext.mathjax",
     "sphinx.ext.autosummary",
     "numpydoc",
 ]
+
+myst_heading_anchors = 3
 
 # numpydoc emits an autosummary `:toctree:` per class member; without it Sphinx
 # asks for stub files that are never generated.

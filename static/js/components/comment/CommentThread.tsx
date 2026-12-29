@@ -408,6 +408,7 @@ const CommentThread = ({
             system,
             pairID,
             sync_marker,
+            provenance,
           }: any) =>
             system ? (
               <Box key={`system${id}`} sx={systemCommentSx}>
@@ -461,6 +462,7 @@ const CommentThread = ({
                   shiftID={shiftID}
                   versionSwitch={pairID ? versionSwitch(pairID) : null}
                   sync_marker={sync_marker}
+                  provenance={provenance ?? null}
                 />
               </Box>
             ),

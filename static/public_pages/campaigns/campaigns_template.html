@@ -1,0 +1,65 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Public Coordinated Observing Campaigns</title>
+    <link rel="stylesheet" type="text/css" href="/static/public_pages/style.css" />
+    <style>
+      body { font-family: system-ui, -apple-system, sans-serif; max-width: 1100px; margin: 24px auto; padding: 0 16px; color: #1f2937; }
+      table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+      th, td { border: 1px solid #d1d5db; padding: 8px 10px; text-align: left; }
+      th { background: #f3f4f6; }
+      .badge { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 12px; font-weight: 600; }
+      .badge-rehearsal { background: #fef3c7; color: #92400e; }
+      .badge-state { background: #e0f2fe; color: #075985; }
+      .meta { color: #6b7280; font-size: 13px; }
+    </style>
+  </head>
+  <body>
+    <h1>Public Coordinated Observing Campaigns</h1>
+    <p class="meta">Live view generated {{ generated_at }} · <a href="/public/campaigns?format=json">JSON API</a></p>
+
+    {% if not campaigns %}
+    <p>No public campaigns are currently published.</p>
+    {% else %}
+    <table>
+      <thead>
+        <tr>
+          <th>Event</th>
+          <th>Campaign</th>
+          <th>Status</th>
+          <th>Steps (Observed / Total)</th>
+          <th>Remaining Phases</th>
+          <th>Data Products</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in campaigns %}
+        <tr>
+          <td>
+            {% if c.event %}
+            <a href="{{ c.public_event_url }}">{{ c.event.aliases[0] if c.event.aliases else c.event.dateobs }}</a>
+            <div class="meta">{{ c.event.dateobs }}</div>
+            {% else %}
+            —
+            {% endif %}
+          </td>
+          <td>
+            <a href="{{ c.public_url }}">Campaign #{{ c.id }}</a> (v{{ c.plan_version }})
+            {% if c.mode == "rehearsal" %}
+            <span class="badge badge-rehearsal">REHEARSAL</span>
+            {% endif %}
+            {% if c.group_name %}<div class="meta">{{ c.group_name }}</div>{% endif %}
+          </td>
+          <td><span class="badge badge-state">{{ c.state }}</span></td>
+          <td>{{ c.coverage_summary.observed_steps }} / {{ c.coverage_summary.total_steps }}</td>
+          <td>{{ c.coverage_summary.remaining_phases | join(", ") if c.coverage_summary.remaining_phases else "None" }}</td>
+          <td>{{ c.data_products | length }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </body>
+</html>

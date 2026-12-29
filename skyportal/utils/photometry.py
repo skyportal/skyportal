@@ -1,11 +1,21 @@
 import numpy as np
 
-from skyportal.models.photometry import PHOT_ZP
+from skyportal.models.photometry import PHOT_ZP, REDUCED_IMAGE_ORIGIN
 
 # Origins written by forced-photometry services and by alert packets' fp_hists.
 FORCED_PHOTOMETRY_ORIGINS = frozenset(
-    {"fp", "alert_fp", "forced phot", "forced photometry", "forcedphot"}
+    {
+        "fp",
+        "alert_fp",
+        "forced phot",
+        "forced photometry",
+        "forcedphot",
+        REDUCED_IMAGE_ORIGIN,
+    }
 )
+
+
+TOO_FEW_DETECTIONS = "Fewer than two detections"
 
 
 def is_forced_photometry(origin):

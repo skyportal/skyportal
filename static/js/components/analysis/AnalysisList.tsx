@@ -33,7 +33,6 @@ import Button from "../Button";
 import ConfirmDeletionDialog from "../ConfirmDeletionDialog";
 import StyledDataGrid, { DataGridToolbar } from "../StyledDataGrid";
 import AnalysisCornerPlot from "./AnalysisCornerPlot";
-import CollapseToggle from "./CollapseToggle";
 import EmptyText from "../EmptyText";
 
 dayjs.extend(relativeTime);
@@ -51,28 +50,7 @@ const STATUS_COLORS: Record<
   cancelled: "default",
 };
 
-const AnalysisToolbar = ({
-  open,
-  onToggle,
-}: {
-  open: boolean;
-  onToggle: () => void;
-}) => (
-  <DataGridToolbar
-    title="Analysis Requests"
-    showColumns={open}
-    showExport={open}
-    showQuickFilter={open}
-    trailing={
-      <CollapseToggle
-        open={open}
-        onToggle={onToggle}
-        label="analysis requests"
-        testId="analysis-list-toggle"
-      />
-    }
-  />
-);
+const AnalysisToolbar = () => <DataGridToolbar title="Analysis Requests" />;
 
 interface AnalysisListProps {
   obj_id: string;
@@ -84,7 +62,6 @@ const AnalysisList = ({
   analysisResourceType = "obj",
 }: AnalysisListProps) => {
   const dispatch = useAppDispatch();
-  const [open, setOpen] = useState(true);
   const [cornerAnalysis, setCornerAnalysis] = useState<any>(null);
   const [deleting, setDeleting] = useState<any>(null);
   const [shareTarget, setShareTarget] = useState<any>(null);
@@ -332,21 +309,12 @@ const AnalysisList = ({
         rows={analysesList}
         columns={columns}
         slots={{ toolbar: AnalysisToolbar }}
-        slotProps={{
-          toolbar: { open, onToggle: () => setOpen(!open) },
-        }}
         showToolbar
         initialState={{ pagination: { paginationModel: { pageSize: 5 } } }}
         pageSizeOptions={[5, 10, 25]}
         hideFooter={analysesList.length <= 5}
         sx={{
           "& .MuiDataGrid-cell": { display: "flex", alignItems: "center" },
-          // Collapsed, the grid keeps only its toolbar.
-          ...(!open && {
-            "& .MuiDataGrid-main, & .MuiDataGrid-footerContainer": {
-              display: "none",
-            },
-          }),
         }}
       />
       <ConfirmDeletionDialog

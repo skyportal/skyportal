@@ -219,18 +219,18 @@ def test_sources_sorting(page, super_admin_user, public_group, upload_data_token
     page.locator("//*[text()='Saved at']").first.click()
 
     expect(
-        page.locator(f'//div[@data-rowindex="0"]//span[text()="{obj_id2}"]').first
+        page.locator(f'//div[@data-rowindex="0"]//a[text()="{obj_id2}"]').first
     ).to_be_visible()
     expect(
-        page.locator(f'//div[@data-rowindex="1"]//span[text()="{obj_id}"]').first
+        page.locator(f'//div[@data-rowindex="1"]//a[text()="{obj_id}"]').first
     ).to_be_visible()
 
     # Sort by redshift ascending, which puts obj_id first
     page.locator("//*[text()='Redshift']").first.click()
 
     expect(
-        page.locator(f'//div[@data-rowindex="0"]//span[text()="{obj_id}"]').first
+        page.locator(f'//div[@data-rowindex="0"]//a[text()="{obj_id}"]').first
     ).to_be_visible()
     expect(
-        page.locator(f'//div[@data-rowindex="1"]//span[text()="{obj_id2}"]').first
+        page.locator(f'//div[@data-rowindex="1"]//a[text()="{obj_id2}"]').first
     ).to_be_visible()

@@ -407,7 +407,7 @@ class TRTAPI(FollowUpAPI):
             log(f"Failed to send notification: {e}")
 
     @staticmethod
-    async def get(request, session, **kwargs):
+    async def get(request, session, notify=True, **kwargs):
         """Get a follow-up request from TRT queue (all instruments).
 
         Parameters
@@ -416,6 +416,8 @@ class TRTAPI(FollowUpAPI):
             The request to update from the queue and the SkyPortal database.
         session: sqlalchemy.Session
             Database session for this transaction
+        notify: bool
+            Whether to show the requester the outcome of the check
         """
 
         from ..models import FacilityTransaction, FollowupRequest
@@ -525,14 +527,16 @@ class TRTAPI(FollowUpAPI):
                 flow=flow,
                 **kwargs,
             )
-            if notification_note is None:
-                notification_note = f'TRT request status: "{request.status}"'
-                notification_type = "info"
-            flow.push(
-                request.last_modified_by_id,
-                "baselayer/SHOW_NOTIFICATION",
-                payload={"note": notification_note, "type": notification_type},
-            )
+            if notify:
+                flow.push(
+                    request.last_modified_by_id,
+                    "baselayer/SHOW_NOTIFICATION",
+                    payload={
+                        "note": notification_note
+                        or f'TRT request status: "{request.status}"',
+                        "type": notification_type,
+                    },
+                )
         except Exception as e:
             log(f"Failed to send notification: {e}")
 

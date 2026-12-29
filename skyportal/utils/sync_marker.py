@@ -79,13 +79,14 @@ def require_bot_for_marker(marker: str | None, bot_link: GroupSyncLink | None) -
         raise SyncMarkerRefused("Only a sync bot may post a record with a sync_marker.")
 
 
-# 'source' is allowed from a comments link because each comment brings its source.
+# A comment, spectrum, or photometry point brings its source along.
 _KIND_TO_DATA_TYPES: dict[str, set[str]] = {
     "comment": {"comments"},
     "classification": {"classifications"},
     "filter": {"filters"},
-    "source": {"saved_sources", "comments"},
+    "source": {"saved_sources", "comments", "spectra", "photometry"},
     "photometry": {"photometry"},
+    "spectrum": {"spectra"},
 }
 
 
@@ -107,6 +108,14 @@ def assert_marker_scoped_to_link(marker: str, bot_link: GroupSyncLink) -> None:
         raise SyncMarkerRefused(
             f"Marker kind {kind!r} is not among this link's data_types."
         )
+
+
+def is_copy_of(table, sender_url: str, kind: str, local_id: int):
+    """Match on the sender's record alone: its author may have been renamed since."""
+    return sa.and_(
+        table.sync_marker.startswith(f"{sender_url}|", autoescape=True),
+        table.sync_marker.endswith(f"|{kind}|{local_id}", autoescape=True),
+    )
 
 
 def reject_edit_on_copy(

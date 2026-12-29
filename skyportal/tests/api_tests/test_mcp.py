@@ -3,6 +3,7 @@ import asyncio
 import base64
 import inspect
 import json
+import math
 import uuid
 
 import pytest
@@ -19,7 +20,7 @@ from skyportal.handlers.mcp import (
     _reject_expr_comparisons,
     _versions,
 )
-from skyportal.models import DBSession, GcnEvent, MCPAPIReadAudit
+from skyportal.models import DBSession, GcnEvent, MCPAPIReadAudit, RomanPointing
 from skyportal.tests import api, cfg, session
 from skyportal.tests.fixtures import AllocationFactory, InstrumentFactory
 
@@ -144,6 +145,7 @@ def test_mcp_tools_list(view_only_token):
         "get_classifications",
         "get_tns_submissions",
         "get_tns_classification_reports",
+        "get_roman_coverage",
         "run_analysis",
         "get_comments",
         "post_comment",
@@ -155,6 +157,8 @@ def test_mcp_tools_list(view_only_token):
         "get_gcn_event_extractions",
         "get_gcn_event_comments",
         "post_gcn_event_comment",
+        "get_gcn_counterparts",
+        "set_gcn_counterpart_status",
         "get_publication_reports",
         "get_curated_references",
         "check_publication_draft",
@@ -193,6 +197,7 @@ def test_mcp_tools_list(view_only_token):
         "find_objects_at_position",
         "get_workflow_help",
         "prepare_source_group_save",
+        "get_permissions",
         "get_groups",
         "list_forced_photometry_allocations",
         "get_forced_photometry_request",
@@ -477,7 +482,8 @@ def test_mcp_tool_request_mapping():
     assert calls[0][1] == "/api/sources"
 
     calls, _ = run_tool("get_photometry", {"obj_id": "X", "format": "flux"})
-    assert calls == [("GET", "/api/sources/X/photometry", {"format": "flux"}, None)]
+    query = {"format": "flux", "includeStreamInfo": True}
+    assert calls == [("GET", "/api/sources/X/photometry", query, None)]
     calls, _ = run_tool("get_spectra", {"obj_id": "X"})
     assert calls[0][1] == "/api/sources/X/spectra"
 
@@ -1015,7 +1021,7 @@ def test_mcp_get_tns_submissions_summarizes_a_sources_reports(
             "instrument_ids": [alfosc.id],
             "tns_bot_name": str(uuid.uuid4()),
             "tns_bot_id": 10,
-            "tns_source_group_id": 200,
+            "tns_reporting_group_id": 200,
             "_tns_altdata": '{"api_key": "test_key"}',
         },
         token=super_admin_token,
@@ -1102,6 +1108,83 @@ def test_mcp_source_comment_round_trip(public_source, super_admin_token):
     assert status == 200, data
     texts = [c["text"] for c in data["result"]["structuredContent"]]
     assert text in texts
+
+
+def test_get_roman_coverage_request_mapping():
+    calls, _ = run_tool(
+        "get_roman_coverage",
+        {"obj_id": "Roman-J193839.85+462954.5", "elements": ["F146"], "before": 61315},
+    )
+    assert calls == [
+        (
+            "GET",
+            "/api/sources/Roman-J193839.85+462954.5/roman_coverage",
+            {
+                "elements": ["F146"],
+                "startMJD": None,
+                "endMJD": None,
+                "before": 61315,
+                "after": None,
+                "maxExposuresPerElement": 10,
+            },
+            None,
+        )
+    ]
+    assert TOOLS["get_roman_coverage"]["annotations"]["readOnlyHint"] is True
+    description = TOOLS["get_roman_coverage"]["description"]
+    assert "ROMAN_SLITLESS_OSG" in description
+    assert "not that a spectrum or a detection will come out" in description
+
+
+def test_mcp_get_roman_coverage(public_source, view_only_token):
+    obs_ids = [
+        f"r01043{uuid.uuid4().int % 10**14:014d}_{k:04d}_wfi03_f146" for k in (1, 2)
+    ]
+    ra, dec = public_source.ra, public_source.dec
+    dra = 0.06 / math.cos(math.radians(dec))
+    corners = [
+        [ra + dra, dec + 0.06],
+        [ra + dra, dec - 0.06],
+        [ra - dra, dec - 0.06],
+        [ra - dra, dec + 0.06],
+    ]
+    for k, obs_id in enumerate(obs_ids):
+        DBSession().add(
+            RomanPointing(
+                obs_id=obs_id,
+                program=1043,
+                element="F146",
+                detector="WFI03",
+                t_min=61311.1 + k,
+                t_exptime=60.0,
+                s_ra=ra,
+                s_dec=dec,
+                vertices=corners,
+            )
+        )
+    DBSession().commit()
+    try:
+        is_error, _, result = call_tool(
+            "get_roman_coverage",
+            {
+                "obj_id": public_source.id,
+                "elements": "imaging",
+                "max_exposures_per_element": 1,
+            },
+            view_only_token,
+        )
+        assert not is_error
+        data = result["structuredContent"]
+        assert data["covered"] is True
+        f146 = data["elements"]["F146"]
+        assert f146["count"] == 2
+        assert [e["obs_id"] for e in f146["exposures"]] == obs_ids[-1:]
+        assert set(data["done"]) == {"slitless", "imaging"}
+    finally:
+        DBSession().execute(
+            sa.delete(RomanPointing).where(RomanPointing.obs_id.in_(obs_ids))
+        )
+        DBSession().commit()
 
 
 # ─── Broker filter tools ────────────────────────────────────────────────────
@@ -1250,7 +1333,6 @@ READ_ONLY_POSTS = {
     # previews Lasair conditions through the same /filter/test endpoint
     "preview_lasair_filter",
     # drafts Valency manuscripts via POST action="draft" without saving or submitting
-    "prepare_gcn_valency_draft",
     "prepare_group_valency_draft",
     # cone-searches many positions in one body through /brokers/{id}/alerts
     "get_broker_alerts_at_positions",
@@ -1711,6 +1793,43 @@ def test_a_search_with_nothing_to_search_on_is_refused():
         run_tool("get_broker_alerts", {"broker_id": 2})
 
 
+def test_skymap_search_passes_dateobs_and_credible_level():
+    lsst_alert = {
+        "objectId": "171396288913342552",
+        "candidate": {
+            "candid": 999001,
+            "ra": 61.7,
+            "dec": -48.4,
+            "jd": 2461401.6,
+            "band": "i",
+            "psfFlux": 1285.3,
+            "psfFluxErr": 217.5,
+        },
+        "prv_candidates": [{"jd": 2461401.6}],
+    }
+    calls, content = run_tool(
+        "get_broker_alerts",
+        {
+            "broker_id": 2,
+            "dateobs": "2026-12-26T12:00:00",
+            "credible_level": 0.9,
+            "survey": "LSST",
+        },
+        [lsst_alert],
+    )
+    (method, path, query, _) = calls[0]
+    assert (method, path) == ("GET", "/api/brokers/2/alerts")
+    assert query == {
+        "dateobs": "2026-12-26T12:00:00",
+        "credible_level": 0.9,
+        "survey": "LSST",
+    }
+    (row,) = content
+    assert row["objectId"] == "171396288913342552"
+    assert row["psfFlux"] == 1285.3
+    assert row["psfFluxErr"] == 217.5
+
+
 def test_positions_go_to_the_broker_in_one_post_and_come_back_trimmed():
     positions = [
         {"name": "3C273", "ra": 187.27791, "dec": 2.05239},
@@ -2008,3 +2127,24 @@ def test_mcp_names_the_richer_record_and_checks_drafts_against_it(
         f["claim"] for f in check["findings"]
     ]
     assert "(forced photometry, not an alert)" in check["facts_text"]
+
+
+def test_mcp_get_permissions(view_only_token, super_admin_token):
+    is_err, text, res = call_tool("get_permissions", {}, view_only_token)
+    assert not is_err, text
+    data = res["structuredContent"]
+    assert data["is_system_admin"] is False
+    assert data["token_permissions"] == []
+    assert "Manage allocations" not in data["effective_permissions"]
+    assert "Manage allocations" in data["all_acls"]
+    assert "Super admin" in data["all_roles"]
+    assert "Manage allocations" in data["all_roles"]["Super admin"]
+    assert view_only_token not in text
+
+    is_err, text, res = call_tool("get_permissions", {}, super_admin_token)
+    assert not is_err, text
+    admin_data = res["structuredContent"]
+    assert admin_data["is_system_admin"] is True
+    assert "System admin" in admin_data["effective_permissions"]
+    assert "System admin" in admin_data["token_permissions"]
+    assert super_admin_token not in text

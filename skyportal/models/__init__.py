@@ -7,6 +7,7 @@ from . import catalog_upload
 from .allocation import *
 from .analysis import *
 from .annotation import *
+from .anomaly_queue import *
 from .assignment import *
 from .assistant import *
 from .broker import *
@@ -54,6 +55,7 @@ from .public_pages.public_source_page import *
 from .publication_credential import *
 from .recurring_api import *
 from .reminder import *
+from .roman_pointing import *
 from .roman_slitless import *
 from .scan_report.scan_report import *
 from .scan_report.scan_report_item import *
@@ -62,6 +64,7 @@ from .sharing_service import *
 from .shift import *
 from .site_announcement import *
 from .source import *
+from .source_highlight import *
 from .source_interest import *
 from .source_label import *
 from .source_notification import *
@@ -81,6 +84,7 @@ from .team import *
 from .telescope import *
 from .terms_of_service import *
 from .thumbnail import *
+from .tns_astronote import *
 from .tns_retrieval_request import *
 from .topic import *
 from .track_known_object_check import *

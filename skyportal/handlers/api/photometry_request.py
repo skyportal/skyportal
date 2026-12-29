@@ -11,7 +11,7 @@ from sqlalchemy.orm import selectinload
 from baselayer.app.access import auth_or_token
 
 from ...models import Allocation, FollowupRequest, Photometry
-from ...models.photometry import PHOT_ZP
+from ...models.photometry import PHOT_ZP, REDUCED_IMAGE_ORIGIN
 from ..base import BaseHandler
 
 
@@ -105,7 +105,11 @@ class FollowupRequestPhotometryHandler(BaseHandler):
                 await session.execute(
                     FollowupRequest.select(
                         accessor,
-                        columns=[FollowupRequest.obj_id, FollowupRequest.allocation_id],
+                        columns=[
+                            FollowupRequest.obj_id,
+                            FollowupRequest.allocation_id,
+                            FollowupRequest.payload,
+                        ],
                     ).where(FollowupRequest.id == request_id)
                 )
             ).first()
@@ -117,6 +121,8 @@ class FollowupRequestPhotometryHandler(BaseHandler):
                 )
             )
 
+            use_reduced = (request.payload or {}).get("use_reduced")
+            origin = REDUCED_IMAGE_ORIGIN if use_reduced else "fp"
             rows = (
                 await session.execute(
                     Photometry.select(
@@ -134,7 +140,7 @@ class FollowupRequestPhotometryHandler(BaseHandler):
                         Photometry.instrument_id == instrument_id,
                         sa.or_(
                             Photometry.followup_request_id == request_id,
-                            Photometry.origin == "fp",
+                            Photometry.origin == origin,
                         ),
                     )
                     .distinct()

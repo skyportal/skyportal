@@ -14,7 +14,6 @@ export const markdownSx = (theme: Theme) => ({
     fontWeight: 600,
     margin: "0.9em 0 0.4em",
   },
-  "& a": { color: theme.palette.primary.main },
   "& code": {
     fontSize: "0.8em",
     padding: "0.1em 0.35em",

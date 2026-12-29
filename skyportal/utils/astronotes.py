@@ -23,6 +23,7 @@ from __future__ import annotations
 import math
 import re
 from datetime import UTC, datetime
+from html.parser import HTMLParser
 from typing import Any
 
 import requests
@@ -455,6 +456,630 @@ def fetch_tns_astronotes_for_object(
         return parse_tns_astronote_links_from_html(resp.text)
     except Exception:
         return []
+
+
+_BARE_ASTRONOTE_ID_RE = re.compile(r"^(?:19|20)\d{2}-\d{1,5}$")
+_TNS_OBJECT_HREF_RE = re.compile(r"/object/((?:19|20)\d{2}[a-zA-Z]{1,5})\b")
+
+
+def expand_tns_name_variants(names: list[str] | tuple[str, ...]) -> set[str]:
+    """Return common TNS designation variants (bare, AT/SN with and without space)."""
+    variants: set[str] = set()
+    for raw in names:
+        cleaned = (raw or "").strip()
+        if not cleaned:
+            continue
+        variants.add(cleaned)
+        bare = _strip_tns_prefix(cleaned)
+        if bare:
+            variants.add(bare)
+            for prefix in ("AT", "SN", "TDE"):
+                variants.add(f"{prefix} {bare}")
+                variants.add(f"{prefix}{bare}")
+    return variants
+
+
+def _clean_text(node: Any) -> str:
+    if node is None:
+        return ""
+    for br in node.iter("br"):
+        br.tail = " " + (br.tail or "")
+    return re.sub(r"\s+", " ", node.text_content() or "").strip()
+
+
+def _parse_tns_timestamp(raw: str | None) -> datetime | None:
+    text = (raw or "").strip()
+    if not text:
+        return None
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if parsed.tzinfo is not None:
+            parsed = parsed.astimezone(UTC).replace(tzinfo=None)
+        return parsed
+    except ValueError:
+        return None
+
+
+_SKIP_ASTRONOTE_CONTAINERS = frozenset(
+    {
+        "most-viewd",
+        "most-viewed",
+        "most-viewd-notes-wrapper",
+        "most-viewed-notes-wrapper",
+        "tech-pub",
+        "tech-pub-notes-wrapper",
+    }
+)
+
+
+class _TNSAstroNoteIndexFallbackParser(HTMLParser):
+    """Minimal stdlib HTMLParser fallback when ``lxml`` is unavailable."""
+
+    def __init__(self, base_url: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self.base = base_url.rstrip("/")
+        self.notes: list[dict[str, Any]] = []
+        self._seen: set[str] = set()
+        self._note: dict[str, Any] | None = None
+        self._note_depth = 0
+        self._skip_depth = 0
+        self._capture: list[tuple[str, int]] = []
+        self._buf: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = dict(attrs)
+        classes = set((attr_map.get("class") or "").split())
+
+        if self._skip_depth > 0:
+            if tag == "div":
+                self._skip_depth += 1
+            return
+        if (
+            tag == "div"
+            and (attr_map.get("id") or "").strip() in _SKIP_ASTRONOTE_CONTAINERS
+        ):
+            self._skip_depth = 1
+            return
+
+        if tag == "div" and attr_map.get("note-id") and self._note is None:
+            an_id = (attr_map.get("note-id") or "").strip()
+            if an_id and _BARE_ASTRONOTE_ID_RE.match(an_id) and an_id not in self._seen:
+                self._seen.add(an_id)
+                self._note = {
+                    "astronote_id": an_id,
+                    "url": f"{self.base}/astronotes/astronote/{an_id}",
+                    "title": f"AstroNote {an_id}",
+                    "note_type": None,
+                    "authors": None,
+                    "abstract": None,
+                    "keywords": [],
+                    "related_tns_names": [],
+                    "released_at": None,
+                }
+                self._note_depth = 1
+            return
+
+        if self._note is None:
+            return
+
+        self._note_depth += 1
+        href = (attr_map.get("href") or "").strip()
+        if "note-link" in classes and href:
+            if href.startswith("/"):
+                self._note["url"] = f"{self.base}{href}"
+            elif href.startswith(("http://", "https://")):
+                self._note["url"] = href
+        if "link-object" in classes and href:
+            m = _TNS_OBJECT_HREF_RE.search(href)
+            if m and m.group(1) not in self._note["related_tns_names"]:
+                self._note["related_tns_names"].append(m.group(1))
+
+        for cls, field in (
+            ("note-title", "title"),
+            ("note-type-link", "note_type"),
+            ("note-coauthors", "authors"),
+            ("note-abstract", "abstract"),
+            ("note-lastmodified", "released_at"),
+            ("link-keyword", "keyword"),
+            ("object-tooltip-link", "object"),
+        ):
+            if cls in classes:
+                self._capture.append((field, self._note_depth))
+                self._buf = []
+                break
+
+    def handle_data(self, data: str) -> None:
+        if self._capture:
+            self._buf.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._skip_depth > 0:
+            if tag == "div":
+                self._skip_depth -= 1
+            return
+        if self._note is None:
+            return
+        if self._capture and self._capture[-1][1] == self._note_depth:
+            field, _ = self._capture.pop()
+            text = re.sub(r"\s+", " ", "".join(self._buf)).strip()
+            self._buf = []
+            if text:
+                if field == "keyword":
+                    if text not in self._note["keywords"]:
+                        self._note["keywords"].append(text)
+                elif field == "object":
+                    bare = _strip_tns_prefix(text)
+                    if bare and bare not in self._note["related_tns_names"]:
+                        self._note["related_tns_names"].append(bare)
+                elif field == "released_at":
+                    self._note["released_at"] = _parse_tns_timestamp(text)
+                else:
+                    self._note[field] = text
+        self._note_depth -= 1
+        if self._note_depth <= 0:
+            self.notes.append(self._note)
+            self._note = None
+            self._note_depth = 0
+            self._capture.clear()
+            self._buf.clear()
+
+
+def parse_tns_astronotes_index_html(
+    html_text: str,
+    *,
+    base_url: str = TNS_BASE_URL,
+) -> list[dict[str, Any]]:
+    """Parse public TNS AstroNote cards from the https://www.wis-tns.org/astronotes index."""
+    if not html_text:
+        return []
+    try:
+        from lxml import html as lxml_html
+    except ImportError:
+        parser = _TNSAstroNoteIndexFallbackParser(base_url)
+        parser.feed(html_text)
+        return parser.notes
+
+    try:
+        tree = lxml_html.fromstring(html_text)
+    except Exception:
+        return []
+
+    base = base_url.rstrip("/")
+    notes: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+
+    # The public TNS AstroNotes page also renders "Most Viewed" (#most-viewd)
+    # and "Recent Released Tools" (#tech-pub) sidebars using the same
+    # <div note-id="..."> markup. Prefer the main #notes-wrapper list when
+    # present, and skip sidebar containers otherwise.
+    main_containers = tree.xpath("//div[@id='notes-wrapper']")
+    if main_containers:
+        note_divs = main_containers[0].xpath(".//div[@note-id]")
+    else:
+        skip_pred = " or ".join(
+            f"@id='{cid}'" for cid in sorted(_SKIP_ASTRONOTE_CONTAINERS)
+        )
+        note_divs = tree.xpath(f"//div[@note-id and not(ancestor::div[{skip_pred}])]")
+
+    for div in note_divs:
+        an_id = (div.get("note-id") or "").strip()
+        if not an_id or not _BARE_ASTRONOTE_ID_RE.match(an_id) or an_id in seen_ids:
+            continue
+        seen_ids.add(an_id)
+
+        hrefs = div.xpath(".//a[contains(@class, 'note-link')]/@href")
+        href = (hrefs[0] if hrefs else "").strip()
+        if href.startswith("/"):
+            url = f"{base}{href}"
+        elif href.startswith(("http://", "https://")):
+            url = href
+        else:
+            url = f"{base}/astronotes/astronote/{an_id}"
+
+        title_nodes = div.xpath(".//*[contains(@class, 'note-title')]")
+        title = _clean_text(title_nodes[0]) if title_nodes else f"AstroNote {an_id}"
+        if not title:
+            title = f"AstroNote {an_id}"
+
+        type_nodes = div.xpath(".//*[contains(@class, 'note-type-link')]")
+        note_type = (_clean_text(type_nodes[0]) if type_nodes else "") or None
+
+        author_nodes = div.xpath(".//*[contains(@class, 'note-coauthors')]")
+        authors = (_clean_text(author_nodes[0]) if author_nodes else "") or None
+
+        abstract_nodes = div.xpath(".//*[contains(@class, 'note-abstract')]")
+        abstract = (_clean_text(abstract_nodes[0]) if abstract_nodes else "") or None
+
+        keywords: list[str] = []
+        for kw_node in div.xpath(".//*[contains(@class, 'link-keyword')]"):
+            kw = _clean_text(kw_node)
+            if kw and kw not in keywords:
+                keywords.append(kw)
+
+        related_tns_names: list[str] = []
+        for obj_node in div.xpath(".//*[contains(@class, 'object-tooltip-link')]"):
+            bare = _strip_tns_prefix(_clean_text(obj_node))
+            if bare and bare not in related_tns_names:
+                related_tns_names.append(bare)
+        for obj_href in div.xpath(".//a[contains(@class, 'link-object')]/@href"):
+            m = _TNS_OBJECT_HREF_RE.search(obj_href or "")
+            if m:
+                bare = m.group(1)
+                if bare not in related_tns_names:
+                    related_tns_names.append(bare)
+
+        ts_nodes = div.xpath(".//*[contains(@class, 'note-lastmodified')]")
+        released_at = (
+            _parse_tns_timestamp(_clean_text(ts_nodes[0])) if ts_nodes else None
+        )
+
+        notes.append(
+            {
+                "astronote_id": an_id,
+                "url": url,
+                "title": title,
+                "note_type": note_type,
+                "authors": authors,
+                "abstract": abstract,
+                "keywords": keywords,
+                "related_tns_names": related_tns_names,
+                "released_at": released_at,
+            }
+        )
+
+    return notes
+
+
+def _tns_retry_after(resp: requests.Response) -> int | None:
+    """Seconds to wait when TNS has no request left for us, else None."""
+    remaining = resp.headers.get("x-rate-limit-remaining")
+    if resp.status_code != 429 and remaining != "0":
+        return None
+    reset = resp.headers.get("x-rate-limit-reset") or resp.headers.get("retry-after")
+    try:
+        return max(1, int(float(reset)))
+    except (TypeError, ValueError):
+        return 60
+
+
+def fetch_recent_tns_astronotes(
+    *,
+    base_url: str = TNS_BASE_URL,
+    timeout: float = 15.0,
+) -> tuple[list[dict[str, Any]], int | None]:
+    """Fetch the public TNS AstroNotes index in a single polite GET request.
+
+    Returns ``(notes, retry_after_seconds)``. ``retry_after_seconds`` is set when
+    TNS returns HTTP 429 or reports zero remaining rate-limit budget.
+    """
+    url = f"{base_url.rstrip('/')}/astronotes"
+    resp = requests.get(
+        url,
+        headers={
+            "User-Agent": "SkyPortal-TNS-AstroNotes/1.0 (+https://skyportal.io)",
+            "Accept": "text/html,application/xhtml+xml",
+        },
+        timeout=timeout,
+    )
+
+    retry_after = _tns_retry_after(resp)
+    if resp.status_code == 429:
+        return [], retry_after
+    resp.raise_for_status()
+
+    return parse_tns_astronotes_index_html(resp.text, base_url=base_url), retry_after
+
+
+_HTML_VOID_TAGS = frozenset(
+    {
+        "area",
+        "base",
+        "br",
+        "col",
+        "embed",
+        "hr",
+        "img",
+        "input",
+        "link",
+        "meta",
+        "param",
+        "source",
+        "track",
+        "wbr",
+    }
+)
+
+
+def _is_truncated_snippet(text: str | None) -> bool:
+    if not text:
+        return False
+    stripped = text.rstrip()
+    return stripped.endswith(("…", "..."))
+
+
+class _TNSAstroNoteDetailFallbackParser(HTMLParser):
+    """Stdlib HTMLParser fallback for individual TNS AstroNote detail pages."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.abstract: str | None = None
+        self.authors: str | None = None
+        self._field: str | None = None
+        self._depth = 0
+        self._skip_title_depth = 0
+        self._buf: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = dict(attrs)
+        classes = set((attr_map.get("class") or "").split())
+
+        if self._field is None:
+            if "note-abstract" in classes:
+                self._field = "abstract"
+                self._depth = 1
+                self._buf = []
+            elif "note-coauthors" in classes:
+                self._field = "authors"
+                self._depth = 1
+                self._buf = []
+            return
+
+        if tag in _HTML_VOID_TAGS:
+            if tag == "br" and self._skip_title_depth == 0:
+                self._buf.append(" ")
+            return
+
+        self._depth += 1
+        if self._skip_title_depth > 0:
+            self._skip_title_depth += 1
+        elif "note-top-title" in classes:
+            self._skip_title_depth = 1
+
+    def handle_data(self, data: str) -> None:
+        if self._field is not None and self._skip_title_depth == 0:
+            self._buf.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._field is None:
+            return
+        if self._skip_title_depth > 0:
+            self._skip_title_depth -= 1
+        self._depth -= 1
+        if self._depth <= 0:
+            text = re.sub(r"\s+", " ", "".join(self._buf)).strip()
+            if text:
+                if self._field == "abstract" and not self.abstract:
+                    self.abstract = re.sub(r"^Abstract\s*:\s*", "", text) or None
+                elif self._field == "authors" and not self.authors:
+                    self.authors = re.sub(r"^Authors?\s*:\s*", "", text) or None
+            self._field = None
+            self._depth = 0
+            self._skip_title_depth = 0
+            self._buf = []
+
+
+def parse_tns_astronote_detail_html(html_text: str) -> dict[str, str | None]:
+    """Extract the full abstract and author list from a TNS AstroNote detail page."""
+    if not html_text:
+        return {"abstract": None, "authors": None}
+    try:
+        from lxml import html as lxml_html
+    except ImportError:
+        parser = _TNSAstroNoteDetailFallbackParser()
+        parser.feed(html_text)
+        return {"abstract": parser.abstract, "authors": parser.authors}
+
+    try:
+        tree = lxml_html.fromstring(html_text)
+    except Exception:
+        return {"abstract": None, "authors": None}
+
+    def _extract_without_label(xpath: str, prefix_re: str) -> str | None:
+        nodes = tree.xpath(xpath)
+        if not nodes:
+            return None
+        text = _clean_text(nodes[0])
+        text = re.sub(prefix_re, "", text).strip()
+        return text or None
+
+    abstract = _extract_without_label(
+        "//*[contains(@class, 'note-abstract')]//*[contains(@class, 'abstract-wraapper') or contains(@class, 'abstract-wrapper')]",
+        r"^Abstract\s*:\s*",
+    ) or _extract_without_label(
+        "//*[contains(@class, 'note-abstract')]",
+        r"^Abstract\s*:\s*",
+    )
+    authors = _extract_without_label(
+        "//*[contains(@class, 'note-coauthors')]",
+        r"^Authors?\s*:\s*",
+    )
+    return {"abstract": abstract, "authors": authors}
+
+
+def fetch_tns_astronote_detail(
+    url: str,
+    *,
+    timeout: float = 15.0,
+) -> tuple[dict[str, str | None], int | None]:
+    """Fetch a single TNS AstroNote detail page for its full abstract and authors."""
+    resp = requests.get(
+        url,
+        headers={
+            "User-Agent": "SkyPortal-TNS-AstroNotes/1.0 (+https://skyportal.io)",
+            "Accept": "text/html,application/xhtml+xml",
+        },
+        timeout=timeout,
+    )
+    retry_after = _tns_retry_after(resp)
+    if resp.status_code == 429:
+        return {"abstract": None, "authors": None}, retry_after
+    resp.raise_for_status()
+
+    return parse_tns_astronote_detail_html(resp.text), retry_after
+
+
+def upsert_tns_astronotes(notes: list[dict[str, Any]], session: Any) -> int:
+    """Upsert parsed TNS AstroNote dicts into ``tns_astronotes``.
+
+    Returns the number of notes upserted. Preserves previously fetched full
+    abstracts/authors when a subsequent index poll only carries truncated
+    (``…``) snippets.
+    """
+    import sqlalchemy as sa
+    from sqlalchemy.dialects.postgresql import insert
+
+    from ..models import TNSAstroNote
+
+    if not notes:
+        return 0
+
+    now = datetime.now(UTC).replace(tzinfo=None)
+    rows = [
+        {
+            "astronote_id": note["astronote_id"],
+            "url": note["url"],
+            "title": note["title"],
+            "note_type": note.get("note_type"),
+            "authors": note.get("authors"),
+            "abstract": note.get("abstract"),
+            "keywords": list(note.get("keywords") or []),
+            "related_tns_names": list(note.get("related_tns_names") or []),
+            "released_at": note.get("released_at"),
+            "created_at": note.get("released_at") or now,
+            "modified": now,
+        }
+        for note in notes
+        if note.get("astronote_id") and note.get("url") and note.get("title")
+    ]
+    if not rows:
+        return 0
+
+    stmt = insert(TNSAstroNote).values(rows)
+
+    def _keep_fuller(col, incoming):
+        return sa.case(
+            (
+                sa.and_(
+                    col.isnot(None),
+                    sa.or_(
+                        incoming.is_(None),
+                        sa.and_(
+                            sa.func.length(col) > sa.func.length(incoming),
+                            sa.or_(
+                                incoming.like("%…"),
+                                incoming.like("%..."),
+                            ),
+                        ),
+                    ),
+                ),
+                col,
+            ),
+            else_=incoming,
+        )
+
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["astronote_id"],
+        set_={
+            "url": stmt.excluded.url,
+            "title": stmt.excluded.title,
+            "note_type": stmt.excluded.note_type,
+            "authors": _keep_fuller(TNSAstroNote.authors, stmt.excluded.authors),
+            "abstract": _keep_fuller(TNSAstroNote.abstract, stmt.excluded.abstract),
+            "keywords": stmt.excluded.keywords,
+            "related_tns_names": stmt.excluded.related_tns_names,
+            "released_at": stmt.excluded.released_at,
+            "modified": now,
+        },
+    )
+    session.execute(stmt)
+    session.commit()
+    return len(rows)
+
+
+def astronote_payload(
+    note: Any,
+    matched_objs: list[dict[str, Any]] | None = None,
+    *,
+    max_abstract_len: int | None = 4000,
+) -> dict[str, Any]:
+    """Serialize a ``TNSAstroNote`` row with its cross-linked SkyPortal objects."""
+    abstract = getattr(note, "abstract", None)
+    if abstract:
+        clean = " ".join(abstract.split())
+        abstract = (
+            clean[: max_abstract_len - 3] + "..."
+            if max_abstract_len and len(clean) > max_abstract_len
+            else clean
+        )
+    return {
+        "astronote_id": note.astronote_id,
+        "url": note.url,
+        "title": note.title,
+        "note_type": note.note_type,
+        "authors": note.authors,
+        "abstract": abstract,
+        "keywords": list(note.keywords or []),
+        "related_tns_names": list(note.related_tns_names or []),
+        "released_at": note.released_at or note.created_at,
+        "matched_objs": list(matched_objs or []),
+    }
+
+
+async def match_astronote_objs(
+    session: Any,
+    viewer: Any,
+    notes: list[Any],
+    scoped_group_ids: list[int] | None = None,
+) -> dict[str, list[dict[str, Any]]]:
+    """Cross-link AstroNote ``related_tns_names`` against accessible ``Obj.tns_name`` rows."""
+    import sqlalchemy as sa
+
+    from ..models import Obj, Source
+
+    if not notes:
+        return {}
+    raw_names = [
+        name for note in notes for name in (note.related_tns_names or ()) if name
+    ]
+    variants = expand_tns_name_variants(raw_names)
+    if not variants:
+        return {}
+    stmt = Obj.select(viewer, columns=[Obj.id, Obj.tns_name]).where(
+        Obj.tns_name.in_(variants)
+    )
+    if scoped_group_ids is not None:
+        stmt = stmt.where(
+            Obj.id.in_(
+                sa.select(Source.obj_id).where(
+                    Source.group_id.in_(scoped_group_ids),
+                    Source.active.is_(True),
+                )
+            )
+        )
+    rows = (await session.execute(stmt)).all()
+    by_bare: dict[str, dict[str, Any]] = {}
+    for obj_id, tns_name in rows:
+        bare = _strip_tns_prefix(tns_name).lower()
+        if bare and bare not in by_bare:
+            by_bare[bare] = {"obj_id": obj_id, "tns_name": tns_name}
+
+    matched: dict[str, list[dict[str, Any]]] = {}
+    for note in notes:
+        seen_objs: set[str] = set()
+        hits: list[dict[str, Any]] = []
+        for raw in note.related_tns_names or ():
+            hit = by_bare.get(_strip_tns_prefix(raw).lower())
+            if hit and hit["obj_id"] not in seen_objs:
+                seen_objs.add(hit["obj_id"])
+                hits.append(hit)
+        if hits:
+            matched[note.astronote_id] = hits
+    return matched
 
 
 def infer_astronote_archetype(facts: dict[str, Any], requested: str = "auto") -> str:

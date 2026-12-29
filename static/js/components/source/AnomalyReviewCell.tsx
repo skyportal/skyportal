@@ -1,13 +1,16 @@
 import MenuItem from "@mui/material/MenuItem";
 import Select from "@mui/material/Select";
 
-import { useAddAnnotationMutation } from "../../ducks/source";
-import { sourcesApi, type PriorityMetric } from "../../ducks/sources";
-import { useAppDispatch } from "../../types/hooks";
+import {
+  useGetAnomalyQueuesQuery,
+  useReviewAnomalyMutation,
+  type AnomalyVerdict,
+} from "../../ducks/anomalyQueues";
+import type { PriorityMetric } from "../../ducks/sources";
 
 export const ANOMALY_METRIC_ORIGIN = "skyportal-anomaly-review";
 
-const verdicts = [
+const verdicts: { value: AnomalyVerdict; label: string }[] = [
   { value: "interesting", label: "Interesting" },
   { value: "routine", label: "Routine" },
   { value: "skip", label: "Skip" },
@@ -25,36 +28,34 @@ interface Props {
 }
 
 const AnomalyReviewCell = ({ source, metric, canReview, tabIndex }: Props) => {
-  const dispatch = useAppDispatch();
-  const [addAnnotation, { isLoading }] = useAddAnnotationMutation();
-  const group = metric.groups?.[0];
+  const [reviewAnomaly, { isLoading }] = useReviewAnomalyMutation();
+  const groupId = metric.groups?.[0]?.id;
+  const { data: queues } = useGetAnomalyQueuesQuery(groupId as number, {
+    skip: groupId == null,
+  });
+  const queue = queues?.find((item) => item.metric_id === metric.id);
   const origin = `${metric.origin}:${metric.name}`;
   const review = source.annotations?.find((item) => item.origin === origin);
   const verdict = verdicts.find((item) => item.value === review?.data?.verdict);
 
-  if (verdict) return verdict.label;
-  if (!group || !canReview || !source.priority_score) return null;
-
-  const submitReview = async (value: string) => {
-    try {
-      await addAnnotation({
-        sourceID: source.id,
-        formData: { origin, group_ids: [group.id], data: { verdict: value } },
-      }).unwrap();
-    } catch {
-      // The base query displays the error, including a concurrent review.
-    }
-    dispatch(sourcesApi.util.invalidateTags(["Sources"]));
-  };
+  if (!queue || !canReview) return verdict?.label ?? null;
+  if (!verdict && !source.priority_score) return null;
 
   return (
     <Select
       size="small"
       displayEmpty
-      value=""
+      value={verdict?.value ?? ""}
       disabled={isLoading}
       inputProps={{ "aria-label": `Review ${source.id}`, tabIndex }}
-      onChange={(event) => void submitReview(event.target.value)}
+      onChange={(event) =>
+        void reviewAnomaly({
+          groupId: queue.group_id,
+          queueId: queue.id,
+          objId: source.id,
+          verdict: event.target.value as AnomalyVerdict,
+        })
+      }
     >
       <MenuItem value="" disabled>
         Review

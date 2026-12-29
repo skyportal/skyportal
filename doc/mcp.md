@@ -217,6 +217,9 @@ The user chooses whether to apply the proposed save in chat. The save uses the
 existing group endpoint and verifies active membership on the source.
 `get_groups` finds groups by name, joined or not, with their description,
 admins and streams.
+`get_permissions` returns the caller's roles, direct ACLs, effective permissions,
+token permissions, and this instance's roles and ACLs (without exposing token
+secrets).
 
 To measure flux at a position, find the source or create it with **Add a
 Source** on the **Sources** page. Submit the request under **Forced Photometry**

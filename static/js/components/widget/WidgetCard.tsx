@@ -16,15 +16,19 @@ export const TeamBadge = () => {
   return (
     <Box
       component="span"
-      sx={{
-        px: 0.75,
-        py: 0.125,
-        borderRadius: 1,
-        fontSize: "0.7rem",
-        fontWeight: 600,
-        whiteSpace: "nowrap",
-        color: "#fff",
-        bgcolor: "primary.main",
+      sx={(theme) => {
+        const teamColor =
+          activeTeam.primary_color || theme.palette.primary.main;
+        return {
+          px: 0.75,
+          py: 0.125,
+          borderRadius: 1,
+          fontSize: "0.7rem",
+          fontWeight: 600,
+          whiteSpace: "nowrap",
+          color: theme.palette.getContrastText(teamColor),
+          bgcolor: teamColor,
+        };
       }}
     >
       {activeTeam.name}

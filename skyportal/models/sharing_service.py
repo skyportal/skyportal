@@ -105,8 +105,8 @@ class SharingService(Base):
     # Fields specific to TNS
     tns_bot_name = sa.Column(sa.String, doc="Name of the TNS bot.", nullable=True)
     tns_bot_id = sa.Column(sa.Integer, doc="ID of the TNS bot.", nullable=True)
-    tns_source_group_id = sa.Column(
-        sa.Integer, doc="Source group ID of the TNS bot.", nullable=True
+    tns_reporting_group_id = sa.Column(
+        sa.Integer, doc="Reporting group ID of the TNS bot.", nullable=True
     )
     _tns_altdata = sa.Column(
         StringEncryptedType(JSONType, cfg["app.secret_key"], AesEngine, "pkcs5")
@@ -414,6 +414,16 @@ class SharingServiceSubmission(Base):
 
     mpc_payload = deferred(
         sa.Column(psql.JSONB, doc="ADES payload submitted to the MPC.")
+    )
+
+    mpc_identification_status = sa.Column(
+        sa.String,
+        nullable=True,
+        doc="Outcome of linking the track's nights once the MPC put them in its ITF.",
+    )
+
+    mpc_identification = deferred(
+        sa.Column(psql.JSONB, doc="Identification sent to the MPC, with its response.")
     )
 
     publish_to_hermes = sa.Column(

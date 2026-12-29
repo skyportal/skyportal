@@ -71,6 +71,9 @@ notifications:
 
 testing: true
 
+tns_astronotes:
+  enabled: False
+
 services:
   paths:
     - ./baselayer/services
@@ -79,6 +82,7 @@ services:
     - external_logging
     - cron
     - spectral_cube_analysis_service
+    - tns_astronotes
     - tns_retrieval_queue
     - jpl_sbident_queue
     - sharing_service_submission_queue

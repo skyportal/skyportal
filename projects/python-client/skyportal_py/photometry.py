@@ -313,7 +313,9 @@ def fetch_photometry_origins(client: httpx.Client) -> list[str]:
     return list(unwrap(client.get("/api/photometry/origins")))
 
 
-def bulk_delete_photometry(client: httpx.Client, upload_id: str) -> str:
+def bulk_delete_photometry(
+    client: httpx.Client, upload_id: str, *, obj_id: str | None = None
+) -> str:
     """Delete every photometry point from a bulk upload.
 
     Parameters
@@ -323,8 +325,14 @@ def bulk_delete_photometry(client: httpx.Client, upload_id: str) -> str:
     upload_id : str
         The upload ID returned when the photometry was uploaded in bulk.
         Requires the ``Delete bulk photometry`` permission.
+    obj_id : str, optional
+        Only delete the points of this object. Much faster on servers with
+        a lot of photometry.
     """
-    return str(unwrap(client.delete(f"/api/photometry/bulk_delete/{upload_id}")))
+    params = {} if obj_id is None else {"obj_id": obj_id}
+    return str(
+        unwrap(client.delete(f"/api/photometry/bulk_delete/{upload_id}", params=params))
+    )
 
 
 def post_photometry_validation(  # noqa: PLR0913 -- mirrors the endpoint's request body

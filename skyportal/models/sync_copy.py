@@ -6,11 +6,18 @@ from sqlalchemy.ext.declarative import declared_attr
 # Marker format:  <sender_url>|<author_username>|<kind>|<local_id>
 #   - sender_url: sender's canonical base URL (normalize_peer_url(get_app_base_url()))
 #   - author:     sender's author username, no '|' allowed
-#   - kind:       'comment', 'classification', 'filter', 'source', 'photometry'
+#   - kind:       one of MARKER_KINDS
 #   - local_id:   integer PK of the record on the sender
 # Example:        http://localhost:5200|alice|comment|5012
 # URL identifies the sender; the UI resolves it to PeerInstance.name at display time.
-MARKER_KINDS = ("comment", "classification", "filter", "source", "photometry")
+MARKER_KINDS = (
+    "comment",
+    "classification",
+    "filter",
+    "source",
+    "photometry",
+    "spectrum",
+)
 MARKER_SEP = "|"
 
 

@@ -10,7 +10,7 @@ import * as defaultObservationPlansActions from "./ducks/default_observation_pla
 import * as defaultSurveyEfficienciesActions from "./ducks/default_survey_efficiencies";
 import * as newsFeedActions from "./ducks/newsFeed";
 import * as topSourcesActions from "./ducks/topSources";
-import * as topSaversActions from "./ducks/topSavers";
+import * as topContributorsActions from "./ducks/topContributors";
 import * as recentSourcesActions from "./ducks/recentSources";
 import * as mmadetectorActions from "./ducks/mmadetector";
 import * as instrumentsActions from "./ducks/instruments";
@@ -70,7 +70,7 @@ export default function hydrate() {
       ),
     );
     dispatch(
-      topSaversActions.topSaversApi.endpoints.getTopSavers.initiate(
+      topContributorsActions.topContributorsApi.endpoints.getTopContributors.initiate(
         undefined,
         refetch,
       ),

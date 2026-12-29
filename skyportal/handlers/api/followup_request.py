@@ -92,6 +92,13 @@ from ...models.schema import AssignmentSchema, FollowupRequestPost
 from ...utils.naive_datetime import utcnow_naive
 from ...utils.offset import get_formatted_standards_list
 from ...utils.parse import get_page_and_n_per_page, str_to_bool
+from ...utils.request_status import (
+    seconds_between,
+    status_category,
+    status_category_clause,
+    status_clause,
+    status_reason_clause,
+)
 from ..base import BaseHandler, format_doc
 
 log = make_log("api/followup_request")
@@ -523,6 +530,28 @@ def compare_dicts(a, b, ignore_keys=()):
     return True
 
 
+def check_validity_ranges(allocation, start_date=None, end_date=None):
+    ranges = allocation.validity_ranges
+    if not isinstance(ranges, list) or not ranges:
+        return
+    start = arrow.get(start_date) if start_date else arrow.utcnow()
+    for range in ranges:
+        if not range.get("start_date") or not range.get("end_date"):
+            raise ValueError(
+                "Validity ranges must have both start_date and end_date defined."
+            )
+        if arrow.get(range["start_date"]) <= start <= arrow.get(range["end_date"]) and (
+            end_date is None
+            or arrow.get(range["start_date"])
+            <= arrow.get(end_date)
+            <= arrow.get(range["end_date"])
+        ):
+            return
+    raise ValueError(
+        f"{'Provided dates are' if start_date else 'Current date is'} outside allowed validity ranges."
+    )
+
+
 async def post_followup_request_async(
     data, constraints, session, refresh_source=True, refresh_requests=False
 ):
@@ -721,32 +750,11 @@ async def post_followup_request_async(
     if allocation is None:
         raise ValueError(f"Could not find allocation with ID {data['allocation_id']}.")
 
-    # If validity ranges are defined, ensure that the request dates are within one of the ranges
-    ranges = allocation.validity_ranges
-    if isinstance(ranges, list) and ranges:
-        start_date, end_date = (
-            data["payload"].get("start_date"),
-            data["payload"].get("end_date"),
-        )
-        start = arrow.get(start_date) if start_date else arrow.utcnow()
-        for range in ranges:
-            if not range.get("start_date") or not range.get("end_date"):
-                raise ValueError(
-                    "Validity ranges must have both start_date and end_date defined."
-                )
-            if arrow.get(range["start_date"]) <= start <= arrow.get(
-                range["end_date"]
-            ) and (
-                end_date is None
-                or arrow.get(range["start_date"])
-                <= arrow.get(end_date)
-                <= arrow.get(range["end_date"])
-            ):
-                break
-        else:
-            raise ValueError(
-                f"{'Provided dates are' if start_date else 'Current date is'} outside allowed validity ranges."
-            )
+    check_validity_ranges(
+        allocation,
+        data["payload"].get("start_date"),
+        data["payload"].get("end_date"),
+    )
 
     instrument = allocation.instrument
     if instrument is None:
@@ -1160,45 +1168,19 @@ def post_default_followup_requests(obj_id, default_followup_request_ids, user_id
     )
 
 
-def followup_status_category(status):
-    lowered = (status or "").lower()
-    return next(
-        (
-            category
-            for category, words in FOLLOWUP_STATUS_CATEGORIES.items()
-            if any(word in lowered for word in words)
-        ),
-        "other",
+def followup_status_category_clause(category):
+    return status_category_clause(
+        FollowupRequest.status, category, FOLLOWUP_STATUS_CATEGORIES
     )
 
 
-def followup_status_category_clause(category):
-    """SQL clause for the statuses followup_status_category puts in category."""
-
-    def contains_any(words):
-        return sa.or_(*[FollowupRequest.status.icontains(word) for word in words])
-
-    earlier = []
-    for name, words in FOLLOWUP_STATUS_CATEGORIES.items():
-        if name == category:
-            return sa.and_(contains_any(words), *earlier)
-        earlier.append(~contains_any(words))
-    return sa.and_(*earlier)
-
-
-def followup_status_reason_clause(reason):
-    """SQL clause for statuses grouped under reason: the text before ": "."""
-    escaped = re.escape(reason.strip())
-    return FollowupRequest.status.regexp_match(rf"^\s*{escaped}(\s*$|:\s)")
-
-
-async def withdraw_classified_requests(classification_ids, user_id):
+async def withdraw_classified_requests(classification_ids):
     """Withdraw the follow-up requests and the observing run assignments that
     were only waiting for these classifications.
 
-    One stays in place when its requester cannot see the classification, when
-    its instrument already took a spectrum of the source, or when the facility
-    cannot withdraw it.
+    One stays in place when it was edited since the classification, when its
+    requester cannot see the classification, when its instrument already took a
+    spectrum of the source, or when the facility cannot withdraw it.
     """
     withdrawable = {}
     async with baselayer_models.async_plain_session_factory() as session:
@@ -1238,7 +1220,7 @@ async def withdraw_classified_requests(classification_ids, user_id):
                     .where(
                         model.obj_id == classification.obj_id,
                         model.purpose == "classification",
-                        model.created_at < classification.created_at,
+                        model.modified < classification.created_at,
                         is_open,
                         ~sa.exists().where(
                             Spectrum.obj_id == model.obj_id,
@@ -1287,7 +1269,7 @@ async def withdraw_classified_requests(classification_ids, user_id):
                     api = item.instrument.api_class
                     if not api.implements()["delete"]:
                         continue
-                    item.last_modified_by_id = user_id
+                    item.last_modified_by_id = classification.author_id
                     await session.flush()
                     await api.delete(item, session)
                     await session.commit()
@@ -1509,15 +1491,16 @@ class FollowupRequestHandler(BaseHandler):
                 )
 
             if status:
-                status = status.strip()
                 followup_requests = followup_requests.where(
-                    followup_status_category_clause(status)
-                    if status in FOLLOWUP_STATUS_CATEGORIES or status == "other"
-                    else FollowupRequest.status.icontains(status)
+                    status_clause(
+                        FollowupRequest.status,
+                        status.strip(),
+                        FOLLOWUP_STATUS_CATEGORIES,
+                    )
                 )
             if query.statusReason:
                 followup_requests = followup_requests.where(
-                    followup_status_reason_clause(query.statusReason)
+                    status_reason_clause(FollowupRequest.status, query.statusReason)
                 )
             if query.purpose:
                 followup_requests = followup_requests.where(
@@ -1538,20 +1521,34 @@ class FollowupRequestHandler(BaseHandler):
                     )
                 )
 
+            duration = sa.case(
+                (
+                    followup_status_category_clause("complete"),
+                    seconds_between(
+                        FollowupRequest.created_at, FollowupRequest.modified
+                    ),
+                ),
+            ).label("duration")
+
             if query.statusCounts:
-                matched = followup_requests.subquery()
+                matched = followup_requests.add_columns(duration).subquery()
                 rows = await session.execute(
-                    sa.select(matched.c.status, func.count()).group_by(matched.c.status)
+                    sa.select(
+                        matched.c.status, func.count(), func.max(matched.c.duration)
+                    ).group_by(matched.c.status)
                 )
                 return self.success(
                     data={
                         "statusCounts": [
                             {
                                 "status": request_status,
-                                "category": followup_status_category(request_status),
+                                "category": status_category(
+                                    request_status, FOLLOWUP_STATUS_CATEGORIES
+                                ),
                                 "count": count,
+                                "slowest": slowest,
                             }
-                            for request_status, count in rows
+                            for request_status, count, slowest in rows
                         ]
                     }
                 )
@@ -1607,17 +1604,26 @@ class FollowupRequestHandler(BaseHandler):
                     followup_requests = followup_requests.order_by(
                         FollowupRequest.obj_id.desc()
                     )
+            elif sortBy == "duration":
+                followup_requests = followup_requests.order_by(
+                    (
+                        duration.asc() if sortOrder == "asc" else duration.desc()
+                    ).nulls_last()
+                )
+            followup_requests = followup_requests.add_columns(duration)
             if n_per_page is not None:
                 followup_requests = (
                     followup_requests.distinct()
                     .limit(n_per_page)
                     .offset((page_number - 1) * n_per_page)
                 )
-            result = await session.scalars(followup_requests)
-            followup_requests = result.unique().all()
+            result = await session.execute(followup_requests)
 
             info = {
-                "followup_requests": [req.to_dict() for req in followup_requests],
+                "followup_requests": [
+                    {**req.to_dict(), "duration": seconds}
+                    for req, seconds in result.unique().all()
+                ],
                 "totalMatches": int(total_matches),
                 "pageNumber": page_number,
                 "numPerPage": n_per_page,
@@ -1747,6 +1753,14 @@ class FollowupRequestHandler(BaseHandler):
             return self.error("Request id must be an int.")
 
         async with self.AsyncSession() as session:
+            # Held until commit, so two overlapping edits can't both reach the facility.
+            lock_acquired = await session.scalar(
+                sa.select(
+                    func.pg_try_advisory_xact_lock(
+                        func.hashtextextended(f"followup_request:{request_id}", 0)
+                    )
+                )
+            )
             followup_request = await session.scalar(
                 FollowupRequest.select(session.user_or_token, mode="update")
                 .where(FollowupRequest.id == request_id)
@@ -1794,6 +1808,12 @@ class FollowupRequestHandler(BaseHandler):
                             payload={"request_id": followup_request.id},
                         )
             else:
+                if not lock_acquired:
+                    return self.error(
+                        "This request is already being submitted or updated,"
+                        " please wait for it to finish."
+                    )
+
                 try:
                     data = FollowupRequestPost.load(data)
                 except ValidationError as e:

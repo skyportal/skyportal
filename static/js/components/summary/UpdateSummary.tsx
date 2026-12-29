@@ -82,7 +82,7 @@ const SummaryHistoryList = ({ items, objId }: SummaryHistoryListProps) => {
                 <Box
                   component={Link}
                   to={`/source/${objId}/analysis/${item.analysis_id}`}
-                  sx={{ ml: 0.5, color: "primary.main" }}
+                  sx={{ ml: 0.5 }}
                 >
                   analysis
                 </Box>

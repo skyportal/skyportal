@@ -490,13 +490,20 @@ class InstrumentHandler(BaseHandler):
                         .cte("localization_tiles")
                         .prefix_with("MATERIALIZED")
                     )
+                    overlapping_fields = (
+                        sa.select(InstrumentFieldTile.instrument_field_id)
+                        .where(
+                            InstrumentFieldTile.instrument_id == instrument.id,
+                            InstrumentFieldTile.healpix.overlaps(
+                                localization_tiles.c.healpix
+                            ),
+                        )
+                        .distinct()
+                        .cte("overlapping_fields")
+                        .prefix_with("MATERIALIZED")
+                    )
                     overlapping_field_ids = sa.select(
-                        InstrumentFieldTile.instrument_field_id
-                    ).where(
-                        InstrumentFieldTile.instrument_id == instrument.id,
-                        InstrumentFieldTile.healpix.overlaps(
-                            localization_tiles.c.healpix
-                        ),
+                        overlapping_fields.c.instrument_field_id
                     )
 
                     if query.includeGeoJSON or query.includeGeoJSONSummary:

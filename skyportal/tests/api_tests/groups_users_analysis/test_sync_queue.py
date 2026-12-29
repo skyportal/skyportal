@@ -2,9 +2,10 @@ import uuid
 
 import sqlalchemy as sa
 
+from baselayer.app.models import init_db
 from skyportal import models
 from skyportal.model_util import create_token
-from skyportal.tests import api
+from skyportal.tests import api, cfg
 from skyportal.tests.api_tests.groups_users_analysis.test_sync_copy_marker import (
     _marker_for_bot,
 )
@@ -299,6 +300,54 @@ def test_comment_on_unsaved_source_does_not_enqueue(
         _cleanup(peer_id, bot_id)
 
 
+def test_public_comment_enqueues_only_when_source_is_saved_in_linked_group(
+    super_admin_token,
+    public_source,
+    public_group,
+    public_group2,
+):
+    """A public comment reaches a linked group only while it has the source saved."""
+    peer_id = _plug_self(super_admin_token)
+    outgoing_id, _, bot_id = _propose_and_accept(
+        super_admin_token,
+        peer_id,
+        public_group.id,
+        public_group2.id,
+        data_types=["comments"],
+    )
+
+    def post_public_comment():
+        status, data = api(
+            "POST",
+            f"sources/{public_source.id}/comments",
+            data={"text": f"public {uuid.uuid4().hex[:6]}"},
+            token=super_admin_token,
+        )
+        assert status == 200, data
+        return data["data"]["comment_id"]
+
+    def set_saved(active):
+        models.DBSession().execute(
+            sa.update(models.Source)
+            .where(
+                models.Source.obj_id == public_source.id,
+                models.Source.group_id == public_group.id,
+            )
+            .values(active=active)
+        )
+        models.DBSession().commit()
+
+    try:
+        saved_comment_id = post_public_comment()
+        set_saved(False)
+        post_public_comment()
+        rows = _queue_rows_for_link(outgoing_id)
+        assert [row.local_id for row in rows] == [saved_comment_id]
+    finally:
+        set_saved(True)
+        _cleanup(peer_id, bot_id)
+
+
 def test_marked_source_post_reply_includes_active(
     super_admin_token,
     super_admin_user,
@@ -443,15 +492,17 @@ def test_partial_unique_rejects_flip_when_newer_pending_exists(
         _cleanup(peer_id, bot_id)
 
 
-def _two_links_same_peer(super_admin_token, peer_id, s1, s2, p1, p2):
+def _two_links_same_peer(
+    super_admin_token, peer_id, s1, s2, p1, p2, data_types=("comments",)
+):
     # Both links before the rewrite: the propose handler calls the peer's URL
     # over HTTP, so the sentinel (unresolvable) must only land after the second
     # accept. One peer, two links, URL rewrite once.
     out1, _, bot1 = _propose_and_accept(
-        super_admin_token, peer_id, s1, p1, data_types=["comments"]
+        super_admin_token, peer_id, s1, p1, data_types=list(data_types)
     )
     out2, _, bot2 = _propose_and_accept(
-        super_admin_token, peer_id, s2, p2, data_types=["comments"]
+        super_admin_token, peer_id, s2, p2, data_types=list(data_types)
     )
     models.DBSession().execute(
         sa.update(models.PeerInstance)
@@ -521,8 +572,7 @@ def test_two_links_same_peer_both_deliveries_land_on_one_copy(
         comment = models.DBSession().get(models.Comment, copy_id)
         group_ids = {g.id for g in comment.groups}
         assert group_ids == {partner_a.id, partner_b.id}
-        # Text comes from the original author bot only.
-        assert comment.text == "first"
+        assert comment.text == "second"
     finally:
         _cleanup(peer_id, bot1)
         _cleanup(peer_id, bot2)
@@ -644,62 +694,753 @@ def test_marker_post_body_group_ids_must_equal_bot_link_group(
         GroupFactory.teardown(partner_other.id)
 
 
-def test_non_owner_bot_cannot_change_copy_text(
+def test_copy_is_deleted_once_every_link_removed_it(
     super_admin_token,
-    super_admin_user,
     public_source,
     public_group,
     public_group2,
     public_stream,
+    lris,
 ):
-    """A second link's bot delivering the same marker may only append its own
-    link group. Any text it sends is ignored (owner-only content updates)."""
     peer_id = _plug_self(super_admin_token)
     partner_a = GroupFactory(streams=[public_stream])
     partner_b = GroupFactory(streams=[public_stream])
-    out1, out2, bot1, bot2 = _two_links_same_peer(
+    _, _, bot1, bot2 = _two_links_same_peer(
         super_admin_token,
         peer_id,
         public_group.id,
         public_group2.id,
         partner_a.id,
         partner_b.id,
+        data_types=("comments", "spectra"),
     )
+    tok1, tok2 = _bot_token(bot1), _bot_token(bot2)
+    spectrum = {
+        "obj_id": str(public_source.id),
+        "observed_at": "2020-02-06T00:00:00",
+        "instrument_id": lris.id,
+        "wavelengths": [664, 665, 666],
+        "fluxes": [234.2, 232.1, 235.3],
+        "errors": [1, 1, 1],
+        "altdata": {"quality": "limited"},
+        "external_reducer": "Ada Lovelace",
+        "sync_marker": _marker_for_bot(bot1, "spectrum", 77777),
+    }
+    edited_spectrum = {
+        "obj_id": spectrum["obj_id"],
+        "observed_at": spectrum["observed_at"],
+        "instrument_id": lris.id,
+        "wavelengths": [700, 701],
+        "fluxes": [1.5, 2.5],
+        "external_pi": "Grace Hopper",
+        "sync_marker": _marker_for_bot(bot1, "spectrum", 77777, author="renamed"),
+    }
+    comment_marker = _marker_for_bot(bot1, "comment", 77777)
 
     try:
-        tok1 = _bot_token(bot1)
-        marker = _marker_for_bot(bot1, "comment", 77777)
+        copy_ids = {}
+        for kind, path, id_key, first, edited in (
+            ("spectrum", "spectrum", "id", spectrum, edited_spectrum),
+            (
+                "comment",
+                f"sources/{public_source.id}/comments",
+                "comment_id",
+                {"text": "first", "sync_marker": comment_marker},
+                {"text": "edited", "sync_marker": comment_marker},
+            ),
+        ):
+            for body, group, token in (
+                (first, partner_a, tok1),
+                (edited, partner_b, tok2),
+            ):
+                status, data = api(
+                    "POST", path, data={**body, "group_ids": [group.id]}, token=token
+                )
+                assert status == 200, data
+                copy_id = data["data"][id_key]
+                assert copy_ids.setdefault(kind, copy_id) == copy_id
+
+        status, data = api(
+            "GET", f"spectrum/{copy_ids['spectrum']}", token=super_admin_token
+        )
+        assert status == 200, data
+        copy = data["data"]
+        assert copy["wavelengths"] == [700, 701]
+        assert copy["fluxes"] == [1.5, 2.5]
+        assert copy["errors"] is None
+        assert copy["altdata"] is None
+        assert copy["reducers"] == []
+        assert copy["external_pi"] == "Grace Hopper"
+        assert {g["id"] for g in copy["groups"]} == {partner_a.id, partner_b.id}
+
+        for kind, model in (("spectrum", models.Spectrum), ("comment", models.Comment)):
+            path = f"sync_links/copies/{kind}/77777"
+            status, _ = api("DELETE", path, token=super_admin_token)
+            assert status == 403
+
+            status, data = api("DELETE", path, token=tok1)
+            assert status == 200, data
+            models.DBSession().expire_all()
+            copy = models.DBSession().get(model, copy_ids[kind])
+            assert [g.id for g in copy.groups] == [partner_b.id]
+
+            for _ in range(2):
+                status, data = api("DELETE", path, token=tok2)
+                assert status == 200, data
+            models.DBSession().expire_all()
+            assert models.DBSession().get(model, copy_ids[kind]) is None
+    finally:
+        _cleanup(peer_id, bot1)
+        _cleanup(peer_id, bot2)
+        GroupFactory.teardown(partner_a.id)
+        GroupFactory.teardown(partner_b.id)
+
+
+def test_edits_and_deletions_are_queued_and_sent(
+    super_admin_token,
+    public_source,
+    public_group,
+    public_group2,
+    lris,
+    monkeypatch,
+):
+    peer_id = _plug_self(super_admin_token)
+    outgoing_id, _, bot_id = _propose_and_accept(
+        super_admin_token,
+        peer_id,
+        public_group.id,
+        public_group2.id,
+        data_types=["comments", "spectra"],
+    )
+    from services.group_sync import group_sync
+
+    init_db(**cfg["database"])
+    sent = []
+    monkeypatch.setattr(
+        group_sync, "peer_get", lambda peer, path, params, token: [{"id": 303}]
+    )
+    monkeypatch.setattr(
+        group_sync,
+        "peer_post",
+        lambda peer, path, body, token: sent.append(("POST", path, body)),
+    )
+    monkeypatch.setattr(
+        group_sync,
+        "peer_delete",
+        lambda peer, path, token: sent.append(("DELETE", path, None)),
+    )
+
+    def call(method, path, body=None):
+        status, data = api(method, path, data=body, token=super_admin_token)
+        assert status == 200, data
+        return data.get("data")
+
+    def deliver():
+        sent.clear()
+        models.DBSession().expire_all()
+        (row,) = _queue_rows_for_link(outgoing_id)
+        group_sync.DELIVERERS[row.kind](models.DBSession(), row)
+        return sent[-1]
+
+    try:
+        spectrum_id = call(
+            "POST",
+            "spectrum",
+            {
+                "obj_id": str(public_source.id),
+                "observed_at": "2020-02-07T00:00:00",
+                "instrument_id": lris.id,
+                "wavelengths": [664, 665, 666],
+                "fluxes": [234.2, 232.1, 235.3],
+                "group_ids": [public_group.id],
+            },
+        )["id"]
+        deliver()
+        call("PUT", f"spectrum/{spectrum_id}", {"altdata": {"quality": "good"}})
+        method, path, body = deliver()
+        assert (method, path) == ("POST", "/api/spectrum")
+        assert body["altdata"] == {"quality": "good"}
+        call("DELETE", f"spectrum/{spectrum_id}")
+        assert deliver()[:2] == (
+            "DELETE",
+            f"/api/sync_links/copies/spectrum/{spectrum_id}",
+        )
+
+        comments = f"sources/{public_source.id}/comments"
+        comment_id = call(
+            "POST", comments, {"text": "first", "group_ids": [public_group.id]}
+        )["comment_id"]
+        deliver()
+        call("PUT", f"{comments}/{comment_id}", {"text": "edited"})
+        method, _, body = deliver()
+        assert (method, body["text"]) == ("POST", "edited")
+        removal = ("DELETE", f"/api/sync_links/copies/comment/{comment_id}")
+        call("PUT", f"{comments}/{comment_id}", {"group_ids": [public_group2.id]})
+        assert deliver()[:2] == removal
+        call("DELETE", f"{comments}/{comment_id}")
+        assert deliver()[:2] == removal
+    finally:
+        _cleanup(peer_id, bot_id)
+
+
+def test_spectrum_is_queued_and_sent_with_the_partner_instrument(
+    super_admin_token,
+    super_admin_user,
+    public_source,
+    public_group,
+    public_group2,
+    lris,
+    monkeypatch,
+):
+    peer_id = _plug_self(super_admin_token)
+    outgoing_id, _, bot_id = _propose_and_accept(
+        super_admin_token,
+        peer_id,
+        public_group.id,
+        public_group2.id,
+        data_types=["spectra"],
+    )
+    from services.group_sync import group_sync
+
+    init_db(**cfg["database"])
+
+    try:
         status, data = api(
             "POST",
-            f"sources/{public_source.id}/comments",
+            "spectrum/ascii",
             data={
-                "text": "owner original",
-                "group_ids": [partner_a.id],
+                "obj_id": str(public_source.id),
+                "observed_at": "2020-02-03T00:00:00",
+                "instrument_id": lris.id,
+                "group_ids": [public_group.id],
+                "reduced_by": [super_admin_user.id],
+                "external_reducer": "Ada Lovelace",
+                "ascii": "4000 0.01 0.1\n4500 nan 0.1\n5000 0.005 0.2\n",
+                "fluxerr_column": 2,
+                "filename": "spectrum.ascii",
+            },
+            token=super_admin_token,
+        )
+        assert status == 200, data
+        spectrum_id = data["data"]["id"]
+
+        (row,) = _queue_rows_for_link(outgoing_id)
+        assert (row.kind, row.local_id) == ("spectrum", spectrum_id)
+
+        posted = {}
+        monkeypatch.setattr(
+            group_sync,
+            "peer_get",
+            lambda peer, path, params, token: (
+                [{"id": 303}] if params == {"name": lris.name} else []
+            ),
+        )
+        monkeypatch.setattr(
+            group_sync,
+            "peer_post",
+            lambda peer, path, body, token: posted.update({path: body}),
+        )
+        group_sync._deliver_spectrum(models.DBSession(), row)
+
+        assert posted["/api/sources"]["group_ids"] == [public_group2.id]
+        body = posted["/api/spectrum"]
+        assert body["instrument_id"] == 303
+        assert body["group_ids"] == [public_group2.id]
+        assert body["wavelengths"] == [4000, 5000]
+        assert body["fluxes"] == [0.01, 0.005]
+        assert body["errors"] == [0.1, 0.2]
+        assert body["external_reducer"] == "Ada Lovelace"
+        assert body["sync_marker"].endswith(
+            f"|{super_admin_user.username}|spectrum|{spectrum_id}"
+        )
+        assert _queue_rows_for_link(outgoing_id) == []
+    finally:
+        _cleanup(peer_id, bot_id)
+
+
+def test_received_spectrum_is_stored_once_and_read_only(
+    super_admin_token,
+    public_source,
+    public_source_group2,
+    public_group,
+    public_group2,
+    lris,
+):
+    peer_id = _plug_self(super_admin_token)
+    _, _, bot_id = _propose_and_accept_rewriting_peer(
+        super_admin_token,
+        peer_id,
+        public_group.id,
+        public_group2.id,
+        data_types=["spectra"],
+    )
+    bot_token = _bot_token(bot_id, ["Upload data"])
+    copy = {
+        "obj_id": str(public_source.id),
+        "observed_at": "2020-02-04T00:00:00",
+        "instrument_id": lris.id,
+        "wavelengths": [664, 665, 666],
+        "fluxes": [234.2, 232.1, 235.3],
+        "external_reducer": "Ada Lovelace",
+        "group_ids": [public_group2.id],
+        "sync_marker": _marker_for_bot(bot_id, "spectrum", 777),
+    }
+
+    try:
+        ids = set()
+        for _ in range(2):
+            status, data = api("POST", "spectrum", data=copy, token=bot_token)
+            assert status == 200, data
+            ids.add(data["data"]["id"])
+        (copy_id,) = ids
+
+        status, data = api(
+            "POST",
+            "spectrum",
+            data={**copy, "obj_id": str(public_source_group2.id)},
+            token=bot_token,
+        )
+        assert status == 400
+        assert "sync_marker matches a spectrum of" in data["message"]
+
+        status, data = api("GET", f"spectrum/{copy_id}", token=super_admin_token)
+        assert status == 200, data
+        assert data["data"]["external_reducer"] == "Ada Lovelace"
+        assert [g["id"] for g in data["data"]["groups"]] == [public_group2.id]
+
+        status, _ = api(
+            "PUT", f"spectrum/{copy_id}", data={"label": "x"}, token=super_admin_token
+        )
+        assert status == 403
+        status, _ = api("DELETE", f"spectrum/{copy_id}", token=super_admin_token)
+        assert status == 403
+        status, data = api(
+            "POST",
+            "sharing",
+            data={"spectrumIDs": [copy_id], "groupIDs": [public_group.id]},
+            token=super_admin_token,
+        )
+        assert status == 400
+        assert "sync copies" in data["message"]
+
+        local = {
+            **copy,
+            "observed_at": "2020-02-05T00:00:00",
+            "group_ids": [public_group.id],
+        }
+        del local["sync_marker"], local["external_reducer"]
+        status, data = api("POST", "spectrum", data=local, token=super_admin_token)
+        assert status == 200, data
+        local_id = data["data"]["id"]
+        status, data = api(
+            "POST",
+            "spectrum",
+            data={
+                **local,
+                "group_ids": [public_group2.id],
+                "sync_marker": _marker_for_bot(bot_id, "spectrum", 778),
+            },
+            token=bot_token,
+        )
+        assert status == 200, data
+        assert data["data"]["id"] != local_id
+        status, data = api("GET", f"spectrum/{local_id}", token=super_admin_token)
+        assert public_group2.id not in [g["id"] for g in data["data"]["groups"]]
+        assert data["data"]["sync_marker"] is None
+    finally:
+        _cleanup(peer_id, bot_id)
+
+
+def test_photometry_is_queued_and_sent_with_the_partner_instrument(
+    super_admin_token,
+    super_admin_user,
+    public_source,
+    public_group,
+    public_group2,
+    ztf_camera,
+    monkeypatch,
+):
+    """New photometry from POST and PUT queues and delivers with partner instrument."""
+    peer_id = _plug_self(super_admin_token)
+    outgoing_id, _, bot_id = _propose_and_accept(
+        super_admin_token,
+        peer_id,
+        public_group.id,
+        public_group2.id,
+        data_types=["photometry"],
+    )
+    from services.group_sync import group_sync
+
+    init_db(**cfg["database"])
+    created_ids = []
+
+    try:
+        # 1. Detection via POST with altdata (including a list-valued key) and limiting_mag
+        status, data = api(
+            "POST",
+            "photometry",
+            data={
+                "obj_id": str(public_source.id),
+                "mjd": 59201.5,
+                "instrument_id": ztf_camera.id,
+                "mag": 19.2,
+                "magerr": 0.08,
+                "limiting_mag": 20.8,
+                "magsys": "ab",
+                "filter": "ztfg",
+                "origin": "sedm_pipe",
+                "altdata": [{"flags": [1, 2], "note": "ok"}],
+                "group_ids": [public_group.id],
+            },
+            token=super_admin_token,
+        )
+        assert status == 200, data
+        det_id = data["data"]["ids"][0]
+        created_ids.append(det_id)
+
+        # 2. Upper limit via PUT (also used by the UI upload form)
+        status, data = api(
+            "PUT",
+            "photometry",
+            data={
+                "obj_id": str(public_source.id),
+                "mjd": 59202.5,
+                "instrument_id": ztf_camera.id,
+                "mag": None,
+                "magerr": None,
+                "limiting_mag": 21.1,
+                "magsys": "ab",
+                "filter": "ztfr",
+                "group_ids": [public_group.id],
+            },
+            token=super_admin_token,
+        )
+        assert status == 200, data
+        ul_id = data["data"]["ids"][0]
+        created_ids.append(ul_id)
+
+        rows = _queue_rows_for_link(outgoing_id)
+        assert sorted((r.kind, r.local_id) for r in rows) == sorted(
+            [("photometry", det_id), ("photometry", ul_id)]
+        )
+
+        posts = []
+        monkeypatch.setattr(
+            group_sync,
+            "peer_get",
+            lambda peer, path, params, token: (
+                [{"id": 404}] if params == {"name": ztf_camera.name} else []
+            ),
+        )
+        monkeypatch.setattr(
+            group_sync,
+            "peer_post",
+            lambda peer, path, body, token: posts.append((path, body)) or {},
+        )
+        for row in rows:
+            group_sync._deliver_photometry(models.DBSession(), row)
+
+        source_posts = [body for path, body in posts if path == "/api/sources"]
+        phot_posts = [body for path, body in posts if path == "/api/photometry"]
+        assert [p["group_ids"] for p in source_posts] == [[public_group2.id]]
+        assert len(phot_posts) == 2
+
+        by_mjd = {p["mjd"]: p for p in phot_posts}
+        det_body = by_mjd[59201.5]
+        assert det_body["instrument_id"] == 404
+        assert det_body["group_ids"] == [public_group2.id]
+        assert det_body["filter"] == "ztfg"
+        assert det_body["zp"] == models.PHOT_ZP
+        assert det_body["magsys"] == models.PHOT_SYS
+        assert det_body["flux"] > 0
+        assert det_body["fluxerr"] > 0
+        assert det_body["limiting_mag"] == 20.8
+        assert det_body["origin"] == "sedm_pipe"
+        assert det_body["altdata"] == [{"flags": [1, 2], "note": "ok"}]
+        assert det_body["sync_marker"].endswith(
+            f"|{super_admin_user.username}|photometry|{det_id}"
+        )
+
+        ul_body = by_mjd[59202.5]
+        assert ul_body["instrument_id"] == 404
+        assert ul_body["filter"] == "ztfr"
+        assert "flux" in ul_body and ul_body["flux"] is None
+        assert ul_body["fluxerr"] > 0
+        assert ul_body["limiting_mag"] == 21.1
+        assert ul_body["sync_marker"].endswith(
+            f"|{super_admin_user.username}|photometry|{ul_id}"
+        )
+
+        assert _queue_rows_for_link(outgoing_id) == []
+    finally:
+        if created_ids:
+            models.DBSession().execute(
+                sa.delete(models.Photometry).where(
+                    models.Photometry.id.in_(created_ids)
+                )
+            )
+            models.DBSession().commit()
+        _cleanup(peer_id, bot_id)
+
+
+def test_photometry_stream_restricted_and_copy_do_not_enqueue(
+    super_admin_token,
+    public_source,
+    public_group,
+    public_group2,
+    public_stream,
+    ztf_camera,
+):
+    """Stream-restricted photometry and received copies never enqueue."""
+    peer_id = _plug_self(super_admin_token)
+    outgoing_first, _, bot_id = _propose_and_accept(
+        super_admin_token,
+        peer_id,
+        public_group.id,
+        public_group2.id,
+        data_types=["photometry"],
+    )
+    second_partner = GroupFactory(streams=[public_stream])
+    outgoing_second, _, bot_id2 = _propose_and_accept(
+        super_admin_token,
+        peer_id,
+        public_group2.id,
+        second_partner.id,
+        data_types=["photometry"],
+    )
+    models.DBSession().execute(
+        sa.update(models.PeerInstance)
+        .where(models.PeerInstance.id == peer_id)
+        .values(url=_SENTINEL_PEER_URL)
+    )
+    models.DBSession().commit()
+    created_ids = []
+
+    try:
+        # Stream-restricted point in public_group must not enqueue on outgoing_first.
+        status, data = api(
+            "POST",
+            "photometry",
+            data={
+                "obj_id": str(public_source.id),
+                "mjd": 59210.5,
+                "instrument_id": ztf_camera.id,
+                "flux": 4.0,
+                "fluxerr": 0.2,
+                "zp": 25.0,
+                "magsys": "ab",
+                "filter": "ztfg",
+                "group_ids": [public_group.id],
+                "stream_ids": [public_stream.id],
+            },
+            token=super_admin_token,
+        )
+        assert status == 200, data
+        created_ids.extend(data["data"]["ids"])
+        assert _queue_rows_for_link(outgoing_first) == []
+
+        # Received sync copy landing in public_group2 must not re-enqueue on outgoing_second.
+        bot_token = _bot_token(bot_id, acls=("Upload data",))
+        marker = _marker_for_bot(bot_id, "photometry", 515151)
+        status, data = api(
+            "POST",
+            "photometry",
+            data={
+                "obj_id": str(public_source.id),
+                "mjd": 59211.5,
+                "instrument_id": ztf_camera.id,
+                "flux": 5.0,
+                "fluxerr": 0.2,
+                "zp": 25.0,
+                "magsys": "ab",
+                "filter": "ztfg",
+                "group_ids": [public_group2.id],
                 "sync_marker": marker,
+            },
+            token=bot_token,
+        )
+        assert status == 200, data
+        created_ids.extend(data["data"]["ids"])
+        assert _queue_rows_for_link(outgoing_second) == []
+    finally:
+        if created_ids:
+            models.DBSession().execute(
+                sa.delete(models.Photometry).where(
+                    models.Photometry.id.in_(created_ids)
+                )
+            )
+            models.DBSession().commit()
+        _cleanup(peer_id, bot_id2)
+        _cleanup(peer_id, bot_id)
+        GroupFactory.teardown(second_partner.id)
+
+
+def test_received_photometry_two_links_same_peer_and_local_collision(
+    super_admin_token,
+    public_source,
+    public_source_group2,
+    public_group,
+    public_group2,
+    public_stream,
+    ztf_camera,
+):
+    """Two links share one copy; bad group_ids/obj_id fail; local duplicates stay local."""
+    peer_id = _plug_self(super_admin_token)
+    partner_a = GroupFactory(streams=[public_stream])
+    partner_b = GroupFactory(streams=[public_stream])
+    _, _, bot1, bot2 = _two_links_same_peer(
+        super_admin_token,
+        peer_id,
+        public_group.id,
+        public_group2.id,
+        partner_a.id,
+        partner_b.id,
+        data_types=("photometry",),
+    )
+    tok1 = _bot_token(bot1, acls=("Upload data",))
+    tok2 = _bot_token(bot2, acls=("Upload data",))
+    marker = _marker_for_bot(bot1, "photometry", 626262)
+    created_ids = []
+
+    try:
+        # A photometry-only link can also bring its source along via /api/sources.
+        source_marker = _marker_for_bot(bot1, "source", 626261)
+        status, data = api(
+            "POST",
+            "sources",
+            data={
+                "id": str(public_source.id),
+                "ra": public_source.ra,
+                "dec": public_source.dec,
+                "group_ids": [partner_a.id],
+                "sync_marker": source_marker,
             },
             token=tok1,
         )
         assert status == 200, data
-        copy_id = data["data"]["comment_id"]
 
-        tok2 = _bot_token(bot2)
+        # Wrong group_ids on a marked POST is refused.
         status, data = api(
             "POST",
-            f"sources/{public_source.id}/comments",
+            "photometry",
             data={
-                "text": "non-owner attempt",
+                "obj_id": str(public_source.id),
+                "mjd": 59220.5,
+                "instrument_id": ztf_camera.id,
+                "flux": 3.0,
+                "fluxerr": 0.1,
+                "zp": 25.0,
+                "magsys": "ab",
+                "filter": "ztfg",
                 "group_ids": [partner_b.id],
                 "sync_marker": marker,
             },
+            token=tok1,
+        )
+        assert status == 400
+        assert "bot's link group" in data["message"]
+
+        # First link delivers into partner_a.
+        base_payload = {
+            "obj_id": str(public_source.id),
+            "mjd": 59220.5,
+            "instrument_id": ztf_camera.id,
+            "flux": 3.0,
+            "fluxerr": 0.1,
+            "zp": 25.0,
+            "magsys": "ab",
+            "filter": "ztfg",
+            "group_ids": [partner_a.id],
+            "sync_marker": marker,
+        }
+        status, data = api("POST", "photometry", data=base_payload, token=tok1)
+        assert status == 200, data
+        copy_id = data["data"]["ids"][0]
+        created_ids.append(copy_id)
+
+        # Second link on same peer delivers same marker into partner_b → same copy, both groups.
+        status, data = api(
+            "POST",
+            "photometry",
+            data={**base_payload, "group_ids": [partner_b.id]},
             token=tok2,
         )
         assert status == 200, data
+        assert data["data"]["ids"] == [copy_id]
 
         models.DBSession().expire_all()
-        comment = models.DBSession().get(models.Comment, copy_id)
-        assert comment.text == "owner original"
-        assert {g.id for g in comment.groups} == {partner_a.id, partner_b.id}
+        phot = models.DBSession().get(models.Photometry, copy_id)
+        assert {g.id for g in phot.groups} == {partner_a.id, partner_b.id}
+
+        # Re-posting the same marker for a different obj_id is refused.
+        status, data = api(
+            "POST",
+            "photometry",
+            data={**base_payload, "obj_id": str(public_source_group2.id)},
+            token=tok1,
+        )
+        assert status == 400
+        assert "sync_marker matches a photometry point of" in data["message"]
+
+        # Pre-existing local photometry colliding on dedup key: delivery shares
+        # it with partner_a without turning the local point into a read-only copy.
+        local_payload = {
+            "obj_id": str(public_source.id),
+            "mjd": 59221.5,
+            "instrument_id": ztf_camera.id,
+            "flux": 6.5,
+            "fluxerr": 0.15,
+            "zp": 23.9,
+            "magsys": "ab",
+            "filter": "ztfg",
+            "group_ids": [public_group.id],
+        }
+        status, data = api(
+            "POST", "photometry", data=local_payload, token=super_admin_token
+        )
+        assert status == 200, data
+        local_id = data["data"]["ids"][0]
+        created_ids.append(local_id)
+
+        collision_marker = _marker_for_bot(bot1, "photometry", 626263)
+        status, data = api(
+            "POST",
+            "photometry",
+            data={
+                **local_payload,
+                "group_ids": [partner_a.id],
+                "sync_marker": collision_marker,
+            },
+            token=tok1,
+        )
+        assert status == 200, data
+        assert data["data"]["ids"] == [local_id]
+
+        models.DBSession().expire_all()
+        local_phot = models.DBSession().get(models.Photometry, local_id)
+        assert partner_a.id in {g.id for g in local_phot.groups}
+        assert (
+            models.DBSession().scalar(
+                sa.select(models.PhotometrySyncCopy).where(
+                    models.PhotometrySyncCopy.photometry_id == local_id
+                )
+            )
+            is None
+        )
     finally:
+        models.DBSession().execute(
+            sa.delete(models.Source).where(
+                models.Source.obj_id == str(public_source.id),
+                models.Source.group_id.in_([partner_a.id, partner_b.id]),
+            )
+        )
+        if created_ids:
+            models.DBSession().execute(
+                sa.delete(models.Photometry).where(
+                    models.Photometry.id.in_(created_ids)
+                )
+            )
+        models.DBSession().commit()
         _cleanup(peer_id, bot1)
         _cleanup(peer_id, bot2)
         GroupFactory.teardown(partner_a.id)

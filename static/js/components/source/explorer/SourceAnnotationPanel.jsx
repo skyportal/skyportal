@@ -8,7 +8,7 @@ import React, {
 } from "react";
 import PropTypes from "prop-types";
 import { useDispatch } from "react-redux";
-import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { showNotification } from "baselayer/components/Notifications";
 import AddIcon from "@mui/icons-material/Add";
 import DeleteIcon from "@mui/icons-material/Delete";
@@ -32,7 +32,12 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import SourceExplorerTable from "./SourceExplorerTable";
 import Button from "../../Button";
-import { sourceAnnotationLocation } from "./sourceAnnotationLocation";
+import {
+  builtinPresets,
+  LONG_TE_PRESET,
+  mjdNow,
+  recentLongTeFilters,
+} from "./sourceExplorerView";
 import { useActiveTeam } from "../../../ducks/teams";
 
 const PRESETS_STORAGE_KEY = "sourceExplorer.presets";
@@ -95,9 +100,14 @@ function savePresets(presets) {
   window.localStorage.setItem(PRESETS_STORAGE_KEY, JSON.stringify(presets));
 }
 
-function filtersFromQuery(searchParams) {
+function filtersFromQuery(searchParams, defaultFilters) {
   const raw = searchParams.get("filters");
-  if (raw === null) return [];
+  if (raw === null) {
+    return defaultFilters.map((filterItem) => ({
+      ...createFilter(),
+      ...filterItem,
+    }));
+  }
   try {
     return JSON.parse(raw).map((filterItem) => ({
       ...createFilter(),
@@ -118,10 +128,20 @@ function ensureColumnsSelected(currentColumns, columnsToAdd) {
   );
 }
 
-export default function SourceAnnotationPanel({ mode = "table" }) {
-  const isPlot = mode === "plot";
+/**
+ * @param {{
+ *   view?: "table" | "plot",
+ *   onViewChange?: (view: "table" | "plot") => void,
+ * }} props
+ */
+export default function SourceAnnotationPanel({
+  view = "table",
+  onViewChange = () => {},
+}) {
+  const isPlot = view === "plot";
   const dispatch = useDispatch();
-  const groupIDs = (useActiveTeam().activeTeam?.groups ?? [])
+  const { activeTeam } = useActiveTeam();
+  const groupIDs = (activeTeam?.groups ?? [])
     .map((group) => group.id)
     .join(",");
   const location = useLocation();
@@ -241,6 +261,25 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
     [filters],
   );
   const normalizedFiltersKey = JSON.stringify(normalizedFilters);
+
+  // Opening the plot applies the current filters and plot settings.
+  const [shownView, setShownView] = useState(view);
+  if (shownView !== view) {
+    setShownView(view);
+    if (view === "plot") {
+      setAppliedPlotConfig({
+        xColumn,
+        yColumn,
+        colorColumn,
+        xErrorColumn,
+        yErrorColumn,
+        logX,
+        logY,
+      });
+      setAppliedPlotFilters(normalizedFilters);
+      setPlotRefresh((current) => current + 1);
+    }
+  }
 
   useEffect(() => {
     tableRequestRef.current += 1;
@@ -385,7 +424,10 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
     const nextYError = searchParams.get("yError") || null;
     const nextLogX = searchParams.get("logX") === "true";
     const nextLogY = searchParams.get("logY") === "true";
-    const nextFilters = filtersFromQuery(searchParams);
+    const nextFilters = filtersFromQuery(
+      searchParams,
+      metadata.defaultFilters ?? [],
+    );
 
     setPresetName(queryPresetName);
     setPresetInput(queryPresetName);
@@ -492,7 +534,7 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
   useEffect(() => {
     if (!metadata || selectedColumns.length === 0) return;
     const next = new URLSearchParams(annotationSearch);
-    next.set("view", "annotations");
+    next.set("view", view);
     const priorityMetricId = new URLSearchParams(location.search).get(
       "priorityMetricId",
     );
@@ -506,12 +548,8 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
     metadata,
     selectedColumns.length,
     setSearchParams,
+    view,
   ]);
-
-  const otherView = sourceAnnotationLocation(
-    isPlot ? "table" : "plot",
-    annotationSearch,
-  );
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -619,6 +657,27 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
     setPlotRefresh((current) => current + 1);
   };
 
+  const handleApplyBuiltinPreset = (name) => {
+    if (name !== LONG_TE_PRESET) return;
+    const presetFilters = recentLongTeFilters(mjdNow()).map((filterItem) => ({
+      ...createFilter(),
+      ...filterItem,
+    }));
+    setFilters(presetFilters);
+    onViewChange("plot");
+    setAppliedPlotConfig({
+      xColumn,
+      yColumn,
+      colorColumn,
+      xErrorColumn,
+      yErrorColumn,
+      logX,
+      logY,
+    });
+    setAppliedPlotFilters(presetFilters);
+    setPlotRefresh((current) => current + 1);
+  };
+
   if (loadingMetadata && !metadata) {
     return (
       <Box sx={{ display: "flex", justifyContent: "center", p: 4 }}>
@@ -643,12 +702,9 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
             >
               <Box>
                 <Typography variant="body2" color="text.secondary">
-                  {metadata?.totalRows.toLocaleString() ?? 0} accessible saved
-                  sources
+                  {metadata?.totalRows.toLocaleString() ?? 0} saved sources in{" "}
+                  {activeTeam?.name}
                 </Typography>
-                <Link to={otherView}>
-                  {isPlot ? "Open filtered sources" : "Plot filtered sources"}
-                </Link>
               </Box>
               <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
                 {!isPlot && (
@@ -1040,7 +1096,12 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
                       </Grid>
                     );
                   })}
-                  <Box>
+                  <Stack
+                    direction="row"
+                    spacing={1}
+                    useFlexGap
+                    sx={{ flexWrap: "wrap" }}
+                  >
                     <Button
                       secondary
                       onClick={() =>
@@ -1050,7 +1111,22 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
                     >
                       Add filter
                     </Button>
-                  </Box>
+                    {builtinPresets(metadata?.columns ?? EMPTY_COLUMNS).map(
+                      (name) => (
+                        <Tooltip
+                          key={name}
+                          title="Replace the filters with tE above 100 days and t0 in the last three years, and plot them."
+                        >
+                          <Button
+                            secondary
+                            onClick={() => handleApplyBuiltinPreset(name)}
+                          >
+                            {name}
+                          </Button>
+                        </Tooltip>
+                      ),
+                    )}
+                  </Stack>
                 </Stack>
               </Grid>
             </Grid>
@@ -1183,5 +1259,6 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
 }
 
 SourceAnnotationPanel.propTypes = {
-  mode: PropTypes.oneOf(["table", "plot"]),
+  view: PropTypes.oneOf(["table", "plot"]),
+  onViewChange: PropTypes.func,
 };

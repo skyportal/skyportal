@@ -11,6 +11,7 @@ import operator
 import sys
 from enum import Enum
 
+import arrow
 import numpy as np
 from astropy.table import Table
 from marshmallow import (
@@ -64,6 +65,11 @@ def validate_fluxerr(fluxerr):
         raise ValidationError("fluxerr must be a number or list of numbers")
     if not positive:
         raise ValidationError("Invalid value: fluxerr must be positive (non-zero)")
+
+
+def validate_not_future(date):
+    if arrow.get(date) > arrow.utcnow().shift(days=1):
+        raise ValidationError("The date cannot be in the future.")
 
 
 class ApispecEnumField(fields.Enum):
@@ -292,14 +298,44 @@ class PhotBaseFlexible:
     )
 
     filter = fields.Raw(
-        required=True,
+        required=False,
+        load_default=None,
         metadata={
             "description": (
                 "The bandpass of the observation(s). "
                 "Can be given as a scalar or a 1D list. "
                 "If a scalar, will be broadcast to all values "
-                "given as lists. Null values not allowed. Allowed values: "
+                "given as lists. Null values only allowed with "
+                "`frequency_ghz`, which then selects the closest radio band "
+                "of the instrument. Allowed values: "
                 f"{force_render_enum_markdown(ALLOWED_BANDPASSES)}"
+            )
+        },
+    )
+
+    frequency_ghz = fields.Raw(
+        required=False,
+        load_default=None,
+        metadata={
+            "description": (
+                "Central frequency of a radio observation [GHz], stored in "
+                "`altdata`. Can be given as a scalar or a 1D list. "
+                "If a scalar, will be broadcast to all values "
+                "given as lists. Null values allowed."
+            )
+        },
+    )
+
+    bandwidth_ghz = fields.Raw(
+        required=False,
+        load_default=None,
+        metadata={
+            "description": (
+                "Bandwidth of a radio observation [GHz], stored in "
+                "`altdata`. Needs `frequency_ghz`. "
+                "Can be given as a scalar or a 1D list. "
+                "If a scalar, will be broadcast to all values "
+                "given as lists. Null values allowed."
             )
         },
     )
@@ -1933,6 +1969,7 @@ class SpectrumAsciiFilePostJSON(SpectrumAsciiFileParseJSON):
     observed_at = fields.DateTime(
         metadata={"description": "The ISO UTC time the spectrum was taken."},
         required=True,
+        validate=validate_not_future,
     )
 
     group_ids = fields.List(
@@ -2048,6 +2085,7 @@ class SpectrumPost(_Schema):
     observed_at = fields.DateTime(
         metadata={"description": "The ISO UTC time the spectrum was taken."},
         required=True,
+        validate=validate_not_future,
     )
 
     pi = fields.List(

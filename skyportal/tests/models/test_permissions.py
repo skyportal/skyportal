@@ -133,6 +133,24 @@ def catalog_permission_identifier(catalog_permission_point):
 
 
 @pytest.fixture
+def public_anomaly_queue(public_group, ztf_camera, user_no_groups):
+    queue = models.AnomalyQueue(
+        group=public_group,
+        instrument=ztf_camera,
+        author_id=user_no_groups.id,
+        bands=["ztfr"],
+        days=90,
+    )
+    models.DBSession.add(queue)
+    models.DBSession.commit()
+    yield queue
+    models.DBSession.execute(
+        sa.delete(models.AnomalyQueue).where(models.AnomalyQueue.id == queue.id)
+    )
+    models.DBSession.commit()
+
+
+@pytest.fixture
 def public_priority_metric(public_group, user_no_groups):
     metric = models.PriorityMetric(
         origin=f"al_{uuid.uuid4().hex[:8]}",
@@ -196,6 +214,44 @@ def mcp_api_read_audit(user):
 
 
 @pytest.fixture
+def reasoning_step(user):
+    step = models.ReasoningStep(
+        trace_id="test-trace-perm",
+        seq_no=1,
+        prev_hash="0" * 64,
+        record_hash="a" * 64,
+        user_id=user.id,
+        tool_name="get_sources",
+        is_write=False,
+        ok=True,
+        arguments_hash="b" * 64,
+        input_policy={"group_ids": None, "stream_ids": [], "embargo_until": None},
+        effective_policy={"group_ids": None, "stream_ids": [], "embargo_until": None},
+    )
+    models.DBSession.add(step)
+    models.DBSession.commit()
+    yield step
+    models.DBSession.delete(step)
+    models.DBSession.commit()
+
+
+@pytest.fixture
+def reasoning_dependency(reasoning_step):
+    dep = models.ReasoningDependency(
+        step_id=reasoning_step.id,
+        trace_id=reasoning_step.trace_id,
+        source_type="gcn_event",
+        source_id="2026-06-04T20:20:37",
+        source_version="notice:1",
+    )
+    models.DBSession.add(dep)
+    models.DBSession.commit()
+    yield dep
+    models.DBSession.delete(dep)
+    models.DBSession.commit()
+
+
+@pytest.fixture
 def source_allocation_trigger(public_source, public_group2_sedm_allocation):
     trigger = models.SourceAllocationTrigger(
         obj_id=public_source.id,
@@ -244,6 +300,64 @@ def public_campaign_step(public_campaign):
     models.DBSession.commit()
     yield step
     models.DBSession.delete(step)
+    models.DBSession.commit()
+
+
+@pytest.fixture
+def public_campaign_data_product(public_campaign):
+    product = models.CampaignDataProduct(
+        campaign=public_campaign,
+        product_type="archive_link",
+        title="Fixture public product",
+        url="https://archive.example.org/fixture",
+    )
+    models.DBSession.add(product)
+    models.DBSession.commit()
+    yield product
+    models.DBSession.delete(product)
+    models.DBSession.commit()
+
+
+@pytest.fixture
+def public_campaign_plan_subscription(public_campaign_plan, user):
+    sub = models.CampaignPlanSubscription(
+        plan=public_campaign_plan,
+        user=user,
+        notify_on="both",
+    )
+    models.DBSession.add(sub)
+    models.DBSession.commit()
+    yield sub
+    models.DBSession.delete(sub)
+    models.DBSession.commit()
+
+
+@pytest.fixture
+def public_campaign_evaluation(public_campaign_plan, public_gcnevent):
+    evaluation = models.CampaignEvaluation(
+        plan=public_campaign_plan,
+        event=public_gcnevent,
+        outcome="fail",
+        failed_gates=["max_area_deg2: area=500 > 300"],
+    )
+    models.DBSession.add(evaluation)
+    models.DBSession.commit()
+    yield evaluation
+    models.DBSession.delete(evaluation)
+    models.DBSession.commit()
+
+
+@pytest.fixture
+def public_campaign_step_followup(public_campaign_step, public_source):
+    step_followup = models.CampaignStepFollowup(
+        step=public_campaign_step,
+        obj_id=public_source.id,
+        state="planned",
+    )
+    models.DBSession.add(step_followup)
+    models.DBSession.commit()
+    yield step_followup
+    models.DBSession.delete(step_followup)
     models.DBSession.commit()
 
 
@@ -308,14 +422,39 @@ def roman_slitless_exposure(public_source):
     models.DBSession.commit()
 
 
+@pytest.fixture
+def roman_pointing():
+    pointing = models.RomanPointing(
+        obs_id=f"r0104301001001006001_0004_wfi03_f146_{uuid.uuid4().hex[:8]}",
+        program=1043,
+        element="F146",
+        detector="WFI03",
+        t_min=61311.26,
+        t_exptime=60.0,
+        s_ra=294.67,
+        s_dec=46.50,
+        vertices=[[294.6, 46.4], [294.7, 46.4], [294.7, 46.6], [294.6, 46.6]],
+    )
+    models.DBSession.add(pointing)
+    models.DBSession.commit()
+    yield pointing
+    models.DBSession.delete(pointing)
+    models.DBSession.commit()
+
+
 FIXTURE_MODEL = {
     "public_campaign_plan": "CampaignPlan",
     "public_campaign": "Campaign",
     "public_campaign_step": "CampaignStep",
+    "public_campaign_data_product": "CampaignDataProduct",
+    "public_campaign_plan_subscription": "CampaignPlanSubscription",
+    "public_campaign_evaluation": "CampaignEvaluation",
+    "public_campaign_step_followup": "CampaignStepFollowup",
     "site_announcement": "SiteAnnouncement",
     "site_announcement_email": "SiteAnnouncementEmail",
     "track_known_object_check": "TrackKnownObjectCheck",
     "roman_slitless_exposure": "RomanSlitlessExposure",
+    "roman_pointing": "RomanPointing",
     "broker": "Broker",
     "deployment": "Deployment",
     "instance_manager": "InstanceManager",
@@ -338,8 +477,11 @@ FIXTURE_MODEL = {
     "public_assistant_message": "AssistantMessage",
     "public_assistant_query": "AssistantQuery",
     "public_assistant_query_subscription": "AssistantQuerySubscription",
+    "public_astronote_highlight": "AstroNoteHighlight",
     "assistant_usage": "AssistantUsage",
     "mcp_api_read_audit": "MCPAPIReadAudit",
+    "reasoning_step": "ReasoningStep",
+    "reasoning_dependency": "ReasoningDependency",
     "public_terms_of_service_acceptance": "TermsOfServiceAcceptance",
     "public_candidate_object": "Candidate",
     "public_classification": "Classification",
@@ -406,6 +548,7 @@ FIXTURE_MODEL = {
     "public_gcn_circular": "GcnCircular",
     "public_gcn_event_mmadetector": "GcnEventMMADetector",
     "public_gcn_event_extraction": "GcnEventExtraction",
+    "public_gcn_event_highlight": "GcnEventHighlight",
     "public_gcn_property": "GcnProperty",
     "public_gcn_report": "GcnReport",
     "public_gcn_summary": "GcnSummary",
@@ -434,6 +577,7 @@ FIXTURE_MODEL = {
     "public_observation_plan_request_target_group": "ObservationPlanRequestTargetGroup",
     "public_photometric_series": "PhotometricSeries",
     "public_photometry_validation": "PhotometryValidation",
+    "public_anomaly_queue": "AnomalyQueue",
     "public_priority_metric": "PriorityMetric",
     "public_obj_priority_score": "ObjPriorityScore",
     "public_reminder_on_earthquake": "ReminderOnEarthquake",
@@ -448,10 +592,14 @@ FIXTURE_MODEL = {
     "public_sharing_service_group_auto_publisher": "SharingServiceGroupAutoPublisher",
     "public_sharing_service_submission": "SharingServiceSubmission",
     "public_shift": "Shift",
+    "public_source_highlight": "SourceHighlight",
     "public_source_interest": "SourceInterest",
+    "public_source_prediction": "SourcePrediction",
+    "public_source_reaction": "SourceReaction",
     "public_source_label": "SourceLabel",
     "source_allocation_trigger": "SourceAllocationTrigger",
     "public_source_view": "SourceView",
+    "public_tns_astronote": "TNSAstroNote",
     "public_tns_retrieval_request": "TNSRetrievalRequest",
     "public_gcn_event_obj": "GcnEventObj",
     "public_gcn_event_association": "GcnEventAssociation",
@@ -521,13 +669,25 @@ CASES = [
     ("user", "track_known_object_check", "update", False),
     ("user", "track_known_object_check", "delete", False),
     ("super_admin_user", "track_known_object_check", "read", True),
+    # RomanSlitlessExposure: read follows its source; writes sysadmin-only.
     ("user", "roman_slitless_exposure", "create", False),
-    ("user", "roman_slitless_exposure", "read", False),
+    ("user", "roman_slitless_exposure", "read", True),
     ("user", "roman_slitless_exposure", "update", False),
     ("user", "roman_slitless_exposure", "delete", False),
-    ("group_admin_user", "roman_slitless_exposure", "read", False),
+    ("user_group2", "roman_slitless_exposure", "read", True),
+    ("group_admin_user", "roman_slitless_exposure", "read", True),
+    ("group_admin_user", "roman_slitless_exposure", "update", False),
     ("super_admin_user", "roman_slitless_exposure", "read", True),
     ("super_admin_user", "roman_slitless_exposure", "update", True),
+    # RomanPointing: public MAST metadata; writes sysadmin-only.
+    ("user", "roman_pointing", "create", False),
+    ("user", "roman_pointing", "read", True),
+    ("user", "roman_pointing", "update", False),
+    ("user", "roman_pointing", "delete", False),
+    ("user_group2", "roman_pointing", "read", True),
+    ("group_admin_user", "roman_pointing", "update", False),
+    ("super_admin_user", "roman_pointing", "create", True),
+    ("super_admin_user", "roman_pointing", "delete", True),
     # --- Broker  (broker): read public, create/update/delete sysadmin-only ---
     ("user", "broker", "create", False),
     ("user", "broker", "read", True),
@@ -2258,6 +2418,40 @@ CASES = [
     ("super_admin_user", "mcp_api_read_audit", "read", True),
     ("super_admin_user", "mcp_api_read_audit", "update", True),
     ("super_admin_user", "mcp_api_read_audit", "delete", True),
+    # --- ReasoningStep  (reasoning_step) ---
+    ("user", "reasoning_step", "create", False),
+    ("user", "reasoning_step", "read", False),
+    ("user", "reasoning_step", "update", False),
+    ("user", "reasoning_step", "delete", False),
+    ("user_group2", "reasoning_step", "create", False),
+    ("user_group2", "reasoning_step", "read", False),
+    ("user_group2", "reasoning_step", "update", False),
+    ("user_group2", "reasoning_step", "delete", False),
+    ("group_admin_user", "reasoning_step", "create", False),
+    ("group_admin_user", "reasoning_step", "read", False),
+    ("group_admin_user", "reasoning_step", "update", False),
+    ("group_admin_user", "reasoning_step", "delete", False),
+    ("super_admin_user", "reasoning_step", "create", True),
+    ("super_admin_user", "reasoning_step", "read", True),
+    ("super_admin_user", "reasoning_step", "update", True),
+    ("super_admin_user", "reasoning_step", "delete", True),
+    # --- ReasoningDependency  (reasoning_dependency) ---
+    ("user", "reasoning_dependency", "create", False),
+    ("user", "reasoning_dependency", "read", False),
+    ("user", "reasoning_dependency", "update", False),
+    ("user", "reasoning_dependency", "delete", False),
+    ("user_group2", "reasoning_dependency", "create", False),
+    ("user_group2", "reasoning_dependency", "read", False),
+    ("user_group2", "reasoning_dependency", "update", False),
+    ("user_group2", "reasoning_dependency", "delete", False),
+    ("group_admin_user", "reasoning_dependency", "create", False),
+    ("group_admin_user", "reasoning_dependency", "read", False),
+    ("group_admin_user", "reasoning_dependency", "update", False),
+    ("group_admin_user", "reasoning_dependency", "delete", False),
+    ("super_admin_user", "reasoning_dependency", "create", True),
+    ("super_admin_user", "reasoning_dependency", "read", True),
+    ("super_admin_user", "reasoning_dependency", "update", True),
+    ("super_admin_user", "reasoning_dependency", "delete", True),
     # --- AssistantQuery  (public_assistant_query) ---
     # Read/create for members of the tied group; update/delete for the owner only.
     ("user", "public_assistant_query", "create", True),
@@ -2851,6 +3045,91 @@ CASES = [
     ("super_admin_user", "public_shift", "read", True),
     ("super_admin_user", "public_shift", "update", True),
     ("super_admin_user", "public_shift", "delete", True),
+    # --- SourceHighlight  (public_source_highlight) ---
+    ("user", "public_source_highlight", "create", True),
+    ("user", "public_source_highlight", "read", True),
+    ("user", "public_source_highlight", "update", False),
+    ("user", "public_source_highlight", "delete", False),
+    ("user_group2", "public_source_highlight", "create", True),
+    ("user_group2", "public_source_highlight", "read", True),
+    ("user_group2", "public_source_highlight", "update", False),
+    ("user_group2", "public_source_highlight", "delete", False),
+    ("group_admin_user", "public_source_highlight", "create", True),
+    ("group_admin_user", "public_source_highlight", "read", True),
+    ("group_admin_user", "public_source_highlight", "update", False),
+    ("group_admin_user", "public_source_highlight", "delete", False),
+    ("super_admin_user", "public_source_highlight", "create", True),
+    ("super_admin_user", "public_source_highlight", "read", True),
+    ("super_admin_user", "public_source_highlight", "update", True),
+    ("super_admin_user", "public_source_highlight", "delete", True),
+    # --- AstroNoteHighlight  (public_astronote_highlight) ---
+    ("user", "public_astronote_highlight", "create", True),
+    ("user", "public_astronote_highlight", "read", True),
+    ("user", "public_astronote_highlight", "update", False),
+    ("user", "public_astronote_highlight", "delete", False),
+    ("user_group2", "public_astronote_highlight", "create", True),
+    ("user_group2", "public_astronote_highlight", "read", True),
+    ("user_group2", "public_astronote_highlight", "update", False),
+    ("user_group2", "public_astronote_highlight", "delete", False),
+    ("group_admin_user", "public_astronote_highlight", "create", True),
+    ("group_admin_user", "public_astronote_highlight", "read", True),
+    ("group_admin_user", "public_astronote_highlight", "update", False),
+    ("group_admin_user", "public_astronote_highlight", "delete", False),
+    ("super_admin_user", "public_astronote_highlight", "create", True),
+    ("super_admin_user", "public_astronote_highlight", "read", True),
+    ("super_admin_user", "public_astronote_highlight", "update", True),
+    ("super_admin_user", "public_astronote_highlight", "delete", True),
+    # --- GcnEventHighlight  (public_gcn_event_highlight) ---
+    ("user", "public_gcn_event_highlight", "create", True),
+    ("user", "public_gcn_event_highlight", "read", True),
+    ("user", "public_gcn_event_highlight", "update", False),
+    ("user", "public_gcn_event_highlight", "delete", False),
+    ("user_group2", "public_gcn_event_highlight", "create", True),
+    ("user_group2", "public_gcn_event_highlight", "read", True),
+    ("user_group2", "public_gcn_event_highlight", "update", False),
+    ("user_group2", "public_gcn_event_highlight", "delete", False),
+    ("group_admin_user", "public_gcn_event_highlight", "create", True),
+    ("group_admin_user", "public_gcn_event_highlight", "read", True),
+    ("group_admin_user", "public_gcn_event_highlight", "update", False),
+    ("group_admin_user", "public_gcn_event_highlight", "delete", False),
+    ("super_admin_user", "public_gcn_event_highlight", "create", True),
+    ("super_admin_user", "public_gcn_event_highlight", "read", True),
+    ("super_admin_user", "public_gcn_event_highlight", "update", True),
+    ("super_admin_user", "public_gcn_event_highlight", "delete", True),
+    # --- SourceReaction  (public_source_reaction) ---
+    ("user", "public_source_reaction", "create", True),
+    ("user", "public_source_reaction", "read", True),
+    ("user", "public_source_reaction", "update", False),
+    ("user", "public_source_reaction", "delete", False),
+    ("user_group2", "public_source_reaction", "create", True),
+    ("user_group2", "public_source_reaction", "read", True),
+    ("user_group2", "public_source_reaction", "update", False),
+    ("user_group2", "public_source_reaction", "delete", False),
+    ("group_admin_user", "public_source_reaction", "create", True),
+    ("group_admin_user", "public_source_reaction", "read", True),
+    ("group_admin_user", "public_source_reaction", "update", False),
+    ("group_admin_user", "public_source_reaction", "delete", False),
+    ("super_admin_user", "public_source_reaction", "create", True),
+    ("super_admin_user", "public_source_reaction", "read", True),
+    ("super_admin_user", "public_source_reaction", "update", True),
+    ("super_admin_user", "public_source_reaction", "delete", True),
+    # --- SourcePrediction  (public_source_prediction) ---
+    ("user", "public_source_prediction", "create", True),
+    ("user", "public_source_prediction", "read", True),
+    ("user", "public_source_prediction", "update", False),
+    ("user", "public_source_prediction", "delete", False),
+    ("user_group2", "public_source_prediction", "create", True),
+    ("user_group2", "public_source_prediction", "read", True),
+    ("user_group2", "public_source_prediction", "update", False),
+    ("user_group2", "public_source_prediction", "delete", False),
+    ("group_admin_user", "public_source_prediction", "create", True),
+    ("group_admin_user", "public_source_prediction", "read", True),
+    ("group_admin_user", "public_source_prediction", "update", False),
+    ("group_admin_user", "public_source_prediction", "delete", False),
+    ("super_admin_user", "public_source_prediction", "create", True),
+    ("super_admin_user", "public_source_prediction", "read", True),
+    ("super_admin_user", "public_source_prediction", "update", True),
+    ("super_admin_user", "public_source_prediction", "delete", True),
     # --- SourceInterest  (public_source_interest)  [PREDICTED - verify in CI] ---
     ("user", "public_source_interest", "create", True),
     ("user", "public_source_interest", "read", True),
@@ -2919,6 +3198,23 @@ CASES = [
     ("super_admin_user", "public_tns_retrieval_request", "read", True),
     ("super_admin_user", "public_tns_retrieval_request", "update", True),
     ("super_admin_user", "public_tns_retrieval_request", "delete", True),
+    # --- TNSAstroNote  (public_tns_astronote) ---
+    ("user", "public_tns_astronote", "create", False),
+    ("user", "public_tns_astronote", "read", True),
+    ("user", "public_tns_astronote", "update", False),
+    ("user", "public_tns_astronote", "delete", False),
+    ("user_group2", "public_tns_astronote", "create", False),
+    ("user_group2", "public_tns_astronote", "read", True),
+    ("user_group2", "public_tns_astronote", "update", False),
+    ("user_group2", "public_tns_astronote", "delete", False),
+    ("group_admin_user", "public_tns_astronote", "create", False),
+    ("group_admin_user", "public_tns_astronote", "read", True),
+    ("group_admin_user", "public_tns_astronote", "update", False),
+    ("group_admin_user", "public_tns_astronote", "delete", False),
+    ("super_admin_user", "public_tns_astronote", "create", True),
+    ("super_admin_user", "public_tns_astronote", "read", True),
+    ("super_admin_user", "public_tns_astronote", "update", True),
+    ("super_admin_user", "public_tns_astronote", "delete", True),
     # --- GcnEventAssociation  (public_gcn_event_association) ---
     # Follows read access to the earlier event, like GcnEventObj: anyone who can
     # see the events is in a position to judge whether they are one event.
@@ -3720,6 +4016,23 @@ CASES = [
     ("super_admin_user", "public_event_observation_plan", "read", True),
     ("super_admin_user", "public_event_observation_plan", "update", True),
     ("super_admin_user", "public_event_observation_plan", "delete", True),
+    # --- AnomalyQueue  (public_anomaly_queue) ---
+    ("user", "public_anomaly_queue", "create", False),
+    ("user", "public_anomaly_queue", "read", True),
+    ("user", "public_anomaly_queue", "update", False),
+    ("user", "public_anomaly_queue", "delete", False),
+    ("user_group2", "public_anomaly_queue", "create", False),
+    ("user_group2", "public_anomaly_queue", "read", False),
+    ("user_group2", "public_anomaly_queue", "update", False),
+    ("user_group2", "public_anomaly_queue", "delete", False),
+    ("group_admin_user", "public_anomaly_queue", "create", True),
+    ("group_admin_user", "public_anomaly_queue", "read", True),
+    ("group_admin_user", "public_anomaly_queue", "update", True),
+    ("group_admin_user", "public_anomaly_queue", "delete", True),
+    ("super_admin_user", "public_anomaly_queue", "create", True),
+    ("super_admin_user", "public_anomaly_queue", "read", True),
+    ("super_admin_user", "public_anomaly_queue", "update", True),
+    ("super_admin_user", "public_anomaly_queue", "delete", True),
     # --- PriorityMetric  (public_priority_metric) ---
     ("user", "public_priority_metric", "create", True),
     ("user", "public_priority_metric", "read", True),
@@ -3839,6 +4152,74 @@ CASES = [
     ("super_admin_user", "public_campaign_step", "read", True),
     ("super_admin_user", "public_campaign_step", "update", True),
     ("super_admin_user", "public_campaign_step", "delete", True),
+    # --- CampaignDataProduct  (public_campaign_data_product) ---
+    ("user", "public_campaign_data_product", "create", False),
+    ("user", "public_campaign_data_product", "read", True),
+    ("user", "public_campaign_data_product", "update", False),
+    ("user", "public_campaign_data_product", "delete", False),
+    ("user_group2", "public_campaign_data_product", "create", False),
+    ("user_group2", "public_campaign_data_product", "read", False),
+    ("user_group2", "public_campaign_data_product", "update", False),
+    ("user_group2", "public_campaign_data_product", "delete", False),
+    ("group_admin_user", "public_campaign_data_product", "create", True),
+    ("group_admin_user", "public_campaign_data_product", "read", True),
+    ("group_admin_user", "public_campaign_data_product", "update", True),
+    ("group_admin_user", "public_campaign_data_product", "delete", True),
+    ("super_admin_user", "public_campaign_data_product", "create", True),
+    ("super_admin_user", "public_campaign_data_product", "read", True),
+    ("super_admin_user", "public_campaign_data_product", "update", True),
+    ("super_admin_user", "public_campaign_data_product", "delete", True),
+    # --- CampaignPlanSubscription  (public_campaign_plan_subscription) ---
+    ("user", "public_campaign_plan_subscription", "create", True),
+    ("user", "public_campaign_plan_subscription", "read", True),
+    ("user", "public_campaign_plan_subscription", "update", True),
+    ("user", "public_campaign_plan_subscription", "delete", True),
+    ("user_group2", "public_campaign_plan_subscription", "create", False),
+    ("user_group2", "public_campaign_plan_subscription", "read", False),
+    ("user_group2", "public_campaign_plan_subscription", "update", False),
+    ("user_group2", "public_campaign_plan_subscription", "delete", False),
+    ("group_admin_user", "public_campaign_plan_subscription", "create", False),
+    ("group_admin_user", "public_campaign_plan_subscription", "read", True),
+    ("group_admin_user", "public_campaign_plan_subscription", "update", False),
+    ("group_admin_user", "public_campaign_plan_subscription", "delete", False),
+    ("super_admin_user", "public_campaign_plan_subscription", "create", True),
+    ("super_admin_user", "public_campaign_plan_subscription", "read", True),
+    ("super_admin_user", "public_campaign_plan_subscription", "update", True),
+    ("super_admin_user", "public_campaign_plan_subscription", "delete", True),
+    # --- CampaignEvaluation  (public_campaign_evaluation) ---
+    ("user", "public_campaign_evaluation", "create", False),
+    ("user", "public_campaign_evaluation", "read", True),
+    ("user", "public_campaign_evaluation", "update", False),
+    ("user", "public_campaign_evaluation", "delete", False),
+    ("user_group2", "public_campaign_evaluation", "create", False),
+    ("user_group2", "public_campaign_evaluation", "read", False),
+    ("user_group2", "public_campaign_evaluation", "update", False),
+    ("user_group2", "public_campaign_evaluation", "delete", False),
+    ("group_admin_user", "public_campaign_evaluation", "create", False),
+    ("group_admin_user", "public_campaign_evaluation", "read", True),
+    ("group_admin_user", "public_campaign_evaluation", "update", False),
+    ("group_admin_user", "public_campaign_evaluation", "delete", False),
+    ("super_admin_user", "public_campaign_evaluation", "create", True),
+    ("super_admin_user", "public_campaign_evaluation", "read", True),
+    ("super_admin_user", "public_campaign_evaluation", "update", True),
+    ("super_admin_user", "public_campaign_evaluation", "delete", True),
+    # --- CampaignStepFollowup  (public_campaign_step_followup) ---
+    ("user", "public_campaign_step_followup", "create", False),
+    ("user", "public_campaign_step_followup", "read", True),
+    ("user", "public_campaign_step_followup", "update", False),
+    ("user", "public_campaign_step_followup", "delete", False),
+    ("user_group2", "public_campaign_step_followup", "create", False),
+    ("user_group2", "public_campaign_step_followup", "read", False),
+    ("user_group2", "public_campaign_step_followup", "update", False),
+    ("user_group2", "public_campaign_step_followup", "delete", False),
+    ("group_admin_user", "public_campaign_step_followup", "create", False),
+    ("group_admin_user", "public_campaign_step_followup", "read", True),
+    ("group_admin_user", "public_campaign_step_followup", "update", True),
+    ("group_admin_user", "public_campaign_step_followup", "delete", False),
+    ("super_admin_user", "public_campaign_step_followup", "create", True),
+    ("super_admin_user", "public_campaign_step_followup", "read", True),
+    ("super_admin_user", "public_campaign_step_followup", "update", True),
+    ("super_admin_user", "public_campaign_step_followup", "delete", True),
 ]
 
 

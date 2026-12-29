@@ -1138,6 +1138,7 @@
   telescope_id: =Fraunhofer
   filters: ["sdssg", "sdssr", "sdssi", "sdssz"]
   api_classname: WENDELSTEINAPI
+  tns_id: 314
 - name: Wendelstein QHY600
   type: imager
   band: Optical
@@ -1370,6 +1371,19 @@
       "2massj",
       "2massh",
       "2massks",
+      "ps1::open",
+      "ps1::w",
+      "gotol",
+      "radio-1.4GHz",
+      "radio-3GHz",
+      "radio-6GHz",
+      "radio-10GHz",
+      "radio-22GHz",
+      "radio-33GHz",
+      "radio-45GHz",
+      "sma-230GHz",
+      "sma-345GHz",
+      "sma-400GHz",
     ]
 - name: ATCA
   type: imager
@@ -1455,3 +1469,39 @@
   band: X-ray
   telescope_id: =MAXI
   filters: ["maxigsc"]
+- name: IRAC
+  type: imager
+  band: IR
+  telescope_id: =Spitzer
+  filters: ["irac-3.6um", "irac-4.5um", "irac-5.8um", "irac-8.0um"]
+- name: MIPS
+  type: imager
+  band: IR
+  telescope_id: =Spitzer
+  filters: ["mips-24um", "mips-70um", "mips-160um"]
+- name: PACS
+  type: imager
+  band: IR
+  telescope_id: =Herschel
+  filters: ["pacs-70um", "pacs-100um", "pacs-160um"]
+- name: SPIRE
+  type: imager
+  band: IR
+  telescope_id: =Herschel
+  filters: ["spire-250um", "spire-350um", "spire-500um"]
+- name: ALMA
+  type: imager
+  band: radio
+  telescope_id: =ALMA
+  filters:
+    [
+      "alma-band1",
+      "alma-band3",
+      "alma-band4",
+      "alma-band5",
+      "alma-band6",
+      "alma-band7",
+      "alma-band8",
+      "alma-band9",
+      "alma-band10",
+    ]

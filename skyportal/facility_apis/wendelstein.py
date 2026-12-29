@@ -1,16 +1,15 @@
 """Wendelstein requests: 3KK and SEDM-FTW on the 2m, and the 43cm imager.
 
 The telescopes are operated by hand rather than from a queue, so a request
-produces a script the observer runs at the telescope. ``submit`` validates and
-records the request; the script itself is rendered on demand from the payload
-by ``generate_script``, so editing a request changes its script. With a Redmine
-API key on the allocation, each request is also filed in the observatory's
-Redmine, the queue its observers pick targets from, with one issue per target
-whatever the instruments.
+produces a script the observer runs at the telescope. The script is rendered on
+demand from the payload by ``generate_script``, so editing a request changes its
+script. Each request is filed in the observatory's Redmine, the queue its
+observers pick targets from, with one issue per target whatever the instruments.
 """
 
 import json
 import re
+from contextlib import asynccontextmanager
 
 import aiohttp
 import sqlalchemy as sa
@@ -319,17 +318,50 @@ async def _reload(request, session):
             ),
             selectinload(FollowupRequest.obj),
             selectinload(FollowupRequest.transactions),
+            selectinload(FollowupRequest.requester),
         )
     )
 
 
+async def _latest_photometry(request, session):
+    """The latest detection in each filter the requester can see, newest first."""
+    from ..models import Photometry
+    from ..models.photometry import PHOT_DETECTION_THRESHOLD, REDUCED_IMAGE_ORIGIN
+
+    if request.requester is None:
+        return []
+    points = await session.scalars(
+        Photometry.select(request.requester)
+        .where(
+            Photometry.obj_id == request.obj_id,
+            Photometry.flux > 0,
+            Photometry.snr > PHOT_DETECTION_THRESHOLD,
+            Photometry.origin.is_distinct_from(REDUCED_IMAGE_ORIGIN),
+        )
+        .distinct(Photometry.filter)
+        .order_by(Photometry.filter, Photometry.mjd.desc())
+    )
+    return sorted(points, key=lambda point: point.mjd, reverse=True)
+
+
 def _redmine(request):
-    """The Redmine base URL and auth headers, or None without an API key."""
+    """The Redmine base URL and auth headers."""
     altdata = request.allocation.altdata or {}
     if not altdata.get("api_key"):
-        return None
+        raise ValueError("The allocation has no Redmine API key.")
     url = (altdata.get("redmine_url") or REDMINE_URL).rstrip("/")
     return url, {"X-Redmine-API-Key": altdata["api_key"]}
+
+
+@asynccontextmanager
+async def _redmine_session():
+    try:
+        async with aiohttp.ClientSession() as http_session:
+            yield http_session
+    except (aiohttp.ClientConnectionError, TimeoutError) as e:
+        raise ValueError(
+            "Wendelstein's Redmine is not responding, try again later."
+        ) from e
 
 
 def _issue(request):
@@ -402,11 +434,17 @@ def _filter_label(filt):
     return filt.removeprefix("sdss")
 
 
-def _issue_fields(request):
+def _issue_fields(request, photometry):
     """The issue as the observers write theirs."""
     payload = request.payload
     obj = request.obj
     name = payload.get("object_name") or request.obj_id
+    requester = request.requester
+    who = requester and (
+        f"{requester.first_name or ''} {requester.last_name or ''}".strip()
+        or requester.username
+    )
+    ra, dec = _sexagesimal(obj)
     comment = str(payload.get("comment") or "").strip()
     exposures = payload.get("exposures") or []
     lines = []
@@ -421,10 +459,21 @@ def _issue_fields(request):
         lines.append("")
     lines += [
         "Notes:",
-        f"* Requested through SkyPortal for {payload['start_date']} to"
-        f" {payload['end_date']} UT, priority {payload['priority']}",
+        f"* Requested{f' by {who}' if who else ''} through SkyPortal for"
+        f" {payload['start_date']} to {payload['end_date']} UT,"
+        f" priority {payload['priority']}",
         *[f"* {line}" for line in comment.splitlines() if line.strip()],
+        "",
+        "Coordinates:",
+        f"{ra} {dec}",
     ]
+    if photometry:
+        lines += ["", "Latest photometry:"]
+        lines += [
+            f"* {point.filter} {point.mag:.2f} ± {point.e_mag:.2f} mag,"
+            f" {Time(point.mjd, format='mjd').strftime('%Y-%m-%d %H:%M')} UT"
+            for point in photometry
+        ]
     exposure_lines = [
         f"* {_filter_label(e['filter'])}: {int(e['exposure_count'])}"
         f" x {_number(e['exposure_time'])} s"
@@ -501,9 +550,9 @@ async def _sync_issue(request, session):
     science_case = request.payload.get("science_case")
     project_id = science_case or altdata.get("project_id")
     issue_id, opened = _issue(request)
-    fields = _issue_fields(request)
+    fields = _issue_fields(request, await _latest_photometry(request, session))
 
-    async with aiohttp.ClientSession() as http_session:
+    async with _redmine_session() as http_session:
         joined = None
         if issue_id is None and not request.payload.get("open_duplicate_issue"):
             joined = await _open_issue_for(http_session, url, headers, name)
@@ -611,7 +660,7 @@ class WENDELSTEINAPI(FollowUpAPI):
 
     @staticmethod
     async def submit(request, session, **kwargs):
-        """Record a request, filing it in Redmine when the allocation has a key.
+        """File a request in Redmine.
 
         The request opens an issue for its target, or joins the one already
         open there. Its script, also served at
@@ -624,23 +673,9 @@ class WENDELSTEINAPI(FollowUpAPI):
         session: sqlalchemy.Session
             Database session for this transaction
         """
-        from ..models import FacilityTransaction
-
         request = await _reload(request, session)
         generate_script(request, request.allocation.instrument)
-
-        if _redmine(request):
-            await _sync_issue(request, session)
-        else:
-            request.status = "submitted"
-            session.add(
-                FacilityTransaction(
-                    request=None,
-                    response=None,
-                    followup_request=request,
-                    initiator_id=request.last_modified_by_id,
-                )
-            )
+        await _sync_issue(request, session)
 
         push_followup_refresh(
             request.obj.internal_key, request.last_modified_by_id, **kwargs
@@ -658,13 +693,12 @@ class WENDELSTEINAPI(FollowUpAPI):
             Database session for this transaction
         """
         request = await _reload(request, session)
-        redmine = _redmine(request)
         issue_id, _ = _issue(request)
-        if redmine is None or issue_id is None:
+        if issue_id is None:
             raise ValueError("This request has no Redmine issue.")
-        url, headers = redmine
+        url, headers = _redmine(request)
 
-        async with aiohttp.ClientSession() as http_session:
+        async with _redmine_session() as http_session:
             state = await _issue_state(http_session, url, headers, issue_id)
         if state is None:
             raise ValueError(f"Redmine issue {issue_id} no longer exists.")
@@ -695,13 +729,12 @@ class WENDELSTEINAPI(FollowUpAPI):
         obj_internal_key = request.obj.internal_key
         last_modified_by_id = request.last_modified_by_id
 
-        redmine = _redmine(request)
         issue_id, _ = _issue(request)
-        if redmine is not None and issue_id is not None:
-            url, headers = redmine
+        if issue_id is not None:
+            url, headers = _redmine(request)
             altdata = request.allocation.altdata
             instrument = request.allocation.instrument.name
-            async with aiohttp.ClientSession() as http_session:
+            async with _redmine_session() as http_session:
                 state = await _issue_state(http_session, url, headers, issue_id)
                 if state is not None and not state[1]:
                     tag = REDMINE_INSTRUMENTS[instrument]
@@ -752,10 +785,7 @@ class WENDELSTEINAPI(FollowUpAPI):
         """
         request = await _reload(request, session)
         generate_script(request, request.allocation.instrument)
-        if _redmine(request):
-            await _sync_issue(request, session)
-        else:
-            request.status = "submitted"
+        await _sync_issue(request, session)
 
         push_followup_refresh(
             request.obj.internal_key, request.last_modified_by_id, **kwargs
@@ -1021,6 +1051,7 @@ class WENDELSTEINAPI(FollowUpAPI):
                 "default": REDMINE_WITHDRAWN_STATUS_ID,
             },
         },
+        "required": ["api_key"],
     }
 
     ui_json_schema = {

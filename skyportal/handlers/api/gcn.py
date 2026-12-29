@@ -84,7 +84,7 @@ from baselayer.app.flow import Flow
 from baselayer.app.json_util import to_json
 from baselayer.log import make_log
 from skyportal.models.gcn import SOURCE_RADIUS_THRESHOLD
-from skyportal.models.photometry import Photometry
+from skyportal.models.photometry import REDUCED_IMAGE_ORIGIN, Photometry
 
 from ...enum_types import GCN_EVENT_OBJ_STATUSES
 from ...models import (
@@ -129,9 +129,12 @@ from ...models import (
 )
 from ...utils.crossmatch import skymap_overlap_integral
 from ...utils.gcn import (
+    GW_STATE_TAGS,
+    ICECUBE_PIPELINE_TO_NOTICE_TYPE,
     from_bytes,
     from_cone,
     from_ellipse,
+    from_icecube_track_alert,
     from_igwn_gwalert,
     from_polygon,
     from_url,
@@ -163,6 +166,10 @@ from ...utils.notifications import (
 )
 from ...utils.parse import get_page_and_n_per_page
 from ...utils.publication_review import PUBLICATION_DRAFT_PREFIX
+from ...utils.reasoning_ledger_db import (
+    get_provenance_map_async,
+    invalidate_dependents_async,
+)
 from ...utils.summarize import summarize, summarizer_configured, user_summarizer
 from ..base import BaseHandler
 from .candidate.candidate import update_summary_history_if_relevant
@@ -690,6 +697,20 @@ async def _find_event_for_designation(event_id, session, window_hours, text=""):
     return events[0] if len(events) == 1 else None
 
 
+async def delete_outdated_gw_tags(session, dateobs, user_id, tag_texts):
+    """Delete the tags of earlier alerts that a new GW alert contradicts."""
+    # retractions and coincidence notices have neither, so they keep the tags
+    if not {"Significant", "Subthreshold"} & set(tag_texts):
+        return
+    await session.execute(
+        sa.delete(GcnTag).where(
+            GcnTag.dateobs == dateobs,
+            GcnTag.sent_by_id == user_id,
+            GcnTag.text.in_(GW_STATE_TAGS - set(tag_texts)),
+        )
+    )
+
+
 async def post_gcnevent_from_xml(
     payload,
     user_id,
@@ -791,6 +812,9 @@ async def post_gcnevent_from_xml(
     session.add(gcn_notice)
     await session.commit()
     notice_id = gcn_notice.id
+    await invalidate_dependents_async(
+        "gcn_event", dateobs, f"GCN notice {notice_type or notice_id} received"
+    )
 
     properties_dict, tags_list = get_properties(root)
     properties = GcnProperty(dateobs=dateobs, sent_by_id=user_id, data=properties_dict)
@@ -798,6 +822,7 @@ async def post_gcnevent_from_xml(
     await session.commit()
 
     tags_text = list(get_tags(root, notice_type)) + tags_list
+    await delete_outdated_gw_tags(session, dateobs, user_id, tags_text)
     # Every notice for an event re-emits its tags; only store the new ones.
     existing_tags = set(
         (
@@ -929,6 +954,11 @@ async def post_skymap_from_notice(
         session.add(localization)
         await session.commit()
         localization_id = localization.id
+        await invalidate_dependents_async(
+            "gcn_event",
+            dateobs,
+            f"GCN localization {skymap['localization_name']} received",
+        )
 
         log(f"Generating tiles/properties/contours for localization {localization.id}")
         # The tiles/properties helpers run in a sync executor thread with their
@@ -1001,6 +1031,8 @@ async def post_gcnevent_from_json(
     # from_igwn_gwalert is idempotent, so this is safe if already normalized.
     if payload.get("superevent_id") is not None and payload.get("alert_type"):
         payload = from_igwn_gwalert(payload)
+    elif payload.get("pipeline") in ICECUBE_PIPELINE_TO_NOTICE_TYPE:
+        payload = from_icecube_track_alert(payload)
     content = json.dumps(payload).encode("utf-8")
 
     user = await session.get(User, user_id)
@@ -1077,6 +1109,7 @@ async def post_gcnevent_from_json(
     event_id = event.id
 
     tag_texts = get_json_tags(payload)
+    await delete_outdated_gw_tags(session, event.dateobs, user_id, tag_texts)
 
     # A later notice for the same event (e.g. an IGWN update/retraction) re-emits
     # tags already stored; skip those to avoid a unique-constraint violation.
@@ -1159,6 +1192,9 @@ async def post_gcnevent_from_json(
     session.add(gcn_notice)
     await session.commit()
     notice_id = gcn_notice.id
+    await invalidate_dependents_async(
+        "gcn_event", dateobs, f"GCN notice {notice_type or notice_id} received"
+    )
 
     found_skymap = False
     if post_skymap:
@@ -1341,6 +1377,11 @@ async def post_gcnevent_from_dictionary(payload, user_id, session, asynchronous=
         session.add(localization)
         await session.commit()
         localization_id = localization.id
+        await invalidate_dependents_async(
+            "gcn_event",
+            dateobs,
+            f"GCN localization {skymap['localization_name']} received",
+        )
 
         log(f"Generating tiles/properties/contours for localization {localization_id}")
         try:
@@ -2717,6 +2758,9 @@ class GcnEventHandler(BaseHandler):
                         .where(CommentOnGCN.gcn_id == event.id)
                     )
                 ).all()
+                comment_provenance = await get_provenance_map_async(
+                    session, "comment_on_gcn", [c.id for c in comments]
+                )
                 summaries = (
                     await session.scalars(
                         GcnSummary.select(session.user_or_token)
@@ -2792,6 +2836,7 @@ class GcnEventHandler(BaseHandler):
                                     "gravatar_url": c.author.gravatar_url,
                                 },
                                 "resourceType": "gcn_event",
+                                "provenance": comment_provenance.get(str(c.id)),
                             }
                             for c in comments
                         ),
@@ -3289,6 +3334,25 @@ def add_tiles_and_properties_and_contour(
         if parent_session is None:
             session.add(localization)
 
+        month = localization.dateobs.date().replace(day=1)
+        partition = f"localizationtiles_{month:%Y_%m}"
+        if (
+            month >= datetime.date(2023, 4, 1)
+            and session.scalar(sa.select(sa.func.to_regclass(partition))) is None
+        ):
+            session.execute(
+                sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext(partition)))
+            )
+            next_month = (month + timedelta(days=32)).replace(day=1)
+            session.execute(
+                sa.text(
+                    f"CREATE TABLE IF NOT EXISTS {partition} PARTITION OF localizationtiles "
+                    f"FOR VALUES FROM ('{month}') TO ('{next_month}')"
+                )
+            )
+            # Releases the lock on localizationtiles before the COPY.
+            session.commit()
+
         # uniq/probdensity are deferred: a lazy load inside the COPY would hang the connection.
         tiles = zip(localization.uniq, localization.probdensity)
         now = utcnow_naive().isoformat()
@@ -3470,6 +3534,75 @@ async def add_default_gcn_tags_async(user, session, dateobs=None, localization=N
     return gcn_tags
 
 
+def default_plan_window(telescope, *, now=None, night_offset=0):
+    """Compute `(start_date, end_date, extended_to_next_night)` for a default plan.
+
+    `night_offset=0` schedules tonight (`[now, next_sunrise]`, extending across
+    the following night when less than an hour of nautical darkness remains).
+    `night_offset=N` (N >= 1) steps forward `N` sunrises from the end of Night 0
+    so each night of a multi-night ToO cadence gets its own `[sunrise_{N-1},
+    sunrise_N]` window.
+    """
+    if (
+        isinstance(night_offset, bool)
+        or not isinstance(night_offset, int)
+        or night_offset < 0
+    ):
+        raise ValueError("night_offset must be a non-negative integer")
+
+    now_dt = utcnow_naive() if now is None else now
+    now_time = (
+        Time.now() if now is None else Time(now_dt, format="datetime", scale="utc")
+    )
+
+    end_date = (
+        telescope.next_sunrise()
+        if now is None
+        else telescope.next_sunrise(time=now_time)
+    )
+    night_end = (
+        telescope.next_twilight_morning_nautical()
+        if now is None
+        else telescope.next_twilight_morning_nautical(time=now_time)
+    )
+    extended_to_next_night = (
+        end_date is not None
+        and night_end is not None
+        and (night_end > end_date or night_end.jd - now_time.jd < 1 / 24)
+    )
+    if extended_to_next_night:
+        end_date = telescope.next_sunrise(time=Time(end_date.jd + 1 / 24, format="jd"))
+
+    if night_offset == 0:
+        start_str = str(now_dt).replace("T", "")
+        if end_date is None:
+            end_str = str(now_dt + datetime.timedelta(days=1)).replace("T", "")
+        else:
+            end_str = Time(end_date, format="jd").iso
+        return start_str, end_str, extended_to_next_night
+
+    if end_date is not None:
+        night_start = end_date
+        night_stop = end_date
+        for _ in range(night_offset):
+            night_start = night_stop
+            night_stop = telescope.next_sunrise(
+                time=Time(night_stop.jd + 1 / 24, format="jd")
+            )
+            if night_stop is None:
+                break
+        if night_stop is not None:
+            return (
+                Time(night_start, format="jd").iso,
+                Time(night_stop, format="jd").iso,
+                extended_to_next_night,
+            )
+
+    start_str = str(now_dt + datetime.timedelta(days=night_offset)).replace("T", "")
+    end_str = str(now_dt + datetime.timedelta(days=night_offset + 1)).replace("T", "")
+    return start_str, end_str, extended_to_next_night
+
+
 def add_observation_plans(localization_id, user_id, parent_session=None):
     session = new_session() if parent_session is None else parent_session
 
@@ -3544,7 +3677,7 @@ def add_observation_plans(localization_id, user_id, parent_session=None):
             }
             gcn_observation_plans.append(gcn_observation_plan)
 
-        start_date = str(utcnow_naive()).replace("T", "")
+        now = utcnow_naive()
 
         for ii, gcn_observation_plan in enumerate(gcn_observation_plans):
             allocation_id = gcn_observation_plan["allocation_id"]
@@ -3555,29 +3688,32 @@ def add_observation_plans(localization_id, user_id, parent_session=None):
                 continue
 
             telescope = allocation.instrument.telescope
-            end_date = telescope.next_sunrise()
-            night_end = telescope.next_twilight_morning_nautical()
-            extended_to_next_night = (
-                end_date is not None
-                and night_end is not None
-                and (night_end > end_date or night_end.jd - Time.now().jd < 1 / 24)
-            )
-            if extended_to_next_night:
-                end_date = telescope.next_sunrise(
-                    time=Time(end_date.jd + 1 / 24, format="jd")
+            raw_night_offset = gcn_observation_plan["payload"].get("night_offset", 0)
+            if (
+                isinstance(raw_night_offset, bool)
+                or not isinstance(raw_night_offset, int)
+                or not 0 <= raw_night_offset <= 30
+            ):
+                log(
+                    f"Invalid night_offset {raw_night_offset!r} on default observation "
+                    f"plan {gcn_observation_plan['default']}; defaulting to 0"
                 )
-            if end_date is None:
-                end_date = str(utcnow_naive() + datetime.timedelta(days=1)).replace(
-                    "T", ""
-                )
+                night_offset = 0
             else:
-                end_date = Time(end_date, format="jd").iso
+                night_offset = raw_night_offset
+
+            start_date, end_date, extended_to_next_night = default_plan_window(
+                telescope, now=now, night_offset=night_offset
+            )
+            night_suffix = f"-N{night_offset}" if night_offset > 0 else ""
 
             payload = {
                 **gcn_observation_plan["payload"],
                 "start_date": start_date,
                 "end_date": end_date,
-                "queue_name": f"{allocation.instrument.name}-{start_date}-{ii}",
+                "queue_name": (
+                    f"{allocation.instrument.name}-{start_date}{night_suffix}-{ii}"
+                ),
             }
             if "default" in gcn_observation_plan:
                 payload["default"] = gcn_observation_plan["default"]
@@ -4372,7 +4508,8 @@ def add_gcn_summary(
 
                 for source in sources:
                     stmt = Photometry.select(user).where(
-                        Photometry.obj_id == source["id"]
+                        Photometry.obj_id == source["id"],
+                        Photometry.origin.is_distinct_from(REDUCED_IMAGE_ORIGIN),
                     )
                     if photometry_in_window:
                         stmt = stmt.where(
@@ -5208,7 +5345,8 @@ def add_gcn_report(
                         )
 
                         stmt = Photometry.select(user).where(
-                            Photometry.obj_id == source["id"]
+                            Photometry.obj_id == source["id"],
+                            Photometry.origin.is_distinct_from(REDUCED_IMAGE_ORIGIN),
                         )
                         if photometry_in_window:
                             stmt = stmt.where(
@@ -5707,7 +5845,12 @@ class GcnReportHandler(BaseHandler):
                                 stmt = Photometry.select(
                                     session.user_or_token,
                                     options=[joinedload(Photometry.instrument)],
-                                ).where(Photometry.obj_id == source["id"])
+                                ).where(
+                                    Photometry.obj_id == source["id"],
+                                    Photometry.origin.is_distinct_from(
+                                        REDUCED_IMAGE_ORIGIN
+                                    ),
+                                )
                                 phot_result = await session.scalars(stmt)
                                 photometry = phot_result.all()
                                 if len(photometry) > 0:

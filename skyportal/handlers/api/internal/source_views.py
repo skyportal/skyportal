@@ -96,6 +96,7 @@ class SourceViewsHandler(BaseHandler):
                 ObjTag.select(session.user_or_token)
                 .options(
                     selectinload(ObjTag.objtagoption),
+                    selectinload(ObjTag.author),
                     selectinload(ObjTag.groups),
                 )
                 .where(ObjTag.obj_id.in_(list({obj_id for _, obj_id in query_results})))

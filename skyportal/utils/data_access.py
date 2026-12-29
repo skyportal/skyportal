@@ -32,6 +32,7 @@ from ..models import (
     Token,
     User,
 )
+from ..models.photometry import REDUCED_IMAGE_ORIGIN
 from ..utils.tns import (
     TNS_OTHER_INSTRUMENT_ID,
     auto_report_blocker,
@@ -409,6 +410,7 @@ def get_photometry_by_instruments_stream_and_options(
                 Photometry.flux / Photometry.fluxerr > 5,
                 Photometry.flux.is_(None),
             ),
+            Photometry.origin.is_distinct_from(REDUCED_IMAGE_ORIGIN),
         )
     ).all()
 
@@ -646,6 +648,13 @@ def classes_under(hierarchy, parent, inside=False):
         yield from classes_under(item, parent, inside)
 
 
+def agrees_with_bot(classification, hierarchy, bot_classification):
+    """Whether a person's class is the bot's TNS type, or a subtype of its class."""
+    return tns_classification_id(classification) == tns_classification_id(
+        bot_classification
+    ) or classification in classes_under(hierarchy, bot_classification)
+
+
 async def classification_report_error(session, obj):
     """Why a TNS classification report for ``obj`` would fail in the queue, or
     None. Checked before queuing one, manually or automatically.
@@ -699,6 +708,9 @@ async def auto_classification_publishing_async(session, classification_id):
     Nothing is queued for a machine classification, for an object held back
     from TNS, or for one TNS does not already know by name, since a
     classification report has nothing to attach to without an IAU name.
+
+    A bot that agrees with a person has the person's classification queued
+    instead of its own. Returns True when a report was queued or repointed.
     """
     classification = await session.scalar(
         sa.select(Classification)
@@ -706,7 +718,7 @@ async def auto_classification_publishing_async(session, classification_id):
         .where(Classification.id == classification_id)
     )
     if classification is None or not classification_is_reportable(classification):
-        return
+        return False
     author = await session.scalar(
         sa.select(User).where(User.id == classification.author_id)
     )
@@ -750,12 +762,12 @@ async def auto_classification_publishing_async(session, classification_id):
         None,
     )
     if sharing_service_group is None:
-        return
+        return False
     sharing_service = sharing_service_group.sharing_service
     error = await classification_report_error(session, obj)
     if error is not None:
         log(f"Not queuing a TNS classification report for {obj.id}: {error}")
-        return
+        return False
     # One report per object, whichever service filed it.
     existing = (
         await session.scalars(
@@ -797,16 +809,12 @@ async def auto_classification_publishing_async(session, classification_id):
             )
             if reported_classification is None or reported_classification.is_bot:
                 continue
-            if (
-                submission is not pending
-                or tns_classification_id(reported_classification.classification)
-                == tns_type
-                or reported_classification.classification
-                in classes_under(
-                    reported_classification.hierarchy, classification.classification
-                )
+            if submission is not pending or agrees_with_bot(
+                reported_classification.classification,
+                reported_classification.hierarchy,
+                classification.classification,
             ):
-                return
+                return False
     if pending is not None:
         # Repoint rather than skip: MultipleClassificationsForm posts a
         # parent class before its child, and the child is the one to report.
@@ -831,13 +839,46 @@ async def auto_classification_publishing_async(session, classification_id):
                 f"Repointed the pending TNS classification report for "
                 f"{obj.id} at classification {classification.id}"
             )
-            return
+            return True
     # A sent report blocks another of the same TNS type. One with no pinned
     # classification reported whichever was newest, so it blocks any.
     if None in reported_ids:
-        return
+        return False
     if tns_type in {tns_classification_id(r.classification) for r in reported.values()}:
-        return
+        return False
+    if author.is_bot:
+        by_person = (
+            await session.execute(
+                sa.select(
+                    Classification.id,
+                    Classification.classification,
+                    Taxonomy.hierarchy,
+                )
+                .join(User, User.id == Classification.author_id)
+                .join(Taxonomy, Taxonomy.id == Classification.taxonomy_id)
+                .where(
+                    Classification.obj_id == obj.id,
+                    Classification.ml.is_(False),
+                    sa.or_(
+                        Classification.probability.is_(None),
+                        Classification.probability > 0,
+                    ),
+                    User.is_bot.is_(False),
+                )
+                .order_by(Classification.created_at.desc())
+                .limit(1)
+            )
+        ).first()
+        if (
+            by_person is not None
+            and agrees_with_bot(
+                by_person.classification,
+                by_person.hierarchy,
+                classification.classification,
+            )
+            and await auto_classification_publishing_async(session, by_person.id)
+        ):
+            return True
     spectrum = await session.scalar(
         Spectrum.select(author)
         .options(
@@ -857,7 +898,7 @@ async def auto_classification_publishing_async(session, classification_id):
     blocker = "no spectrum" if spectrum is None else auto_report_blocker(spectrum, obj)
     if blocker is not None:
         log(f"Not queuing a TNS classification report for {obj.id}: {blocker}")
-        return
+        return False
     session.add(
         SharingServiceSubmission(
             sharing_service_id=sharing_service.id,
@@ -882,6 +923,7 @@ async def auto_classification_publishing_async(session, classification_id):
         f"Queued a TNS classification report for {obj.id} with sharing "
         f"service {sharing_service.id} (auto submission)"
     )
+    return True
 
 
 def destinations_not_withheld(obj, publish_to):

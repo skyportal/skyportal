@@ -28,7 +28,7 @@ interface NewFilterDialogProps {
   onClose: () => void;
   brokerId?: number;
   groupId?: number;
-  streamId?: number;
+  streamIds?: number[];
   version?: { altdata: any[]; filters?: any };
 }
 
@@ -37,7 +37,7 @@ const NewFilterDialog = ({
   onClose,
   brokerId,
   groupId,
-  streamId,
+  streamIds,
   version,
 }: NewFilterDialogProps) => {
   const navigate = useNavigate();
@@ -52,12 +52,15 @@ const NewFilterDialog = ({
   const [selectedStream, setSelectedStream] = useState<number | "">("");
   const [selectedBroker, setSelectedBroker] = useState<number | "">("");
   const group = groupId ?? selectedGroup;
-  const stream = streamId ?? selectedStream;
+  const lockedStream = streamIds?.length === 1 ? streamIds[0] : undefined;
+  const stream = lockedStream ?? selectedStream;
   const broker = brokerId ?? selectedBroker;
   const { currentData: groupData } = useGetGroupQuery(group, {
     skip: group === "",
   });
-  const groupStreams = groupData?.streams ?? [];
+  const groupStreams = (groupData?.streams ?? []).filter(
+    (s: any) => !streamIds || streamIds.includes(s.id),
+  );
   const filterBrokers = brokers.filter(
     (b) => b.id === brokerId || (b.active && b.filter_kind !== "none"),
   );
@@ -131,7 +134,7 @@ const NewFilterDialog = ({
                 label="Stream"
                 options={groupStreams}
                 value={stream === "" ? null : stream}
-                disabled={streamId !== undefined || group === ""}
+                disabled={lockedStream !== undefined || group === ""}
                 onChange={(id: number | null) => setSelectedStream(id ?? "")}
               />
             )}

@@ -36,6 +36,7 @@ from ...models import (
     Thumbnail,
     User,
 )
+from ...models.photometry import REDUCED_IMAGE_ORIGIN
 from ...utils.app import get_app_base_url
 from ...utils.assistant import is_enabled as assistant_enabled
 from ...utils.astronotes import (
@@ -109,7 +110,9 @@ _RELEVANT_HUMAN_COMMENT_RE = re.compile(
 
 def peak_photometry(session, obj_id, group_ids, *, as_of_dt: datetime | None = None):
     stmt = Photometry.select(session.user_or_token, mode="read").where(
-        Photometry.obj_id == obj_id, Photometry.mag.isnot(None)
+        Photometry.obj_id == obj_id,
+        Photometry.mag.isnot(None),
+        Photometry.origin.is_distinct_from(REDUCED_IMAGE_ORIGIN),
     )
     if group_ids:
         stmt = stmt.where(Photometry.groups.any(Group.id.in_(group_ids)))
@@ -1493,6 +1496,7 @@ class SourcePublicationReportHandler(BaseHandler):
                     body.stream_ids,
                     session,
                     created_before=as_of_dt,
+                    include_reduced=False,
                 )
                 if body.include_photometry
                 else []
@@ -2314,7 +2318,12 @@ class SourcePublicationCheckHandler(BaseHandler):
 
         with self.Session() as session:
             photometry = get_photometry(
-                obj_id, [], [], session, created_before=as_of_dt
+                obj_id,
+                [],
+                [],
+                session,
+                created_before=as_of_dt,
+                include_reduced=False,
             )
             spectroscopy = get_spectroscopy(
                 obj_id, [], session, created_before=as_of_dt

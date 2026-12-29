@@ -27,6 +27,7 @@ from ..enum_types import (
     default_spectrum_type,
 )
 from .group import accessible_by_groups_members
+from .sync_copy import SyncCopyMixin
 
 
 class NumpyArray(sa.types.TypeDecorator):
@@ -48,7 +49,7 @@ class NumpyArray(sa.types.TypeDecorator):
         return np.array(value)
 
 
-class Spectrum(Base):
+class Spectrum(Base, SyncCopyMixin):
     """Wavelength-dependent measurement of the flux of an object through a
     dispersive element."""
 

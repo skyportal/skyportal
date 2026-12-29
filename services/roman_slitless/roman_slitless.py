@@ -197,7 +197,7 @@ def spectrum_data(spectrum, obj_id, instrument_id, settings):
 
 async def _post_spectrum(data, user_id):
     async with models.async_plain_session_factory() as session:
-        return await post_spectrum(data, user_id, session)
+        return await post_spectrum(data, user_id, session, sync=False)
 
 
 def replace_spectrum(spectrum_id, data):

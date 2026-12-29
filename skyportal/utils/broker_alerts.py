@@ -7,6 +7,8 @@ _ALERT_SUMMARY_FIELDS = (
     "band",
     "magpsf",
     "sigmapsf",
+    "psfFlux",
+    "psfFluxErr",
     "diffmaglim",
     "ra",
     "dec",

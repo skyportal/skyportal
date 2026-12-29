@@ -7,6 +7,7 @@ const CONTROL_ROWS = [
   { height: 33, widths: ["24rem", "11rem"] },
   { height: 24, widths: ["8rem", "10rem", "7rem", "8rem"] },
 ];
+const FITS_ROW = { height: 30, widths: ["9rem"] };
 const DUPLICATES_ROW = { height: 32, widths: ["40rem"] };
 
 interface PhotometryPlotSkeletonProps {
@@ -42,11 +43,6 @@ const PhotometryPlotSkeleton = ({
       ))}
     </Box>
     <Skeleton variant="rounded" width="100%" height={height} />
-    {showRunFit && (
-      <Box sx={{ paddingX: 2, paddingY: "0.3rem" }}>
-        <Skeleton variant="rounded" width="4.25rem" height={32} />
-      </Box>
-    )}
     <Box
       sx={{
         display: "flex",
@@ -58,23 +54,25 @@ const PhotometryPlotSkeleton = ({
         paddingY: 1.5,
       }}
     >
-      {[...CONTROL_ROWS, ...(showDuplicates ? [DUPLICATES_ROW] : [])].map(
-        ({ height: rowHeight, widths }, row) => (
-          <Box
-            key={`control-${row}`}
-            sx={{ display: "flex", columnGap: 3, overflow: "hidden" }}
-          >
-            {widths.map((width, index) => (
-              <Skeleton
-                key={`control-${row}-${index}`}
-                variant="rounded"
-                width={width}
-                height={rowHeight}
-              />
-            ))}
-          </Box>
-        ),
-      )}
+      {[
+        ...CONTROL_ROWS,
+        ...(showRunFit ? [FITS_ROW] : []),
+        ...(showDuplicates ? [DUPLICATES_ROW] : []),
+      ].map(({ height: rowHeight, widths }, row) => (
+        <Box
+          key={`control-${row}`}
+          sx={{ display: "flex", columnGap: 3, overflow: "hidden" }}
+        >
+          {widths.map((width, index) => (
+            <Skeleton
+              key={`control-${row}-${index}`}
+              variant="rounded"
+              width={width}
+              height={rowHeight}
+            />
+          ))}
+        </Box>
+      ))}
     </Box>
   </Box>
 );

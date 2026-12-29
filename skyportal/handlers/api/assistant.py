@@ -14,6 +14,7 @@ from ...utils.assistant import (
     is_enabled,
     post_to_assistant,
 )
+from ...utils.reasoning_ledger_db import get_provenance_map_async
 from ..base import BaseHandler
 
 _, cfg = load_env()
@@ -97,12 +98,25 @@ class AssistantMessageHandler(BaseHandler):
         query = self.parse_query(AssistantChannelQuery)
 
         async with self.AsyncSession() as session:
-            messages = await session.scalars(
-                AssistantMessage.select(session.user_or_token)
-                .where(*_mine(self.associated_user_object.id, query.channel))
-                .order_by(AssistantMessage.created_at)
+            messages = (
+                await session.scalars(
+                    AssistantMessage.select(session.user_or_token)
+                    .where(*_mine(self.associated_user_object.id, query.channel))
+                    .order_by(AssistantMessage.created_at)
+                )
+            ).all()
+            provenance_map = await get_provenance_map_async(
+                session, "assistant_message", [m.id for m in messages]
             )
-            return self.success(data=[message.to_dict() for message in messages])
+            return self.success(
+                data=[
+                    {
+                        **message.to_dict(),
+                        "provenance": provenance_map.get(str(message.id)),
+                    }
+                    for message in messages
+                ]
+            )
 
     @auth_or_token
     async def post(self, *, body: AssistantMessagePostBody = None):

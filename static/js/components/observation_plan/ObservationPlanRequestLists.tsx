@@ -1,10 +1,6 @@
 import { useState, useEffect } from "react";
 import CircularProgress from "@mui/material/CircularProgress";
-import Accordion from "@mui/material/Accordion";
-import AccordionSummary from "@mui/material/AccordionSummary";
-import AccordionDetails from "@mui/material/AccordionDetails";
 import Typography from "@mui/material/Typography";
-import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import Dialog from "@mui/material/Dialog";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
@@ -15,6 +11,7 @@ import Box from "@mui/material/Box";
 import IconButton from "@mui/material/IconButton";
 import Stack from "@mui/material/Stack";
 import Tooltip from "@mui/material/Tooltip";
+import AltRouteIcon from "@mui/icons-material/AltRoute";
 import DeleteOutlineOutlined from "@mui/icons-material/DeleteOutlineOutlined";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
@@ -26,8 +23,13 @@ import { showNotification } from "baselayer/components/Notifications";
 import { useAppDispatch } from "../../types/hooks";
 import Button from "../Button";
 import JsonCell from "../JsonCell";
-import StyledDataGrid, { DataGridToolbar } from "../StyledDataGrid";
+import CollapsibleDataGrid from "../CollapsibleDataGrid";
+import StyledDataGrid from "../StyledDataGrid";
 
+import {
+  useDecideCampaignMutation,
+  useGetCampaignsQuery,
+} from "../../ducks/campaign";
 import {
   useGetGcnEventQuery,
   useGetObservationPlanRequestsQuery,
@@ -42,6 +44,7 @@ import AddSurveyEfficiencyObservationPlanPage from "../survey_efficiency/AddSurv
 import AddRunFromObservationPlanPage from "./AddRunFromObservationPlanPage";
 import ObservationPlanGlobe from "./ObservationPlanGlobe";
 import ObservationPlanSummaryStatistics from "./ObservationPlanSummaryStatistics";
+import { PLANNED_STATUSES, QUEUED_STATUSES } from "./planStatuses";
 import {
   useGetInstrumentObsplanFormsQuery,
   useGetInstrumentsQuery,
@@ -53,6 +56,7 @@ dayjs.extend(utc);
 const STATUS_COLORS: Record<string, "success" | "warning" | "primary"> = {
   complete: "success",
   "submitted to telescope queue": "warning",
+  "submitted to telescope queue (rehearsal)": "warning",
   running: "primary",
 };
 
@@ -60,18 +64,12 @@ const statusColor = (status: string) =>
   STATUS_COLORS[status] ??
   (/^(failed|rejected)/.test(status) ? "error" : "default");
 
-const PLANNED_STATUSES = ["complete", "submitted to telescope queue"];
-
 const actionsSx = {
   display: "flex",
   alignItems: "center",
   gap: 0.5,
   "& .MuiButton-root": { whiteSpace: "nowrap" },
 };
-
-const RequestsToolbar = () => (
-  <DataGridToolbar showExpandAll showQuickFilter={false} />
-);
 
 interface ObservationPlanRequestListsProps {
   dateobs: string;
@@ -88,6 +86,82 @@ const ObservationPlanRequestLists = ({
   const { data: observationPlanRequests } = useGetObservationPlanRequestsQuery(
     gcnEvent?.id ?? skipToken,
   );
+  const { data: eventCampaigns = [] } = useGetCampaignsQuery(
+    gcnEvent?.id ?? skipToken,
+  );
+  const [decideCampaign, { isLoading: isLinkingCampaign }] =
+    useDecideCampaignMutation();
+  const [campaignMenu, setCampaignMenu] = useState<{
+    anchor: HTMLElement;
+    requestId: number;
+  } | null>(null);
+
+  const attachedCampaignByRequestId: Record<
+    number,
+    { campaignLabel: string; stepKey: string }
+  > = {};
+  const adoptableSteps: Record<
+    string,
+    {
+      campaignId: number;
+      campaignLabel: string;
+      stepKey: string;
+      stepState: string;
+    }[]
+  > = {};
+  eventCampaigns.forEach((campaign) => {
+    const campaignLabel =
+      campaign.plan_key && campaign.plan_key !== "default"
+        ? campaign.plan_key
+        : `Campaign #${campaign.id}`;
+    campaign.steps.forEach((step) => {
+      if (step.request_id != null) {
+        attachedCampaignByRequestId[step.request_id] = {
+          campaignLabel,
+          stepKey: step.key,
+        };
+      } else if (
+        campaign.can_manage &&
+        !campaign.stopped_at &&
+        ["pending", "active"].includes(campaign.state) &&
+        step.request_kind === "observation_plan" &&
+        ["waiting", "awaiting_approval", "expired"].includes(step.state) &&
+        step.instrument_id != null
+      ) {
+        const target = `${step.instrument_id}:${campaign.group_id}`;
+        const bucket = adoptableSteps[target] ?? [];
+        bucket.push({
+          campaignId: campaign.id,
+          campaignLabel,
+          stepKey: step.key,
+          stepState: step.state,
+        });
+        adoptableSteps[target] = bucket;
+      }
+    });
+  });
+
+  const handleLinkToCampaign = async (
+    campaignId: number,
+    campaignLabel: string,
+    stepKey: string,
+    requestId: number,
+  ) => {
+    setCampaignMenu(null);
+    const result = await decideCampaign({
+      campaignId,
+      action: "adopt_request",
+      step: stepKey,
+      request_id: requestId,
+    });
+    if ("data" in result) {
+      dispatch(
+        showNotification(
+          `Linked observation plan #${requestId} to ${campaignLabel} (${stepKey})`,
+        ),
+      );
+    }
+  };
   const [fetchObservationPlan, { data: fetchedObservationPlan = null }] =
     useLazyGetObservationPlanQuery();
   const [deleteObservationPlanRequest] =
@@ -328,6 +402,59 @@ const ObservationPlanRequestLists = ({
             gcnevent={gcnEvent}
             observationplanRequest={observationplanRequest}
           />
+          {!attachedCampaignByRequestId[observationplanRequest.id] &&
+            observationplanRequest.status !== "failed to process" &&
+            !/^(deleted|rejected)/.test(observationplanRequest.status) &&
+            (adoptableSteps[
+              `${instrument_id}:${observationplanRequest.allocation?.group_id}`
+            ]?.length ?? 0) > 0 && (
+              <>
+                <Tooltip title="Link this observation plan to a coordinated campaign step">
+                  <span>
+                    <IconButton
+                      size="small"
+                      color="primary"
+                      aria-label="Link to campaign step"
+                      disabled={isLinkingCampaign}
+                      onClick={(e: React.MouseEvent<HTMLElement>) =>
+                        setCampaignMenu({
+                          anchor: e.currentTarget,
+                          requestId: observationplanRequest.id,
+                        })
+                      }
+                    >
+                      <AltRouteIcon fontSize="small" />
+                    </IconButton>
+                  </span>
+                </Tooltip>
+                <Menu
+                  anchorEl={campaignMenu?.anchor}
+                  open={campaignMenu?.requestId === observationplanRequest.id}
+                  onClose={() => setCampaignMenu(null)}
+                >
+                  {(
+                    adoptableSteps[
+                      `${instrument_id}:${observationplanRequest.allocation?.group_id}`
+                    ] ?? []
+                  ).map((target) => (
+                    <MenuItem
+                      key={`${target.campaignId}:${target.stepKey}`}
+                      onClick={() =>
+                        handleLinkToCampaign(
+                          target.campaignId,
+                          target.campaignLabel,
+                          target.stepKey,
+                          observationplanRequest.id,
+                        )
+                      }
+                    >
+                      Link to {target.campaignLabel} · {target.stepKey} (
+                      {target.stepState.replaceAll("_", " ")})
+                    </MenuItem>
+                  ))}
+                </Menu>
+              </>
+            )}
           {implementsDelete && isDeleting === observationplanRequest.id ? (
             <CircularProgress size={20} />
           ) : (
@@ -358,7 +485,7 @@ const ObservationPlanRequestLists = ({
         return <CircularProgress size={20} />;
       if (
         observationplanRequest?.observation_plans?.length &&
-        ["complete", "submitted to telescope queue"].includes(
+        PLANNED_STATUSES.includes(
           observationplanRequest?.observation_plans[0]?.status,
         ) &&
         observationplanRequest?.observation_plans[0]?.statistics?.length &&
@@ -383,8 +510,7 @@ const ObservationPlanRequestLists = ({
             </Button>
           )}
           {implementsRemove &&
-            observationplanRequest.status ===
-              "submitted to telescope queue" && (
+            QUEUED_STATUSES.includes(observationplanRequest.status) && (
               <Button
                 onClick={() => handleRemove(observationplanRequest.id)}
                 size="small"
@@ -511,14 +637,29 @@ const ObservationPlanRequestLists = ({
             row.payload?.extended_to_next_night &&
               "Night almost over: plan extended to the next night",
           ].filter(Boolean);
+          const linkedCampaign = attachedCampaignByRequestId[row.id];
           return (
             <Box>
-              <Chip
-                size="small"
-                variant="outlined"
-                label={label}
-                color={statusColor(label)}
-              />
+              <Stack
+                direction="row"
+                spacing={0.5}
+                sx={{ alignItems: "center", flexWrap: "wrap" }}
+              >
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  label={label}
+                  color={statusColor(label)}
+                />
+                {linkedCampaign && (
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    color="info"
+                    label={`${linkedCampaign.campaignLabel} · ${linkedCampaign.stepKey}`}
+                  />
+                )}
+              </Stack>
               {notes.map((note) => (
                 <Typography
                   key={note}
@@ -633,41 +774,35 @@ const ObservationPlanRequestLists = ({
         const { name } = instLookUp[instrument_id];
         const requests = requestsGroupedByInstId[instrument_id];
         return (
-          <Accordion
+          <Box
             key={instrument_id}
-            disableGutters
-            variant="outlined"
-            sx={{ "&::before": { display: "none" } }}
+            data-testid={`${name}_observationplanRequestsTable`}
           >
-            <AccordionSummary
-              expandIcon={<ExpandMoreIcon />}
-              data-testid={`${name}-requests-header`}
-            >
-              <Typography variant="subtitle1">{name}</Typography>
-              <Typography
-                variant="body2"
-                sx={{ color: "text.secondary", ml: 1, alignSelf: "center" }}
-              >
-                {requests.length} request{requests.length > 1 ? "s" : ""}
-              </Typography>
-            </AccordionSummary>
-            <AccordionDetails
-              data-testid={`${name}_observationplanRequestsTable`}
-              sx={{ p: 0 }}
-            >
-              <StyledDataGrid
-                autoHeight
-                getRowHeight={() => "auto"}
-                rows={requests}
-                columns={getDataTableColumns(instrument_id)}
-                disableColumnFilter
-                hideFooter={requests.length <= 25}
-                slots={{ toolbar: RequestsToolbar }}
-                showToolbar
-                sx={{ border: 0, "& .MuiDataGrid-cell": { py: 1 } }}
-              />
-            </AccordionDetails>
-          </Accordion>
+            <CollapsibleDataGrid
+              title={
+                <>
+                  {name}
+                  <Typography
+                    component="span"
+                    variant="body2"
+                    sx={{ color: "text.secondary", ml: 1 }}
+                  >
+                    {requests.length} request{requests.length > 1 ? "s" : ""}
+                  </Typography>
+                </>
+              }
+              toolbar={{ showExpandAll: true, showQuickFilter: false }}
+              getRowHeight={() => "auto"}
+              rows={requests}
+              columns={getDataTableColumns(instrument_id)}
+              disableColumnFilter
+              hideFooter={requests.length <= 25}
+              sx={{
+                "& .MuiTypography-h6": { fontSize: "1rem", fontWeight: 400 },
+                "& .MuiDataGrid-cell": { py: 1 },
+              }}
+            />
+          </Box>
         );
       })}
     </Stack>

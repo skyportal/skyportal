@@ -39,7 +39,14 @@ STATES = (
     "rejected",  # partner refused
     "removed",  # torn down on either side
 )
-DATA_TYPES = ("saved_sources", "comments", "filters", "classifications", "photometry")
+DATA_TYPES = (
+    "saved_sources",
+    "comments",
+    "filters",
+    "classifications",
+    "photometry",
+    "spectra",
+)
 
 # ACLs each data type requires on the bot token. Keys must stay in sync with
 # DATA_TYPES; values must stay within the "Sync bot" role's ACLs in
@@ -56,6 +63,7 @@ DATA_TYPE_ACLS = {
         "Manage instruments",
         "Manage telescopes",
     ],
+    "spectra": ["Upload data"],
 }
 
 

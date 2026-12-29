@@ -96,6 +96,11 @@ class UnsourcedFinderGetQuery(BaseModel):
     )
 
 
+def _query_gaia_source(query_string: str):
+    with GaiaQuery() as gaia_query:
+        return gaia_query.query(query_string)
+
+
 class UnsourcedFinderHandler(BaseHandler):
     @auth_or_token
     async def get(self, *, query: UnsourcedFinderGetQuery = None):
@@ -152,8 +157,14 @@ class UnsourcedFinderHandler(BaseHandler):
                 WHERE gaia.source_id={catalog_id}
                 ) AS subquery
             """
-            gaia_query = GaiaQuery()
-            response = gaia_query.query(query_string)
+            response = await IOLoop.current().run_in_executor(
+                None, _query_gaia_source, query_string
+            )
+            if response is None:
+                return self.error(
+                    "Gaia TAP servers are currently unavailable. Please try again later.",
+                    status=503,
+                )
             if len(response) != 1:
                 return self.error(
                     f"Cannot get position information for `catalog_id` = {catalog_id}"

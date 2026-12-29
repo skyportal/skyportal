@@ -60,6 +60,7 @@ class BrokerResponse(BaseModel):
 
     id: int
     name: str | None = None
+    acknowledgment: str | None = None
     broker_classname: (
         Literal[
             "GENERICBROKER",
@@ -322,6 +323,10 @@ class BrokerPostBody(BaseModel):
         default=False,
         description="Make this the broker serving the source page's photometry.",
     )
+    acknowledgment: str | None = Field(
+        default=None,
+        description="Acknowledgment sentence for papers citing this broker.",
+    )
 
 
 class BrokerPatchBody(BaseModel):
@@ -330,6 +335,10 @@ class BrokerPatchBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(default=None, description="Name of the broker connection.")
+    acknowledgment: str | None = Field(
+        default=None,
+        description="Acknowledgment sentence for papers citing this broker.",
+    )
     active: bool | None = Field(
         default=None, description="Whether the broker connection is active."
     )
@@ -590,6 +599,31 @@ class BrokerAlertsGetQuery(BaseModel):
     jd_start: float | None = Field(default=None, description="Earliest alert JD.")
     jd_end: float | None = Field(default=None, description="Latest alert JD.")
     survey: str | None = Field(default=None, description="Survey to query.")
+    dateobs: str | None = Field(
+        default=None,
+        description=(
+            "GCN event dateobs whose localization skymap bounds the search "
+            "(for brokers supporting query_skymap), instead of an object or a "
+            "position. Without jd_start and jd_end it covers 1 day before to 6 "
+            "days after the event."
+        ),
+    )
+    localization_name: str | None = Field(
+        default=None,
+        description=(
+            "Specific localization name for `dateobs`; defaults to the newest "
+            "localization."
+        ),
+    )
+    credible_level: float | None = Field(
+        default=None,
+        gt=0,
+        le=100,
+        description=(
+            "Credible region for skymap search: fraction in (0, 1] or "
+            "percentage in (1, 100] (default 0.9)."
+        ),
+    )
 
     @model_validator(mode="after")
     def _check_radius(self):
@@ -601,6 +635,15 @@ class BrokerAlertsGetQuery(BaseModel):
             raise ValueError(
                 f"radius must be at most {MAX_ALERT_SEARCH_RADIUS_ARCSEC:g} arcsec."
             )
+        return self
+
+    @model_validator(mode="after")
+    def _check_skymap(self):
+        if self.dateobs is not None and any(
+            value is not None
+            for value in (self.objectId, self.candid, self.designation, self.ra)
+        ):
+            raise ValueError("Give dateobs or an object or position, not both.")
         return self
 
 

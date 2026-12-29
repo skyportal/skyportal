@@ -1,3 +1,4 @@
+import itertools
 import sys
 import time
 import traceback
@@ -26,7 +27,7 @@ from skyportal.utils.data_access import (
     validate_photometry_options,
 )
 from skyportal.utils.hermes_submission import submit_to_hermes
-from skyportal.utils.mpc_submission import submit_to_mpc
+from skyportal.utils.mpc_submission import submit_identification, submit_to_mpc, wamo
 from skyportal.utils.naive_datetime import utcnow_naive
 from skyportal.utils.services import check_loaded
 from skyportal.utils.tns_submission import (
@@ -47,6 +48,9 @@ log = make_log("sharing_service_queue")
 
 # Defensive guardrail so a stuck query can't wedge a backend.
 STATEMENT_TIMEOUT = "120s"
+
+MPC_PROCESSING_TIME = timedelta(minutes=30)
+MPC_MANUAL_QUEUE_TIME = timedelta(days=7)
 
 tns_retrieval_microservice_url = (
     f"http://{cfg['hosts.tns_retrieval_queue']}:{cfg['ports.tns_retrieval_queue']}"
@@ -546,6 +550,58 @@ def process_mpc_submission_requests():
             time.sleep(5)
 
 
+def process_mpc_identifications():
+    """Link the nights of a submitted track once the MPC has put them in its ITF."""
+    session_context_id.set(uuid.uuid4().hex)
+
+    while True:
+        try:
+            with DBSession() as session:
+                session.execute(
+                    sa.text(f"SET statement_timeout = '{STATEMENT_TIMEOUT}'")
+                )
+                submissions = session.scalars(
+                    sa.select(SharingServiceSubmission)
+                    .where(
+                        SharingServiceSubmission.publish_to_mpc.is_(True),
+                        SharingServiceSubmission.mpc_status == "submitted",
+                        SharingServiceSubmission.mpc_submission_id.is_not(None),
+                        SharingServiceSubmission.mpc_identification_status.is_(None),
+                        SharingServiceSubmission.created_at
+                        < utcnow_naive() - MPC_PROCESSING_TIME,
+                    )
+                    .order_by(SharingServiceSubmission.created_at.asc())
+                ).all()
+                for batch in itertools.batched(submissions, 15):
+                    outcomes = wamo([s.mpc_submission_id for s in batch])
+                    for submission in batch:
+                        try:
+                            placed = submit_identification(
+                                submission,
+                                session.get(
+                                    SharingService, submission.sharing_service_id
+                                ),
+                                session.get(User, submission.user_id),
+                                outcomes.get(submission.mpc_submission_id) or [],
+                            )
+                        except Exception as e:
+                            log(f"Error linking MPC submission {submission.id}: {e}")
+                            submission.mpc_identification_status = f"Error: {e}"
+                            placed = True
+                        if (
+                            not placed
+                            and submission.created_at
+                            < utcnow_naive() - MPC_MANUAL_QUEUE_TIME
+                        ):
+                            submission.mpc_identification_status = (
+                                "not placed by the MPC after a week"
+                            )
+                        session.commit()
+        except Exception as e:
+            log(f"Error in MPC identification loop, retrying: {e}")
+        time.sleep(600)
+
+
 def validate_submission_requests():
     """Service to query TNS for the status of submitted AT reports and update the SharingServiceSubmission table."""
     session_context_id.set(uuid.uuid4().hex)
@@ -553,8 +609,8 @@ def validate_submission_requests():
         time.sleep(5)
         try:
             with DBSession() as session:
-                # Reprocess TNS submissions with status 504. Reset to pending if older than 5 min
-                # Confirm if reported. Label them appropriately if a newer one succeeded (same object/service)
+                # Retry submissions TNS did not answer, every 5 min for a day
+                # Confirm if reported. Label them appropriately if there is a newer one (same object/service)
                 try:
                     # Guardrail so a stuck query can't wedge a backend.
                     session.execute(
@@ -562,19 +618,32 @@ def validate_submission_requests():
                     )
                     failed_submission_requests = session.scalars(
                         sa.select(SharingServiceSubmission).where(
-                            SharingServiceSubmission.tns_status.ilike(
-                                "%504 - Gateway Time-out%"
+                            sa.or_(
+                                SharingServiceSubmission.tns_status.ilike(
+                                    "%504 - Gateway Time-out%"
+                                ),
+                                # raised before the report is sent, so a retry cannot duplicate it
+                                SharingServiceSubmission.tns_status.ilike(
+                                    "%Request failed%504 Gateway Time-out%"
+                                ),
+                                SharingServiceSubmission.tns_status.ilike(
+                                    "%Read timed out%"
+                                ),
                             ),
                             SharingServiceSubmission.modified
                             < utcnow_naive() - timedelta(minutes=5),
+                            sa.func.coalesce(
+                                SharingServiceSubmission.tns_send_after,
+                                SharingServiceSubmission.created_at,
+                            )
+                            > utcnow_naive() - timedelta(days=1),
                         )
                     ).all()
                     log(
                         f"Found {len(failed_submission_requests)} failed TNS submission requests to re-set..."
                     )
                     for submission_request in failed_submission_requests:
-                        # If a newer submission for the same object/service is submitted or confirmed
-                        # don't re-set this one but label it appropriately
+                        # Only re-set the newest one, or the same report would be sent twice
                         recent_submission_request = session.scalar(
                             sa.select(SharingServiceSubmission).where(
                                 SharingServiceSubmission.obj_id
@@ -585,18 +654,11 @@ def validate_submission_requests():
                                 > submission_request.created_at,
                                 SharingServiceSubmission.tns_report_type
                                 == submission_request.tns_report_type,
-                                sa.or_(
-                                    SharingServiceSubmission.tns_status.ilike(
-                                        "%submitted%"
-                                    ),
-                                    SharingServiceSubmission.tns_status.ilike(
-                                        "%confirmed%"
-                                    ),
-                                ),
+                                SharingServiceSubmission.publish_to_tns.is_(True),
                             )
                         )
                         if recent_submission_request is not None:
-                            submission_request.tns_status = "Error: TNS was unresponsive at some point during processing, but a more recent submission request (from the same sharing service) reported the object since."
+                            submission_request.tns_status = "Error: TNS was unresponsive at some point during processing, but a more recent submission request (from the same sharing service) replaced it."
                             continue
 
                         # let's check if the object is already on TNS and submitted by this sharing service, in which case we can mark the submission request as confirmed
@@ -616,7 +678,7 @@ def validate_submission_requests():
                             and obj.tns_info.get("reporting_group", {}).get("group_id")
                             is not None
                             and obj.tns_info.get("reporting_group", {}).get("group_id")
-                            == submission_request.sharing_service.tns_source_group_id
+                            == submission_request.sharing_service.tns_reporting_group_id
                             and obj.tns_info.get("discoverer") is not None
                             and (
                                 (
@@ -810,16 +872,18 @@ def service(*args, **kwargs):
     t2 = Thread(target=validate_submission_requests)
     t3 = Thread(target=process_trove_submission_requests)
     t4 = Thread(target=process_mpc_submission_requests)
+    t5 = Thread(target=process_mpc_identifications)
     t.start()
     t2.start()
     t3.start()
     t4.start()
+    t5.start()
     while True:
         log("Sharing service submission queue heartbeat")
         time.sleep(120)
         # Exit if any worker thread died (e.g. DB connection drop in a context
         # manager exit, outside the loop's try/except) so supervisor restarts us.
-        if not (t.is_alive() and t2.is_alive() and t3.is_alive() and t4.is_alive()):
+        if not all(thread.is_alive() for thread in (t, t2, t3, t4, t5)):
             log("A sharing service worker thread died, exiting for supervisor restart")
             sys.exit(1)
 

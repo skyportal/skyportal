@@ -3,6 +3,8 @@ import Box from "@mui/material/Box";
 import CircularProgress from "@mui/material/CircularProgress";
 import Typography from "@mui/material/Typography";
 
+import { PLANNED_STATUSES } from "./planStatuses";
+
 interface ObservationPlanSummaryStatisticsProps {
   observationplanRequest: {
     id?: number;
@@ -43,11 +45,7 @@ const ObservationPlanSummaryStatistics = ({
   const summaryStatistics =
     observationplanRequest?.observation_plans?.[0]?.statistics;
 
-  if (
-    !["complete", "submitted to telescope queue"].includes(
-      observationplanRequest?.status as string,
-    )
-  ) {
+  if (!PLANNED_STATUSES.includes(observationplanRequest?.status as string)) {
     return "Only available for completed requests.";
   }
 

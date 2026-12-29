@@ -96,7 +96,7 @@ def find_instrument_id(session, name):
 
 async def _post_spectrum(data):
     async with models.async_plain_session_factory() as session:
-        await post_spectrum(data, bot_user_id, session)
+        await post_spectrum(data, bot_user_id, session, sync=False)
 
 
 def ingest_dataset(missions, dataset, skipped):

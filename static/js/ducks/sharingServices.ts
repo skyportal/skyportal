@@ -100,6 +100,13 @@ export const sharingServicesApi = skyportalApi.injectEndpoints({
       }),
       providesTags: ["SharingServiceSubmission"],
     }),
+    getTNSValues: build.query<
+      RouteData<"GET /api/sharing_service/tns_values">,
+      void
+    >({
+      query: () => ({ url: "api/sharing_service/tns_values" }),
+      extraOptions: { suppressErrorNotification: true },
+    }),
     getTNSClassifications: build.query<
       RouteData<"GET /api/sharing_service/tns_classifications">,
       { days: number }
@@ -229,6 +236,13 @@ export const sharingServicesApi = skyportalApi.injectEndpoints({
       }),
       invalidatesTags: ["SharingServiceSubmission"],
     }),
+    cancelSharingServiceSubmission: build.mutation<unknown, number>({
+      query: (id) => ({
+        url: `api/sharing_service/submission/${id}`,
+        method: "DELETE",
+      }),
+      invalidatesTags: ["SharingServiceSubmission"],
+    }),
   }),
 });
 
@@ -247,6 +261,7 @@ export const {
   useGetSharingServicesQuery,
   useGetSharingServiceSubmissionsQuery,
   useGetTNSClassificationsQuery,
+  useGetTNSValuesQuery,
   useAddSharingServiceMutation,
   useEditSharingServiceMutation,
   useDeleteSharingServiceMutation,
@@ -259,4 +274,5 @@ export const {
   useDeleteSharingServiceCoauthorMutation,
   useReorderSharingServiceCoauthorsMutation,
   useAddSharingServiceSubmissionMutation,
+  useCancelSharingServiceSubmissionMutation,
 } = sharingServicesApi;

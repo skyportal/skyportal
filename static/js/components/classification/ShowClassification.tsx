@@ -1,5 +1,6 @@
 import { useGetProfileQuery } from "../../ducks/profile";
 import { type ReactNode, useState } from "react";
+import { Link } from "react-router-dom";
 import Tooltip, { type TooltipProps } from "@mui/material/Tooltip";
 import Chip from "@mui/material/Chip";
 import Box from "@mui/material/Box";
@@ -151,11 +152,13 @@ export const formatProbability = (probability: any) =>
 
 interface ClassificationRowProps {
   classifications: Record<string, any>[];
+  linkedObjId?: string;
   fontSize?: string;
 }
 
 const ClassificationRow = ({
   classifications,
+  linkedObjId,
   fontSize = "1rem",
 }: ClassificationRowProps) => {
   const dispatch = useAppDispatch();
@@ -270,6 +273,24 @@ const ClassificationRow = ({
                 py: 1,
               }}
             >
+              {linkedObjId && (
+                <Typography variant="body2" color="text.secondary">
+                  From linked source{" "}
+                  <Box
+                    component={Link}
+                    to={`/source/${linkedObjId}`}
+                    sx={{
+                      fontWeight: 600,
+                      color: "text.primary",
+                      textDecoration: "none",
+                      transition: "color 150ms",
+                      "&:hover": { color: "primary.main" },
+                    }}
+                  >
+                    {linkedObjId}
+                  </Box>
+                </Typography>
+              )}
               {classifications.map((cls) => (
                 <Box
                   key={cls["id"]}
@@ -298,20 +319,29 @@ const ClassificationRow = ({
         }
       >
         <Chip
-          label={label}
+          label={linkedObjId ? `${label} (${linkedObjId})` : label}
           size="small"
+          variant={linkedObjId ? "outlined" : "filled"}
           sx={(theme) => ({
             fontSize,
-            fontWeight: "bold",
-            ...(backgroundColor
-              ? { backgroundColor, color: getContrastColor(backgroundColor) }
-              : {
-                  color: legibleColor(
-                    originColor,
+            fontWeight: linkedObjId ? 400 : "bold",
+            ...(linkedObjId
+              ? {
+                  color: "text.secondary",
+                  borderColor: legibleColor(
+                    originColor || backgroundColor,
                     theme.palette.mode === "dark",
-                    0.4,
                   ),
-                }),
+                }
+              : backgroundColor
+                ? { backgroundColor, color: getContrastColor(backgroundColor) }
+                : {
+                    color: legibleColor(
+                      originColor,
+                      theme.palette.mode === "dark",
+                      0.4,
+                    ),
+                  }),
           })}
         />
       </Tooltip>
@@ -327,6 +357,7 @@ const ClassificationRow = ({
 
 interface ShowClassificationProps {
   classifications: Record<string, any>[];
+  objId: string;
   taxonomyList: Record<string, any>[];
   shortened?: boolean;
   fontSize?: string;
@@ -334,6 +365,7 @@ interface ShowClassificationProps {
 
 function ShowClassification({
   classifications,
+  objId,
   taxonomyList,
   shortened = false,
   fontSize = "1rem",
@@ -362,6 +394,9 @@ function ShowClassification({
         c["probability"] >= mlMinProbability,
     )
     .sort((a, b) => {
+      const linkedA = a["obj_id"] === objId ? 0 : 1;
+      const linkedB = b["obj_id"] === objId ? 0 : 1;
+      if (linkedA !== linkedB) return linkedA - linkedB;
       const mlA = a["ml"] ? 1 : 0;
       const mlB = b["ml"] ? 1 : 0;
       if (mlA !== mlB) return mlA - mlB;
@@ -370,7 +405,8 @@ function ShowClassification({
 
   const classificationsGrouped = sorted_classifications.reduce(
     (r: Record<string, any[]>, a: any) => {
-      r[a.classification] = [...(r[a.classification] || []), a];
+      const key = `${a.obj_id}|${a.classification}`;
+      r[key] = [...(r[key] || []), a];
       return r;
     },
     {},
@@ -405,10 +441,11 @@ function ShowClassification({
       }}
     >
       {!shortened && <b>Classification: </b>}
-      {keys.map((key) => (
+      {Object.entries(classificationsGrouped).map(([key, group]) => (
         <ClassificationRow
           key={key}
-          classifications={classificationsGrouped[key] ?? []}
+          classifications={group}
+          linkedObjId={group[0].obj_id === objId ? undefined : group[0].obj_id}
           fontSize={fontSize}
         />
       ))}

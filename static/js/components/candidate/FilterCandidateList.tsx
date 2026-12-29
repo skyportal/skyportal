@@ -180,6 +180,7 @@ interface FilterCandidateListProps {
   numPerPage: number;
   setSearchParams: (params: Record<string, any>) => void;
   setScanView: (view: ScanView) => void;
+  defaultGroupIDs?: number[] | undefined;
 }
 
 const FilterCandidateList = ({
@@ -187,6 +188,7 @@ const FilterCandidateList = ({
   numPerPage,
   setSearchParams,
   setScanView,
+  defaultGroupIDs,
 }: FilterCandidateListProps) => {
   const dispatch = useAppDispatch();
   const { data: allFilters = [], isLoading: filtersLoading } =
@@ -201,7 +203,11 @@ const FilterCandidateList = ({
   );
 
   const [searchParams] = useSearchParams();
-  const [linkProfile] = useState(() => linkedProfile(searchParams));
+  const [linkProfile] = useState(
+    () =>
+      linkedProfile(searchParams) ??
+      (defaultGroupIDs?.length ? { groupIDs: defaultGroupIDs } : null),
+  );
   const [selectedScanningProfile, setSelectedScanningProfile] = useState<any>(
     linkProfile ?? defaultScanningProfile,
   );

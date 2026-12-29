@@ -27,6 +27,20 @@ interface GroupsResult {
   all: Group[] | null;
 }
 
+export type BulkDataShareType = "spectra" | "photometry" | "photometric_series";
+
+export interface BulkDataShareRequest {
+  from_group_id: number;
+  to_group_ids: number[];
+  data_types: BulkDataShareType[];
+  action?: "add" | "remove";
+}
+
+export interface BulkDataShareResult {
+  action: "add" | "remove";
+  counts: Record<string, number>;
+}
+
 interface GroupsResponse {
   user_groups: Group[];
   user_accessible_groups: Group[];
@@ -126,6 +140,16 @@ export const groupsApi = skyportalApi.injectEndpoints({
       }),
       invalidatesTags: ["Group"],
     }),
+    bulkShareGroupData: build.mutation<
+      BulkDataShareResult,
+      BulkDataShareRequest
+    >({
+      query: (body) => ({
+        url: "api/data_sharing/bulk",
+        method: "POST",
+        body,
+      }),
+    }),
   }),
 });
 
@@ -142,4 +166,5 @@ export const {
   useAddAllUsersFromGroupsMutation,
   useUpdateGroupUserMutation,
   useDeleteGroupUserMutation,
+  useBulkShareGroupDataMutation,
 } = groupsApi;

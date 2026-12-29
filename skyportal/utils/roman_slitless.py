@@ -42,6 +42,10 @@ MAXREC = 1_000_000
 NUMBER = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 
 
+class Truncated(ValueError):
+    """A TAP answer that stopped at MAXREC rows."""
+
+
 def caom_query(since_mjd):
     return (
         "SELECT obs_id, filters, t_min, t_exptime, s_ra, s_dec, s_region "
@@ -77,7 +81,7 @@ def parse_exposures(votable, maxrec=MAXREC):
                 raise ValueError(f"MAST TAP query failed: {info.content}")
     table = document.get_first_table().to_table()
     if len(table) >= maxrec:
-        raise ValueError(f"MAST TAP query truncated at {maxrec} rows")
+        raise Truncated(f"MAST TAP query truncated at {maxrec} rows")
     exposures = []
     for row in table:
         vertices = parse_polygon(str(row["s_region"]))
@@ -90,6 +94,7 @@ def parse_exposures(votable, maxrec=MAXREC):
                 "obs_id": str(row["obs_id"]),
                 "element": str(row["filters"]).upper(),
                 "t_min": t_min,
+                "exptime": exptime,
                 "mjd": t_min + exptime / 2 / 86400,
                 "ra": float(row["s_ra"]),
                 "dec": float(row["s_dec"]),

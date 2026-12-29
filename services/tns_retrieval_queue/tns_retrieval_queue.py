@@ -296,7 +296,7 @@ def add_tns_spectra(tns_name, tns_source, tns_source_data, public_group_id, sess
         # bridge to the async impl on a fresh async session (sync poller)
         async def _post_spectrum(d=data):
             async with models.async_plain_session_factory() as s:
-                await post_spectrum(d, USER_ID, s)
+                await post_spectrum(d, USER_ID, s, sync=False)
 
         try:
             asyncio.run(_post_spectrum())
@@ -425,16 +425,22 @@ def process_queue(queue):
                 # 24 * 10 seconds = 4 minutes of retries
                 max_retries = 24
                 retry_delay = 10
+                max_timeouts = 3
                 r = None
-                for _ in range(max_retries):
-                    r = requests.post(
-                        get_tns_url("object"),
-                        headers=tns_headers,
-                        data=data,
-                        allow_redirects=True,
-                        stream=True,
-                        timeout=10,
-                    )
+                for attempt in range(1, max_retries + 1):
+                    try:
+                        r = requests.post(
+                            get_tns_url("object"),
+                            headers=tns_headers,
+                            data=data,
+                            allow_redirects=True,
+                            stream=True,
+                            timeout=10,
+                        )
+                    except requests.exceptions.Timeout:
+                        if attempt >= max_timeouts:
+                            raise
+                        continue
                     status_code = r.status_code
                     if status_code != 429:
                         break
@@ -595,8 +601,12 @@ def tns_watcher(queue):
             for name, processed in list(processed_at.items()):
                 if now - processed > timedelta(hours=2):
                     processed_at.pop(name, None)
+            queued = {task.get("tns_source") for task in list(queue)}
             for tns_source in tns_sources:
-                if f"{tns_source['prefix']} {tns_source['id']}" in processed_at:
+                if (
+                    tns_source["id"] in queued
+                    or f"{tns_source['prefix']} {tns_source['id']}" in processed_at
+                ):
                     continue
                 queue.append(
                     {

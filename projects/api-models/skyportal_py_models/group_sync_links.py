@@ -9,7 +9,12 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .peer_instances import normalize_peer_url
 
 SyncDataType = Literal[
-    "saved_sources", "comments", "filters", "classifications", "photometry"
+    "saved_sources",
+    "comments",
+    "filters",
+    "classifications",
+    "photometry",
+    "spectra",
 ]
 
 

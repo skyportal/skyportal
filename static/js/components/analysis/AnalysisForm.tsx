@@ -26,6 +26,7 @@ import { useAppDispatch } from "../../types/hooks";
 import { utc_to_mjd } from "../../units";
 import SearchableSelect from "../SearchableSelect";
 import GroupShareSelect from "../group/GroupShareSelect";
+import { buildSchema } from "./analysisSchema";
 
 dayjs.extend(utc);
 
@@ -49,116 +50,6 @@ const readAsDataUrl = (file: File) =>
     reader.onload = () => resolve(reader.result as string);
     reader.readAsDataURL(file);
   });
-
-const isTrue = (value: any) => ["True", "true", "t"].includes(value);
-
-const buildSchema = (service: any, photometry: any[] | undefined) => {
-  const properties: Record<string, any> = {};
-  const uiSchema: Record<string, any> = {};
-  const required = ["show_parameters", "show_plots", "show_corner"];
-  const fileKeys: string[] = [];
-  let acceptsTriggerTime = false;
-
-  Object.entries(service?.optional_analysis_parameters ?? {}).forEach(
-    ([key, params]: [string, any]) => {
-      if (key === "trigger_time") {
-        acceptsTriggerTime = true;
-        return;
-      }
-      if (Array.isArray(params) || typeof params !== "object") {
-        if (
-          Array.isArray(params) &&
-          ["True", "False"].every((val) => params.includes(val))
-        ) {
-          properties[key] = { type: "boolean" };
-        } else {
-          properties[key] = {
-            type: "string",
-            enum: params,
-            default: params?.[0],
-          };
-          required.push(key);
-        }
-        return;
-      }
-      if (Array.isArray(params?.enum)) {
-        properties[key] = { type: "string", enum: params.enum };
-      } else if (params?.type === "file") {
-        // rjsf v6 data-url FileWidget loops under MUI v7, so files bypass rjsf.
-        fileKeys.push(key);
-        return;
-      } else if (["number", "string", "boolean"].includes(params?.type)) {
-        properties[key] = { type: params.type };
-      } else {
-        return;
-      }
-
-      const title = params.title || key;
-      properties[key].title = params.units
-        ? `${title} (${params.units})`
-        : title;
-      if (params.default !== undefined) {
-        properties[key].default = params.default;
-      } else if (params.enum) {
-        properties[key].default = params.enum[0];
-      }
-      if (params.description) properties[key].description = params.description;
-      if (isTrue(params.required)) required.push(key);
-    },
-  );
-
-  if (
-    service?.optional_analysis_parameters &&
-    service.input_data_types?.includes("photometry") &&
-    photometry
-  ) {
-    const filters = [
-      ...new Set(photometry.map((p: any) => p.filter).filter(Boolean)),
-    ];
-    const instruments: Record<number, string> = {};
-    photometry.forEach(({ instrument_id, instrument_name }: any) => {
-      if (instrument_id && instrument_name && !instruments[instrument_id]) {
-        instruments[instrument_id] = instrument_name;
-      }
-    });
-    const instrumentIds = Object.keys(instruments).map(Number);
-    properties["input_filters_photometry_filters"] = {
-      type: "array",
-      title: "Filters",
-      items: { type: "string", enum: filters },
-      uniqueItems: true,
-    };
-    properties["input_filters_photometry_instruments"] = {
-      type: "array",
-      title: "Instruments",
-      items: { type: "integer", enum: instrumentIds },
-      uniqueItems: true,
-    };
-    uiSchema["input_filters_photometry_instruments"] = {
-      "ui:enumNames": instrumentIds.map((id) => instruments[id]),
-    };
-  }
-
-  return {
-    schema: {
-      type: "object",
-      properties: {
-        ...properties,
-        show_parameters: {
-          type: "boolean",
-          title: "Show Parameters",
-          default: true,
-        },
-        show_plots: { type: "boolean", title: "Show Plots", default: true },
-        show_corner: { type: "boolean", title: "Show Corner", default: true },
-      },
-      required,
-    },
-    uiSchema,
-    fileKeys,
-    acceptsTriggerTime,
-  };
-};
 
 const FieldGrid = ({ properties, schema }: any) => {
   const visible = properties.filter((p: any) => !p.hidden);

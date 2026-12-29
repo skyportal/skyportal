@@ -311,8 +311,8 @@ def test_source_analysis_sections_collapse(
     analysis_token,
     public_group,
 ):
-    """On the source page, each summary card, the analysis request table and the
-    whole External Analysis section close and reopen from their carets."""
+    """On the source page, each summary card and the whole External Analysis
+    section close and reopen from their carets."""
     analysis_id = _upload_classification(
         public_source, public_group, analysis_service_token, analysis_token
     )
@@ -334,13 +334,9 @@ def test_source_analysis_sections_collapse(
         '//h6[text()="Analysis Requests"]/ancestor::div[contains(@class, "MuiDataGrid-root")]'
     )
     expect(grid.locator(".MuiDataGrid-main")).to_be_visible()
-    page.locator('[data-testid="analysis-list-toggle"]').click()
-    expect(grid.locator(".MuiDataGrid-main")).to_be_hidden()
-    expect(page.locator('[data-testid="new-analysis-button"]')).to_be_visible()
-    page.locator('[data-testid="analysis-list-toggle"]').click()
-    expect(grid.locator(".MuiDataGrid-main")).to_be_visible()
 
     page.locator("#analysis-header").click()
     expect(card).to_be_hidden()
+    expect(grid).to_be_hidden()
     page.locator("#analysis-header").click()
     expect(probabilities).to_be_visible()

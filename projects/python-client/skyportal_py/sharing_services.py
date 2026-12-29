@@ -88,7 +88,7 @@ def post_sharing_service(
         instrument must be given. ``owner_group_ids`` lists the groups that
         will own the service; owner groups are created with all their
         auto-sharing flags off. If ``enable_sharing_with_tns`` is true, then
-        ``tns_bot_id``, ``tns_source_group_id`` and a ``tns_altdata``
+        ``tns_bot_id``, ``tns_reporting_group_id`` and a ``tns_altdata``
         containing an ``api_key`` are all required. ``testing`` defaults to
         true server-side, meaning payloads are stored but nothing is
         actually published.

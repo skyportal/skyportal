@@ -866,10 +866,10 @@ export interface paths {
                     status?: string | null;
                     /** @description Keep analyses whose summarized status message is this reason, or starts with it followed by ": ". */
                     statusReason?: string | null;
-                    /** @description Return the number of matching analyses for each status and summarized status message, instead of the analyses. */
+                    /** @description Return the number of matching analyses for each status and summarized status message, with their longest duration in seconds, instead of the analyses. */
                     statusCounts?: boolean;
                     /** @description Field to sort paginated results by. Defaults to created_at. */
-                    sortBy?: "created_at" | "status" | "obj_id";
+                    sortBy?: "created_at" | "status" | "obj_id" | "duration";
                     /** @description Sort order of paginated results. Defaults to desc. */
                     sortOrder?: "asc" | "desc";
                     /** @description Page number for paginated query results. Defaults to 1. */
@@ -1141,10 +1141,10 @@ export interface paths {
                     status?: string | null;
                     /** @description Keep analyses whose summarized status message is this reason, or starts with it followed by ": ". */
                     statusReason?: string | null;
-                    /** @description Return the number of matching analyses for each status and summarized status message, instead of the analyses. */
+                    /** @description Return the number of matching analyses for each status and summarized status message, with their longest duration in seconds, instead of the analyses. */
                     statusCounts?: boolean;
                     /** @description Field to sort paginated results by. Defaults to created_at. */
-                    sortBy?: "created_at" | "status" | "obj_id";
+                    sortBy?: "created_at" | "status" | "obj_id" | "duration";
                     /** @description Sort order of paginated results. Defaults to desc. */
                     sortOrder?: "asc" | "desc";
                     /** @description Page number for paginated query results. Defaults to 1. */
@@ -2943,7 +2943,7 @@ export interface paths {
         };
         /**
          * Query broker alerts
-         * @description Search a broker's alerts by objectId, candid, solar system object designation or ra/dec/radius. Records come back as the broker's provider returns them, and jd_start/jd_end apply only where the provider supports them.
+         * @description Search a broker's alerts by objectId, candid, solar system object designation, ra/dec/radius, or GCN event skymap (dateobs). Records come back as the broker's provider returns them, and jd_start/jd_end apply only where the provider supports them.
          */
         get: {
             parameters: {
@@ -2968,6 +2968,12 @@ export interface paths {
                     jd_end?: number | null;
                     /** @description Survey to query. */
                     survey?: string | null;
+                    /** @description GCN event dateobs whose localization skymap bounds the search (for brokers supporting query_skymap), instead of an object or a position. Without jd_start and jd_end it covers 1 day before to 6 days after the event. */
+                    dateobs?: string | null;
+                    /** @description Specific localization name for `dateobs`; defaults to the newest localization. */
+                    localization_name?: string | null;
+                    /** @description Credible region for skymap search: fraction in (0, 1] or percentage in (1, 100] (default 0.9). */
+                    credible_level?: number | null;
                 };
                 header?: never;
                 path: {
@@ -6147,14 +6153,14 @@ export interface paths {
                     status?: string | null;
                     /** @description Purpose of the follow-up request to filter on (classification or follow-up). */
                     purpose?: "classification" | "follow-up" | null;
-                    /** @description Keep requests whose status is this reason, or starts with it followed by ": " (e.g. "rejected" matches "rejected: invalid token"). */
+                    /** @description Keep requests whose status is this reason, or starts with it followed by ": " (e.g. "rejected" matches "rejected: invalid token"), ignoring a leading "failed: ". */
                     statusReason?: string | null;
-                    /** @description Return the number of matching requests for each status, with the status's category, instead of the requests. */
+                    /** @description Return the number of matching requests for each status, with the status's category and longest duration in seconds, instead of the requests. */
                     statusCounts?: boolean;
                     /** @description Boolean indicating whether to include associated thumbnails. Defaults to True. */
                     includeObjThumbnails?: boolean;
                     /** @description Field to sort by. Defaults to created_at. */
-                    sortBy?: "created_at" | "modified" | "status" | "obj";
+                    sortBy?: "created_at" | "modified" | "status" | "obj" | "duration";
                     /** @description Sort order. Defaults to asc. */
                     sortOrder?: "asc" | "desc";
                     /** @description Page number for paginated query results. Defaults to 1. */
@@ -7648,7 +7654,9 @@ export interface paths {
         /**
          * Preview a track's MPC submission
          * @description The MPC submissions already made for a track and, given a sharing
-         *     service, the ADES PSV it would be filed with now.
+         *     service, the ADES PSV it would be filed with now. Without one, the
+         *     only MPC sharing service that files from the survey's observatory,
+         *     if there is one.
          */
         get: {
             parameters: {
@@ -7800,8 +7808,12 @@ export interface paths {
          *
          *     Detections the requester's streams do not cover are omitted and
          *     counted, so a partially visible track cannot pass for a short one.
+         *     Those of other surveys are only counted, in other_surveys.
          *     The last JPL verdict on these same detections comes as known_object,
-         *     unless it is more than 24 hours old.
+         *     unless it is more than 24 hours old. itf is set when the track has
+         *     fewer than three nights of two detections, which the MPC puts in its
+         *     Isolated Tracklet File; its identification_refusal says why Fritz
+         *     cannot link those nights afterwards, or is null when it can.
          */
         get: {
             parameters: {
@@ -8286,6 +8298,40 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/campaign_plans/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List latest accessible campaign plans and the user's pass/fail notification subscriptions */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Accessible campaign plans with current subscription state */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/campaign_plans/{group_id}": {
         parameters: {
             query?: never;
@@ -8349,6 +8395,171 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/campaign_plans/{group_id}/from_default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a coordinated campaign plan by copying an existing default observation plan
+         * @description <b>Permission(s) required:</b> <em>Manage observation plans (or System admin)</em><br><br>
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CampaignPlanFromDefaultInput"];
+                };
+            };
+            responses: {
+                /** @description Saved campaign plan version copied from the default observation plan */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/campaign_plans/{plan_id}/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the current user's pass/fail notification subscription for a campaign plan */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    plan_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Subscription state and subscriber counts by outcome mode */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        /** Subscribe to pass, fail, or both trigger notifications for a campaign plan */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    plan_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CampaignPlanSubscriptionInput"];
+                };
+            };
+            responses: {
+                /** @description Updated subscription preference */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        /** Unsubscribe from trigger notifications for a campaign plan */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    plan_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Unsubscribed */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/campaigns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List coordinated observing campaigns
+         * @description List visible coordinated observing campaigns across all events or for a specific GCN event
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Optional campaign state filter (e.g. pending, active, closed, stopped) */
+                    state?: string;
+                    /** @description Optional trigger type filter (e.g. gw, neutrino, grb, galactic_sn) */
+                    trigger_type?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Visible campaigns and their facility steps */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/campaigns/event/{event_id}": {
         parameters: {
             query?: never;
@@ -8356,10 +8567,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List coordinated campaigns for an event */
+        /**
+         * List coordinated observing campaigns
+         * @description List visible coordinated observing campaigns across all events or for a specific GCN event
+         */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Optional campaign state filter (e.g. pending, active, closed, stopped) */
+                    state?: string;
+                    /** @description Optional trigger type filter (e.g. gw, neutrino, grb, galactic_sn) */
+                    trigger_type?: string;
+                };
                 header?: never;
                 path: {
                     event_id: number;
@@ -8395,7 +8614,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Approve or stop a coordinated campaign, or confirm a facility execution
+         * Approve or stop a campaign, approve, reject, or send a step, record quality, or confirm execution
          * @description <b>Permission(s) required:</b> <em>Manage observation plans (or System admin)</em><br><br>
          */
         post: {
@@ -8423,6 +8642,95 @@ export interface paths {
             };
         };
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/campaigns/{campaign_id}/products/{product_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List released data products linked to a campaign */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    campaign_id: number;
+                    product_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Campaign data products and DOI links */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Register a released archive link, DOI, or quick-look product for a campaign
+         * @description <b>Permission(s) required:</b> <em>Manage observation plans (or System admin)</em><br><br>
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    campaign_id: number;
+                    product_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CampaignDataProductInput"];
+                };
+            };
+            responses: {
+                /** @description Saved campaign data product */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        /**
+         * Remove a data product link from a campaign
+         * @description <b>Permission(s) required:</b> <em>Manage observation plans (or System admin)</em><br><br>
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    campaign_id: number;
+                    product_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted product ID */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -9703,6 +10011,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/gcn_event/{dateobs}/highlight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve highlight status for a GCN event
+         * @description Retrieve highlight count, users who highlighted a GCN event, and caller's remaining weekly budget.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dateobs: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Highlight a GCN event
+         * @description Spend one of the caller's weekly highlight slots to boost a GCN event in the news feed. Shares the limit of 5 highlights per rolling 7-day window.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dateobs: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /**
+         * Remove your highlight from a GCN event
+         * @description Remove the caller's highlight on a GCN event, freeing the weekly slot if within 7 days.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dateobs: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/gcn_circulars/auth": {
         parameters: {
             query?: never;
@@ -10858,6 +11278,104 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{obj_id}/roman_coverage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Roman WFI exposures that cover a source
+         * @description The Roman WFI L2 exposures at MAST whose detector footprint holds
+         *     the source position, per optical element, from the footprints the
+         *     roman_pointings service stores (MAST is not queried here). Each
+         *     element lists its exposure count, mid-exposure MJD range, visits
+         *     (exposures split where they are over a day apart), detectors and
+         *     the exposures themselves with a MAST download URL, oldest first.
+         *     Exposures in exclude_mjd_ranges (a known bad L2 WCS) are listed
+         *     under excluded and left out of everything else.
+         *
+         *     Covered means the footprint holds the position: a prism or grism
+         *     trace can still run off the detector, and imaging near an edge or
+         *     from a defocused visit can be unusable.
+         *
+         *     done reports what has been made from Roman data of this source:
+         *     done.slitless.exposures, what the roman_slitless service did with
+         *     each prism or grism exposure (posted with its spectrum_id, refused,
+         *     failed or no_spectrum with the reason), and
+         *     done.imaging.photometry, the source's photometry from the ROMAN
+         *     instrument per filter. pointings.latest_mjd is null when this
+         *     instance stores no pointings, which is not the same as no coverage.
+         *
+         *     For difference imaging, before=T lists the template candidates and
+         *     after=T the science frames.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /**
+                     * @description Comma-separated elements (F062, F087, F106, F129, F146, F158,
+                     *     F184, F213, PRISM, GRISM) or the shorthands imaging, slitless
+                     *     and all. Defaults to all.
+                     */
+                    elements?: string;
+                    /** @description Only exposures with mid-exposure MJD at or after this. */
+                    startMJD?: number;
+                    /** @description Only exposures with mid-exposure MJD at or before this. */
+                    endMJD?: number;
+                    /** @description Only exposures with mid-exposure MJD before this. */
+                    before?: number;
+                    /** @description Only exposures with mid-exposure MJD after this. */
+                    after?: number;
+                    /**
+                     * @description List at most this many exposures per element, the newest.
+                     *     Counts, visits and detectors still cover all of them.
+                     */
+                    maxExposuresPerElement?: number;
+                };
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -12064,6 +12582,204 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{group_id}/anomaly_queues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a group's anomaly review queues
+         * @description List a group's anomaly review queues, on or off
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: never;
+        };
+        put?: never;
+        /**
+         * Create an anomaly review queue
+         * @description Rank the sources recently saved to a group by how unusual their light
+         *     curves are. Group admins only. The queue starts turned on.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AnomalyQueuePostBody"];
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["AnomalyQueueResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{group_id}/anomaly_queues/{queue_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete an anomaly review queue
+         * @description Group admins only. The group's verdicts stay on the sources as annotations.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                    queue_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /**
+         * Edit an anomaly review queue, or turn it on or off
+         * @description Group admins only. Turning a queue off withdraws its scores and keeps
+         *     the group's verdicts for when it is turned back on.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                    queue_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AnomalyQueuePatchBody"];
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["AnomalyQueueResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/api/groups/{group_id}/anomaly_queues/{queue_id}/reviews/{obj_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Record a group's verdict on a source in an anomaly queue
+         * @description <b>Permission(s) required:</b> <em>Annotate (or System admin)</em><br><br>Any group member who can annotate may set or change the verdict. The
+         *     source leaves the ranking at once, and the rest is reranked shortly after.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                    queue_id: number;
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AnomalyReviewPutBody"];
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -13810,6 +14526,8 @@ export interface paths {
                     numItems?: number | null;
                     /** @description Scope the feed to the groups of this team, intersected with the user's accessible groups. */
                     teamID?: number | null;
+                    /** @description Feed ordering — latest (chronological) or for_you (ranked by relevance). */
+                    mode?: "latest" | "for_you" | null;
                 };
                 header?: never;
                 path?: never;
@@ -13829,6 +14547,81 @@ export interface paths {
                                 message?: string;
                             }[];
                         };
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/newsfeed/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get recent activity across all users
+         * @description Cursor-paginated stream of sources saved, comments, classifications, annotations, spectra and follow-up requests across all users that the requester is allowed to see, newest first or ranked for the current user, with cutouts and detections for the sources on the page.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Items per page, capped at 100. */
+                    limit?: number;
+                    /** @description Opaque keyset cursor returned as next_cursor by the previous page. */
+                    cursor?: string;
+                    /** @description Feed ordering — latest (chronological) or for_you (ranked by relevance). */
+                    mode?: "latest" | "for_you";
+                    /** @description Only list this kind of activity. */
+                    kind?: string;
+                    /** @description Comma-separated activity kinds to include. */
+                    kinds?: string;
+                    /** @description Scope to groups belonging to this team. */
+                    teamID?: number;
+                    /** @description Comma-separated group IDs to filter by. */
+                    groupIDs?: string;
+                    /** @description Include bot, ML, and automated activity (default false). */
+                    includeBots?: boolean;
+                    /** @description Include bot comments posted via API tokens or bot accounts. */
+                    includeCommentsFromBots?: boolean;
+                    /** @description Include sources saved by TNS, filter auto-save or bots. */
+                    includeAutomaticSaves?: boolean;
+                    /** @description Include spectra uploaded by TNS or bots. */
+                    includeAutomaticUploads?: boolean;
+                    /** @description Only include activity on sources highlighted within the last 30 days. */
+                    highlightedOnly?: boolean;
+                    /** @description Only include activity on sources where ML classifiers disagree on incompatible taxonomy branches. */
+                    disagreementOnly?: boolean;
+                    /** @description Comma-separated annotation origins to hide. */
+                    mutedOrigins?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
                     };
                 };
                 400: {
@@ -14496,6 +15289,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/observation/quality": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record quick-look quality flags for executed observations
+         * @description <b>Permission(s) required:</b> <em>Upload data (or System admin)</em><br><br>
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ObservationQualityInput"];
+                };
+            };
+            responses: {
+                /** @description Updated observation count */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/observing_run/{run_id}/not_observed": {
         parameters: {
             query?: never;
@@ -14864,8 +15698,16 @@ export interface paths {
                     startDate?: string | null;
                     /** @description Arrow-parseable date string (e.g. 2020-01-01). If provided, filter by created_at <= endDate */
                     endDate?: string | null;
-                    /** @description String to match status of request against */
+                    /** @description Status category to filter by (complete, submitted, pending, failed, deleted or other), or any other string to match the status against. */
                     status?: string | null;
+                    /** @description Keep requests whose status is this reason, or starts with it followed by ": ", ignoring a leading "failed: ". */
+                    statusReason?: string | null;
+                    /** @description Return the number of matching requests for each status, with the status's category and longest duration in seconds, instead of the requests. */
+                    statusCounts?: boolean;
+                    /** @description Field to sort by. Defaults to created_at. */
+                    sortBy?: "created_at" | "status" | "duration";
+                    /** @description Sort order. Defaults to desc. */
+                    sortOrder?: "asc" | "desc";
                     /** @description Number of observation plan requests to return per paginated request. Defaults to 100. Can be no larger than 1000. */
                     numPerPage?: number;
                     /** @description Page number for paginated query results. Defaults to 1 */
@@ -17215,7 +18057,10 @@ export interface paths {
          */
         delete: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Only delete the points of this object. Much faster when the photometry table is large, since it is not indexed by upload ID. */
+                    obj_id?: string | null;
+                };
                 header?: never;
                 path: {
                     upload_id: string;
@@ -17820,6 +18665,55 @@ export interface paths {
                 };
             };
         };
+        trace?: never;
+    };
+    "/api/sync_links/copies/{kind}/{local_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Take the copy of a peer's record out of the link's group
+         * @description Sync bots only. The copy is deleted once no group has it.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    kind: string;
+                    local_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/sync_links/handshake": {
@@ -19011,6 +19905,437 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{obj_id}/highlight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve highlight status for a source
+         * @description Retrieve highlight count, users who highlighted a source, and caller's remaining weekly budget.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Highlight a source
+         * @description Spend one of the caller's weekly highlight slots to boost a source in the news feed. Limited to 5 highlights per rolling 7-day window.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /**
+         * Remove your highlight from a source
+         * @description Remove the caller's highlight on a source, freeing the weekly slot if within 7 days.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/astronotes/{astronote_id}/highlight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve highlight status for a TNS AstroNote
+         * @description Retrieve highlight count, users who highlighted a TNS AstroNote, and caller's remaining weekly budget.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    astronote_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Highlight a TNS AstroNote
+         * @description Spend one of the caller's weekly highlight slots to boost a TNS AstroNote in the news feed. Shares the limit of 5 highlights per rolling 7-day window.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    astronote_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /**
+         * Remove your highlight from a TNS AstroNote
+         * @description Remove the caller's highlight on a TNS AstroNote, freeing the weekly slot if within 7 days.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    astronote_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{obj_id}/prediction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve class predictions for a source
+         * @description Retrieve pre-classification prediction counts (revealed once the caller predicts or the source is classified) and resolution status.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Place or update a class prediction on a source
+         * @description Record the caller's high-level predicted class before a human classification lands.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        prediction: string;
+                    };
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /**
+         * Withdraw an open class prediction from a source
+         * @description Remove the caller's prediction while the source is still unclassified.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{obj_id}/reactions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add an astronomer reaction to a source
+         * @description Add a quick reaction (telescope, eyes, rocket, bogus) to a source.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        reaction: "telescope" | "eyes" | "rocket" | "bogus";
+                    };
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /**
+         * Remove an astronomer reaction from a source
+         * @description Remove the caller's reaction from a source.
+         */
+        delete: {
+            parameters: {
+                query: {
+                    reaction: "telescope" | "eyes" | "rocket" | "bogus";
+                };
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -21249,6 +22574,8 @@ export interface paths {
                     isRoid?: boolean;
                     /** @description If true, exclude moving objects */
                     isNotRoid?: boolean;
+                    /** @description If true, return only moving objects: known solar system bodies and linked tracks. */
+                    movingObjects?: boolean;
                     /** @description If true, return only those objects which have been labelled */
                     hasBeenLabelled?: boolean;
                     /** @description If true, return only those objects which have not been labelled */
@@ -21634,13 +22961,14 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Bulk-share spectra/photometry with a group
-         * @description <b>Permission(s) required:</b> <em>System admin (or System admin)</em><br><br>Grant (or revoke) a target group's access to every spectrum and/or
-         *     photometry point selected either by a source group (`from_group_id`)
-         *     or by a set of objects (`obj_ids`), in one set-based operation.
-         *     Additive and idempotent: it only inserts or deletes group
-         *     associations and never touches the data itself. The supported way to
-         *     re-expose narrowly-shared legacy/imported data collaboration-wide.
+         * Bulk-share spectra/photometry/photometric series with group(s)
+         * @description <b>Permission(s) required:</b> <em>Upload data (or System admin)</em><br><br>Grant (or revoke) target group(s)' access to every spectrum,
+         *     photometry point, and/or photometric series selected either by a
+         *     source group (`from_group_id`) or by a set of objects (`obj_ids`),
+         *     in one set-based operation. Additive and idempotent: it only inserts
+         *     or deletes group associations and never touches the data itself.
+         *     System admins may run any action or scope; admins of `from_group_id`
+         *     may share (`action: "add"`) to target groups they are members of.
          */
         post: {
             parameters: {
@@ -21656,8 +22984,11 @@ export interface paths {
                         from_group_id?: number;
                         /** @description Source objects; mutually exclusive with from_group_id. */
                         obj_ids?: string[];
-                        to_group_id: number;
-                        data_types?: ("spectra" | "photometry")[];
+                        /** @description Single target group; mutually exclusive with to_group_ids. */
+                        to_group_id?: number;
+                        /** @description Target groups; mutually exclusive with to_group_id. */
+                        to_group_ids?: number[];
+                        data_types?: ("spectra" | "photometry" | "photometric_series")[];
                         /** @enum {string} */
                         action?: "add" | "remove";
                     };
@@ -21673,6 +23004,14 @@ export interface paths {
                     };
                 };
                 400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -24993,6 +26332,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reasoning_ledger/{artifact_type}/{artifact_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve provenance trace for an agent-generated artifact
+         * @description Return the hash-chained reasoning steps, propagated access policy, and staleness status for an AssistantMessage, Comment, or CommentOnGCN, filtered by the caller's read permissions on that artifact. Pass format=prov for W3C PROV JSON-LD export.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Response format: 'json' (summary + steps) or 'prov' (W3C PROV JSON-LD). */
+                    format?: "json" | "prov";
+                };
+                header?: never;
+                path: {
+                    artifact_type: string;
+                    artifact_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assistant_queries/{query_id}": {
         parameters: {
             query?: never;
@@ -26279,7 +27670,39 @@ export interface paths {
         };
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Cancel an automatic TNS report
+         * @description Cancel an automatic TNS report that is still waiting for its group's delay.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    sharing_service_submission_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -26418,6 +27841,50 @@ export interface paths {
                     content: {
                         "application/json": components["schemas"]["Success"] & {
                             data?: components["schemas"]["TNSClassificationsResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sharing_service/tns_values": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the TNS lists of groups, instruments, filters and object types
+         * @description The lists TNS accepts in reports, each mapping a TNS ID to its name.
+         *     They are cached on the server for app.tns.values_cache_hours.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Fetch the lists from TNS again instead of using the cached copy */
+                    refresh_cache?: boolean;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["TNSValuesResponse"];
                         };
                     };
                 };
@@ -28710,6 +30177,170 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/public/campaigns/{campaign_id}/products/{product_id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download a hosted quick-look product from a published public campaign */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    campaign_id: string;
+                    product_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Quick-look file download */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Product not found or campaign is not public */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/campaigns/{campaign_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Live public page (HTML or JSON) for a published observing campaign */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    campaign_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Live public campaign page */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Campaign not found or not public */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/campaigns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List all published public observing campaigns */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Live index of public observing campaigns */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/gcn/{dateobs}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Live public GCN event page aggregating published campaigns and circular extractions */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dateobs: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Live public GCN event page (HTML or JSON via ?format=json) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No published public campaigns found for this GCN event */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/public/finding_charts/{cache_key}": {
         parameters: {
             query?: never;
@@ -29269,6 +30900,98 @@ export interface components {
             message?: string;
             data?: components["schemas"]["AnnotationOnSpectrumNoID"][];
         };
+        AnomalyQueue: {
+            /** @description The group whose saved sources are ranked. */
+            readonly group?: components["schemas"]["Group"];
+            /** @description The instrument whose photometry is scored. */
+            readonly instrument?: components["schemas"]["Instrument"];
+            /** @description The User who created the queue. */
+            readonly author?: components["schemas"]["User"];
+            /** @description The PriorityMetric publishing the ranking. */
+            readonly metric?: components["schemas"]["PriorityMetric"];
+            /** @description ID of the group whose saved sources are ranked. */
+            group_id: number;
+            /** @description ID of the instrument whose photometry is scored. */
+            instrument_id: number;
+            /** @description ID of the User who created the queue. */
+            author_id: number;
+            /** @description ID of the PriorityMetric publishing the ranking, while the queue is on. */
+            metric_id?: number | null;
+            /** @description Filters whose detections are pooled. */
+            bands: string[];
+            /** @description How many days back to look for saved sources and photometry. */
+            days: number;
+            /** @description Whether the queue is on. */
+            active?: boolean;
+            /**
+             * Format: date-time
+             * @description UTC time of the last scoring run. Empty when a run is due.
+             */
+            last_run?: string | null;
+            /** @description Why the last scoring run failed, if it did. */
+            last_error?: string | null;
+            /** @description Sources ranked by the last successful run. */
+            num_scored?: number | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleAnomalyQueue: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["AnomalyQueue"];
+        };
+        ArrayOfAnomalyQueues: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["AnomalyQueue"][];
+        };
+        AnomalyQueueNoID: {
+            /** @description The group whose saved sources are ranked. */
+            readonly group?: components["schemas"]["Group"];
+            /** @description The instrument whose photometry is scored. */
+            readonly instrument?: components["schemas"]["Instrument"];
+            /** @description The User who created the queue. */
+            readonly author?: components["schemas"]["User"];
+            /** @description The PriorityMetric publishing the ranking. */
+            readonly metric?: components["schemas"]["PriorityMetric"];
+            /** @description ID of the group whose saved sources are ranked. */
+            group_id: number;
+            /** @description ID of the instrument whose photometry is scored. */
+            instrument_id: number;
+            /** @description ID of the User who created the queue. */
+            author_id: number;
+            /** @description ID of the PriorityMetric publishing the ranking, while the queue is on. */
+            metric_id?: number | null;
+            /** @description Filters whose detections are pooled. */
+            bands: string[];
+            /** @description How many days back to look for saved sources and photometry. */
+            days: number;
+            /** @description Whether the queue is on. */
+            active?: boolean;
+            /**
+             * Format: date-time
+             * @description UTC time of the last scoring run. Empty when a run is due.
+             */
+            last_run?: string | null;
+            /** @description Why the last scoring run failed, if it did. */
+            last_error?: string | null;
+            /** @description Sources ranked by the last successful run. */
+            num_scored?: number | null;
+        };
+        SingleAnomalyQueueNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["AnomalyQueueNoID"];
+        };
+        ArrayOfAnomalyQueueNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["AnomalyQueueNoID"][];
+        };
         AssignmentSchema: {
             run_id: number;
             /** @description The ID of the object to observe. */
@@ -29622,10 +31345,58 @@ export interface components {
             message?: string;
             data?: components["schemas"]["AssociationNoID"][];
         };
+        AstroNoteHighlight: {
+            /** @description The TNSAstroNote the highlight relates to. */
+            readonly astronote?: components["schemas"]["TNSAstroNote"];
+            /** @description The User the highlight belongs to. */
+            readonly user?: components["schemas"]["User"];
+            /** @description ID of the TNSAstroNote the highlight relates to. */
+            astronote_id: string;
+            /** @description ID of the User the highlight belongs to. */
+            user_id: number;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleAstroNoteHighlight: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["AstroNoteHighlight"];
+        };
+        ArrayOfAstroNoteHighlights: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["AstroNoteHighlight"][];
+        };
+        AstroNoteHighlightNoID: {
+            /** @description The TNSAstroNote the highlight relates to. */
+            readonly astronote?: components["schemas"]["TNSAstroNote"];
+            /** @description The User the highlight belongs to. */
+            readonly user?: components["schemas"]["User"];
+            /** @description ID of the TNSAstroNote the highlight relates to. */
+            astronote_id: string;
+            /** @description ID of the User the highlight belongs to. */
+            user_id: number;
+        };
+        SingleAstroNoteHighlightNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["AstroNoteHighlightNoID"];
+        };
+        ArrayOfAstroNoteHighlightNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["AstroNoteHighlightNoID"][];
+        };
         Broker: {
             readonly filters?: components["schemas"]["Filter"][];
             /** @description Unique name of the broker. */
             name: string;
+            /** @description Acknowledgment sentence for papers citing this broker. */
+            acknowledgment?: string | null;
             /**
              * @description Name of the registered BrokerAPI provider class.
              * @enum {string}
@@ -29736,6 +31507,8 @@ export interface components {
             readonly filters?: components["schemas"]["Filter"][];
             /** @description Unique name of the broker. */
             name: string;
+            /** @description Acknowledgment sentence for papers citing this broker. */
+            acknowledgment?: string | null;
             /**
              * @description Name of the registered BrokerAPI provider class.
              * @enum {string}
@@ -29771,11 +31544,14 @@ export interface components {
             readonly group?: components["schemas"]["Group"];
             readonly event?: components["schemas"]["GcnEvent"];
             readonly steps?: components["schemas"]["CampaignStep"][];
+            readonly data_products?: components["schemas"]["CampaignDataProduct"][];
             plan_id: number;
             group_id: number;
             event_id: number;
             localization_id?: number | null;
             trigger_type: string;
+            mode?: string;
+            plan_key?: string;
             activation: {
                 [key: string]: unknown;
             };
@@ -29787,6 +31563,7 @@ export interface components {
             /** Format: date-time */
             stopped_at?: string | null;
             stop_reason?: string | null;
+            is_public?: boolean;
             /** @description Unique object identifier. */
             id?: number;
         };
@@ -29802,16 +31579,143 @@ export interface components {
             message?: string;
             data?: components["schemas"]["Campaign"][];
         };
+        CampaignDataProduct: {
+            readonly campaign?: components["schemas"]["Campaign"];
+            readonly step?: components["schemas"]["CampaignStep"];
+            readonly instrument?: components["schemas"]["Instrument"];
+            campaign_id: number;
+            step_id?: number | null;
+            instrument_id?: number | null;
+            product_type?: string;
+            title: string;
+            url?: string | null;
+            doi?: string | null;
+            archive_name?: string | null;
+            facility_credit?: string | null;
+            /** Format: date-time */
+            released_at?: string;
+            attachment_name?: string | null;
+            attachment_bytes?: string | null;
+            meta?: {
+                [key: string]: unknown;
+            } | null;
+            created_by_id?: number | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleCampaignDataProduct: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignDataProduct"];
+        };
+        ArrayOfCampaignDataProducts: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignDataProduct"][];
+        };
+        CampaignDataProductNoID: {
+            readonly campaign?: components["schemas"]["Campaign"];
+            readonly step?: components["schemas"]["CampaignStep"];
+            readonly instrument?: components["schemas"]["Instrument"];
+            campaign_id: number;
+            step_id?: number | null;
+            instrument_id?: number | null;
+            product_type?: string;
+            title: string;
+            url?: string | null;
+            doi?: string | null;
+            archive_name?: string | null;
+            facility_credit?: string | null;
+            /** Format: date-time */
+            released_at?: string;
+            attachment_name?: string | null;
+            attachment_bytes?: string | null;
+            meta?: {
+                [key: string]: unknown;
+            } | null;
+            created_by_id?: number | null;
+        };
+        SingleCampaignDataProductNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignDataProductNoID"];
+        };
+        ArrayOfCampaignDataProductNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignDataProductNoID"][];
+        };
+        CampaignEvaluation: {
+            readonly plan?: components["schemas"]["CampaignPlan"];
+            readonly event?: components["schemas"]["GcnEvent"];
+            plan_id: number;
+            event_id: number;
+            notice_id?: number | null;
+            outcome: string;
+            failed_gates?: {
+                [key: string]: unknown;
+            };
+            details?: {
+                [key: string]: unknown;
+            } | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleCampaignEvaluation: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignEvaluation"];
+        };
+        ArrayOfCampaignEvaluations: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignEvaluation"][];
+        };
+        CampaignEvaluationNoID: {
+            readonly plan?: components["schemas"]["CampaignPlan"];
+            readonly event?: components["schemas"]["GcnEvent"];
+            plan_id: number;
+            event_id: number;
+            notice_id?: number | null;
+            outcome: string;
+            failed_gates?: {
+                [key: string]: unknown;
+            };
+            details?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        SingleCampaignEvaluationNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignEvaluationNoID"];
+        };
+        ArrayOfCampaignEvaluationNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignEvaluationNoID"][];
+        };
         CampaignNoID: {
             readonly plan?: components["schemas"]["CampaignPlan"];
             readonly group?: components["schemas"]["Group"];
             readonly event?: components["schemas"]["GcnEvent"];
             readonly steps?: components["schemas"]["CampaignStep"][];
+            readonly data_products?: components["schemas"]["CampaignDataProduct"][];
             plan_id: number;
             group_id: number;
             event_id: number;
             localization_id?: number | null;
             trigger_type: string;
+            mode?: string;
+            plan_key?: string;
             activation: {
                 [key: string]: unknown;
             };
@@ -29823,6 +31727,7 @@ export interface components {
             /** Format: date-time */
             stopped_at?: string | null;
             stop_reason?: string | null;
+            is_public?: boolean;
         };
         SingleCampaignNoID: {
             /** @enum {string} */
@@ -29840,6 +31745,8 @@ export interface components {
             readonly group?: components["schemas"]["Group"];
             group_id: number;
             trigger_type: string;
+            mode?: string;
+            plan_key?: string;
             version: number;
             enabled: boolean;
             definition: {
@@ -29864,6 +31771,8 @@ export interface components {
             readonly group?: components["schemas"]["Group"];
             group_id: number;
             trigger_type: string;
+            mode?: string;
+            plan_key?: string;
             version: number;
             enabled: boolean;
             definition: {
@@ -29882,14 +31791,66 @@ export interface components {
             message?: string;
             data?: components["schemas"]["CampaignPlanNoID"][];
         };
+        CampaignPlanSubscription: {
+            readonly plan?: components["schemas"]["CampaignPlan"];
+            readonly user?: components["schemas"]["User"];
+            plan_id: number;
+            user_id: number;
+            notify_on?: string;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleCampaignPlanSubscription: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignPlanSubscription"];
+        };
+        ArrayOfCampaignPlanSubscriptions: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignPlanSubscription"][];
+        };
+        CampaignPlanSubscriptionNoID: {
+            readonly plan?: components["schemas"]["CampaignPlan"];
+            readonly user?: components["schemas"]["User"];
+            plan_id: number;
+            user_id: number;
+            notify_on?: string;
+        };
+        SingleCampaignPlanSubscriptionNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignPlanSubscriptionNoID"];
+        };
+        ArrayOfCampaignPlanSubscriptionNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignPlanSubscriptionNoID"][];
+        };
         CampaignStep: {
             readonly campaign?: components["schemas"]["Campaign"];
             readonly request?: components["schemas"]["ObservationPlanRequest"];
+            readonly followup_request?: components["schemas"]["FollowupRequest"];
+            readonly followups?: components["schemas"]["CampaignStepFollowup"][];
             campaign_id: number;
             key: string;
             state?: string;
             message?: string | null;
             request_id?: number | null;
+            followup_request_id?: number | null;
+            quality_state?: string | null;
+            quality_report?: {
+                [key: string]: unknown;
+            } | null;
+            approved_by_id?: number | null;
+            /** Format: date-time */
+            approved_at?: string | null;
+            /** Format: date-time */
+            approval_requested_at?: string | null;
             evidence?: {
                 [key: string]: unknown;
             } | null;
@@ -29911,14 +31872,72 @@ export interface components {
             message?: string;
             data?: components["schemas"]["CampaignStep"][];
         };
+        CampaignStepFollowup: {
+            readonly step?: components["schemas"]["CampaignStep"];
+            readonly obj?: components["schemas"]["Obj"];
+            readonly followup_request?: components["schemas"]["FollowupRequest"];
+            step_id: number;
+            obj_id: string;
+            followup_request_id?: number | null;
+            state?: string;
+            message?: string | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleCampaignStepFollowup: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignStepFollowup"];
+        };
+        ArrayOfCampaignStepFollowups: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignStepFollowup"][];
+        };
+        CampaignStepFollowupNoID: {
+            readonly step?: components["schemas"]["CampaignStep"];
+            readonly obj?: components["schemas"]["Obj"];
+            readonly followup_request?: components["schemas"]["FollowupRequest"];
+            step_id: number;
+            obj_id: string;
+            followup_request_id?: number | null;
+            state?: string;
+            message?: string | null;
+        };
+        SingleCampaignStepFollowupNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignStepFollowupNoID"];
+        };
+        ArrayOfCampaignStepFollowupNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignStepFollowupNoID"][];
+        };
         CampaignStepNoID: {
             readonly campaign?: components["schemas"]["Campaign"];
             readonly request?: components["schemas"]["ObservationPlanRequest"];
+            readonly followup_request?: components["schemas"]["FollowupRequest"];
+            readonly followups?: components["schemas"]["CampaignStepFollowup"][];
             campaign_id: number;
             key: string;
             state?: string;
             message?: string | null;
             request_id?: number | null;
+            followup_request_id?: number | null;
+            quality_state?: string | null;
+            quality_report?: {
+                [key: string]: unknown;
+            } | null;
+            approved_by_id?: number | null;
+            /** Format: date-time */
+            approved_at?: string | null;
+            /** Format: date-time */
+            approval_requested_at?: string | null;
             evidence?: {
                 [key: string]: unknown;
             } | null;
@@ -32181,6 +34200,12 @@ export interface components {
             target_name?: string | null;
             processed_fraction: number;
             processed_quadrants?: number[] | null;
+            /** @description Quick-look pipeline quality status (pass, warn, fail) */
+            quality_status?: string | null;
+            /** @description Structured quick-look quality flags and pipeline metadata */
+            quality_flags?: {
+                [key: string]: unknown;
+            } | null;
             /** @description Unique object identifier. */
             id?: number;
             /** @description Geometric estimate for rows without measured airmass. */
@@ -32227,6 +34252,12 @@ export interface components {
             target_name?: string | null;
             processed_fraction: number;
             processed_quadrants?: number[] | null;
+            /** @description Quick-look pipeline quality status (pass, warn, fail) */
+            quality_status?: string | null;
+            /** @description Structured quick-look quality flags and pipeline metadata */
+            quality_flags?: {
+                [key: string]: unknown;
+            } | null;
         };
         SingleExecutedObservationNoID: {
             /** @enum {string} */
@@ -33642,6 +35673,58 @@ export interface components {
             status: "success";
             message?: string;
             data?: components["schemas"]["GcnEventExtractionNoID"][];
+        };
+        GcnEventHighlight: {
+            /** @description The GcnEvent the highlight relates to. */
+            readonly gcnevent?: components["schemas"]["GcnEvent"];
+            /** @description The User the highlight belongs to. */
+            readonly user?: components["schemas"]["User"];
+            /**
+             * Format: date-time
+             * @description UTC event timestamp of the GcnEvent the highlight relates to.
+             */
+            dateobs: string;
+            /** @description ID of the User the highlight belongs to. */
+            user_id: number;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleGcnEventHighlight: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GcnEventHighlight"];
+        };
+        ArrayOfGcnEventHighlights: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GcnEventHighlight"][];
+        };
+        GcnEventHighlightNoID: {
+            /** @description The GcnEvent the highlight relates to. */
+            readonly gcnevent?: components["schemas"]["GcnEvent"];
+            /** @description The User the highlight belongs to. */
+            readonly user?: components["schemas"]["User"];
+            /**
+             * Format: date-time
+             * @description UTC event timestamp of the GcnEvent the highlight relates to.
+             */
+            dateobs: string;
+            /** @description ID of the User the highlight belongs to. */
+            user_id: number;
+        };
+        SingleGcnEventHighlightNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GcnEventHighlightNoID"];
+        };
+        ArrayOfGcnEventHighlightNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GcnEventHighlightNoID"][];
         };
         GcnEventMMADetector: {
             readonly gcnevent?: components["schemas"]["GcnEvent"];
@@ -36162,12 +38245,12 @@ export interface components {
              * @description Name of the instrument's API class.
              * @enum {string|null}
              */
-            api_classname?: "MMAAPI" | "GENERICAPI" | "SLACKAPI" | "ATLASAPI" | "COLIBRIAPI" | "GROWTHINDIAMMAAPI" | "KAITAPI" | "SEDMAPI" | "SEDMV2API" | "IOOAPI" | "IOIAPI" | "SPRATAPI" | "SINISTROAPI" | "SPECTRALAPI" | "FLOYDSAPI" | "MUSCATAPI" | "NICERAPI" | "PS1API" | "SOARGHTSAPI" | "SOARGHTSIMAGERAPI" | "SOARTSPECAPI" | "UVOTXRTAPI" | "UVOTXRTMMAAPI" | "TAROTAPI" | "TESSAPI" | "TRTAPI" | "WINTERAPI" | "SPRINGAPI" | "ZTFAPI" | "ZTFMMAAPI" | "GEMINIAPI" | "BINOSPECAPI" | "MMIRSAPI" | "TTTAPI" | "NEWFIRMAPI" | "RUBINMMAAPI" | "NGPSAPI" | "WENDELSTEINAPI" | "ATCAAPI" | "VLAAPI" | "MANUALAPI" | "SALTAPI" | "SPHEREXAPI" | null;
+            api_classname?: "MMAAPI" | "GENERICAPI" | "SLACKAPI" | "ATLASAPI" | "COLIBRIAPI" | "GROWTHINDIAMMAAPI" | "KAITAPI" | "SEDMAPI" | "SEDMV2API" | "IOOAPI" | "IOIAPI" | "SPRATAPI" | "SINISTROAPI" | "SPECTRALAPI" | "FLOYDSAPI" | "MUSCATAPI" | "NICERAPI" | "PS1API" | "SOARGHTSAPI" | "SOARGHTSIMAGERAPI" | "SOARTSPECAPI" | "UVOTXRTAPI" | "UVOTXRTMMAAPI" | "TAROTAPI" | "TESSAPI" | "TRTAPI" | "WINTERAPI" | "SPRINGAPI" | "ZTFAPI" | "ZTFMMAAPI" | "GEMINIAPI" | "BINOSPECAPI" | "MMIRSAPI" | "TTTAPI" | "NEWFIRMAPI" | "RUBINMMAAPI" | "NGPSAPI" | "WENDELSTEINAPI" | "ATCAAPI" | "VLAAPI" | "MANUALAPI" | "SALTAPI" | "SPHEREXAPI" | "ROMANAPI" | null;
             /**
              * @description Name of the instrument's ObservationPlan API class.
              * @enum {string|null}
              */
-            api_classname_obsplan?: "MMAAPI" | "GENERICAPI" | "SLACKAPI" | "ATLASAPI" | "COLIBRIAPI" | "GROWTHINDIAMMAAPI" | "KAITAPI" | "SEDMAPI" | "SEDMV2API" | "IOOAPI" | "IOIAPI" | "SPRATAPI" | "SINISTROAPI" | "SPECTRALAPI" | "FLOYDSAPI" | "MUSCATAPI" | "NICERAPI" | "PS1API" | "SOARGHTSAPI" | "SOARGHTSIMAGERAPI" | "SOARTSPECAPI" | "UVOTXRTAPI" | "UVOTXRTMMAAPI" | "TAROTAPI" | "TESSAPI" | "TRTAPI" | "WINTERAPI" | "SPRINGAPI" | "ZTFAPI" | "ZTFMMAAPI" | "GEMINIAPI" | "BINOSPECAPI" | "MMIRSAPI" | "TTTAPI" | "NEWFIRMAPI" | "RUBINMMAAPI" | "NGPSAPI" | "WENDELSTEINAPI" | "ATCAAPI" | "VLAAPI" | "MANUALAPI" | "SALTAPI" | "SPHEREXAPI" | null;
+            api_classname_obsplan?: "MMAAPI" | "GENERICAPI" | "SLACKAPI" | "ATLASAPI" | "COLIBRIAPI" | "GROWTHINDIAMMAAPI" | "KAITAPI" | "SEDMAPI" | "SEDMV2API" | "IOOAPI" | "IOIAPI" | "SPRATAPI" | "SINISTROAPI" | "SPECTRALAPI" | "FLOYDSAPI" | "MUSCATAPI" | "NICERAPI" | "PS1API" | "SOARGHTSAPI" | "SOARGHTSIMAGERAPI" | "SOARTSPECAPI" | "UVOTXRTAPI" | "UVOTXRTMMAAPI" | "TAROTAPI" | "TESSAPI" | "TRTAPI" | "WINTERAPI" | "SPRINGAPI" | "ZTFAPI" | "ZTFMMAAPI" | "GEMINIAPI" | "BINOSPECAPI" | "MMIRSAPI" | "TTTAPI" | "NEWFIRMAPI" | "RUBINMMAAPI" | "NGPSAPI" | "WENDELSTEINAPI" | "ATCAAPI" | "VLAAPI" | "MANUALAPI" | "SALTAPI" | "SPHEREXAPI" | "ROMANAPI" | null;
             /**
              * @description Name of the instrument's listener class.
              * @enum {string|null}
@@ -36441,12 +38524,12 @@ export interface components {
              * @description Name of the instrument's API class.
              * @enum {string|null}
              */
-            api_classname?: "MMAAPI" | "GENERICAPI" | "SLACKAPI" | "ATLASAPI" | "COLIBRIAPI" | "GROWTHINDIAMMAAPI" | "KAITAPI" | "SEDMAPI" | "SEDMV2API" | "IOOAPI" | "IOIAPI" | "SPRATAPI" | "SINISTROAPI" | "SPECTRALAPI" | "FLOYDSAPI" | "MUSCATAPI" | "NICERAPI" | "PS1API" | "SOARGHTSAPI" | "SOARGHTSIMAGERAPI" | "SOARTSPECAPI" | "UVOTXRTAPI" | "UVOTXRTMMAAPI" | "TAROTAPI" | "TESSAPI" | "TRTAPI" | "WINTERAPI" | "SPRINGAPI" | "ZTFAPI" | "ZTFMMAAPI" | "GEMINIAPI" | "BINOSPECAPI" | "MMIRSAPI" | "TTTAPI" | "NEWFIRMAPI" | "RUBINMMAAPI" | "NGPSAPI" | "WENDELSTEINAPI" | "ATCAAPI" | "VLAAPI" | "MANUALAPI" | "SALTAPI" | "SPHEREXAPI" | null;
+            api_classname?: "MMAAPI" | "GENERICAPI" | "SLACKAPI" | "ATLASAPI" | "COLIBRIAPI" | "GROWTHINDIAMMAAPI" | "KAITAPI" | "SEDMAPI" | "SEDMV2API" | "IOOAPI" | "IOIAPI" | "SPRATAPI" | "SINISTROAPI" | "SPECTRALAPI" | "FLOYDSAPI" | "MUSCATAPI" | "NICERAPI" | "PS1API" | "SOARGHTSAPI" | "SOARGHTSIMAGERAPI" | "SOARTSPECAPI" | "UVOTXRTAPI" | "UVOTXRTMMAAPI" | "TAROTAPI" | "TESSAPI" | "TRTAPI" | "WINTERAPI" | "SPRINGAPI" | "ZTFAPI" | "ZTFMMAAPI" | "GEMINIAPI" | "BINOSPECAPI" | "MMIRSAPI" | "TTTAPI" | "NEWFIRMAPI" | "RUBINMMAAPI" | "NGPSAPI" | "WENDELSTEINAPI" | "ATCAAPI" | "VLAAPI" | "MANUALAPI" | "SALTAPI" | "SPHEREXAPI" | "ROMANAPI" | null;
             /**
              * @description Name of the instrument's ObservationPlan API class.
              * @enum {string|null}
              */
-            api_classname_obsplan?: "MMAAPI" | "GENERICAPI" | "SLACKAPI" | "ATLASAPI" | "COLIBRIAPI" | "GROWTHINDIAMMAAPI" | "KAITAPI" | "SEDMAPI" | "SEDMV2API" | "IOOAPI" | "IOIAPI" | "SPRATAPI" | "SINISTROAPI" | "SPECTRALAPI" | "FLOYDSAPI" | "MUSCATAPI" | "NICERAPI" | "PS1API" | "SOARGHTSAPI" | "SOARGHTSIMAGERAPI" | "SOARTSPECAPI" | "UVOTXRTAPI" | "UVOTXRTMMAAPI" | "TAROTAPI" | "TESSAPI" | "TRTAPI" | "WINTERAPI" | "SPRINGAPI" | "ZTFAPI" | "ZTFMMAAPI" | "GEMINIAPI" | "BINOSPECAPI" | "MMIRSAPI" | "TTTAPI" | "NEWFIRMAPI" | "RUBINMMAAPI" | "NGPSAPI" | "WENDELSTEINAPI" | "ATCAAPI" | "VLAAPI" | "MANUALAPI" | "SALTAPI" | "SPHEREXAPI" | null;
+            api_classname_obsplan?: "MMAAPI" | "GENERICAPI" | "SLACKAPI" | "ATLASAPI" | "COLIBRIAPI" | "GROWTHINDIAMMAAPI" | "KAITAPI" | "SEDMAPI" | "SEDMV2API" | "IOOAPI" | "IOIAPI" | "SPRATAPI" | "SINISTROAPI" | "SPECTRALAPI" | "FLOYDSAPI" | "MUSCATAPI" | "NICERAPI" | "PS1API" | "SOARGHTSAPI" | "SOARGHTSIMAGERAPI" | "SOARTSPECAPI" | "UVOTXRTAPI" | "UVOTXRTMMAAPI" | "TAROTAPI" | "TESSAPI" | "TRTAPI" | "WINTERAPI" | "SPRINGAPI" | "ZTFAPI" | "ZTFMMAAPI" | "GEMINIAPI" | "BINOSPECAPI" | "MMIRSAPI" | "TTTAPI" | "NEWFIRMAPI" | "RUBINMMAAPI" | "NGPSAPI" | "WENDELSTEINAPI" | "ATCAAPI" | "VLAAPI" | "MANUALAPI" | "SALTAPI" | "SPHEREXAPI" | "ROMANAPI" | null;
             /**
              * @description Name of the instrument's listener class.
              * @enum {string|null}
@@ -36588,10 +38671,6 @@ export interface components {
             obj_id: string;
             /** @description Name of the list, e.g., 'favorites'. */
             list_name: string;
-            /** @description Optional free-form parameters attached to the listing. */
-            params?: {
-                [key: string]: unknown;
-            } | null;
             /** @description Unique object identifier. */
             id?: number;
         };
@@ -36618,10 +38697,6 @@ export interface components {
             obj_id: string;
             /** @description Name of the list, e.g., 'favorites'. */
             list_name: string;
-            /** @description Optional free-form parameters attached to the listing. */
-            params?: {
-                [key: string]: unknown;
-            } | null;
         };
         SingleListingNoID: {
             /** @enum {string} */
@@ -39621,6 +41696,1734 @@ export interface components {
             message?: string;
             data?: components["schemas"]["LocalizationTile_2027_12NoID"][];
         };
+        LocalizationTile_2028_01: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_01: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_01"];
+        };
+        ArrayOfLocalizationTile_2028_01s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_01"][];
+        };
+        LocalizationTile_2028_01NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_01NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_01NoID"];
+        };
+        ArrayOfLocalizationTile_2028_01NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_01NoID"][];
+        };
+        LocalizationTile_2028_02: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_02: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_02"];
+        };
+        ArrayOfLocalizationTile_2028_02s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_02"][];
+        };
+        LocalizationTile_2028_02NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_02NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_02NoID"];
+        };
+        ArrayOfLocalizationTile_2028_02NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_02NoID"][];
+        };
+        LocalizationTile_2028_03: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_03: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_03"];
+        };
+        ArrayOfLocalizationTile_2028_03s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_03"][];
+        };
+        LocalizationTile_2028_03NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_03NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_03NoID"];
+        };
+        ArrayOfLocalizationTile_2028_03NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_03NoID"][];
+        };
+        LocalizationTile_2028_04: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_04: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_04"];
+        };
+        ArrayOfLocalizationTile_2028_04s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_04"][];
+        };
+        LocalizationTile_2028_04NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_04NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_04NoID"];
+        };
+        ArrayOfLocalizationTile_2028_04NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_04NoID"][];
+        };
+        LocalizationTile_2028_05: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_05: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_05"];
+        };
+        ArrayOfLocalizationTile_2028_05s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_05"][];
+        };
+        LocalizationTile_2028_05NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_05NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_05NoID"];
+        };
+        ArrayOfLocalizationTile_2028_05NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_05NoID"][];
+        };
+        LocalizationTile_2028_06: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_06: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_06"];
+        };
+        ArrayOfLocalizationTile_2028_06s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_06"][];
+        };
+        LocalizationTile_2028_06NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_06NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_06NoID"];
+        };
+        ArrayOfLocalizationTile_2028_06NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_06NoID"][];
+        };
+        LocalizationTile_2028_07: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_07: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_07"];
+        };
+        ArrayOfLocalizationTile_2028_07s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_07"][];
+        };
+        LocalizationTile_2028_07NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_07NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_07NoID"];
+        };
+        ArrayOfLocalizationTile_2028_07NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_07NoID"][];
+        };
+        LocalizationTile_2028_08: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_08: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_08"];
+        };
+        ArrayOfLocalizationTile_2028_08s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_08"][];
+        };
+        LocalizationTile_2028_08NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_08NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_08NoID"];
+        };
+        ArrayOfLocalizationTile_2028_08NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_08NoID"][];
+        };
+        LocalizationTile_2028_09: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_09: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_09"];
+        };
+        ArrayOfLocalizationTile_2028_09s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_09"][];
+        };
+        LocalizationTile_2028_09NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_09NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_09NoID"];
+        };
+        ArrayOfLocalizationTile_2028_09NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_09NoID"][];
+        };
+        LocalizationTile_2028_10: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_10: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_10"];
+        };
+        ArrayOfLocalizationTile_2028_10s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_10"][];
+        };
+        LocalizationTile_2028_10NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_10NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_10NoID"];
+        };
+        ArrayOfLocalizationTile_2028_10NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_10NoID"][];
+        };
+        LocalizationTile_2028_11: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_11: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_11"];
+        };
+        ArrayOfLocalizationTile_2028_11s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_11"][];
+        };
+        LocalizationTile_2028_11NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_11NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_11NoID"];
+        };
+        ArrayOfLocalizationTile_2028_11NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_11NoID"][];
+        };
+        LocalizationTile_2028_12: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_12: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_12"];
+        };
+        ArrayOfLocalizationTile_2028_12s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_12"][];
+        };
+        LocalizationTile_2028_12NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_12NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_12NoID"];
+        };
+        ArrayOfLocalizationTile_2028_12NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_12NoID"][];
+        };
+        LocalizationTile_2029_01: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_01: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_01"];
+        };
+        ArrayOfLocalizationTile_2029_01s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_01"][];
+        };
+        LocalizationTile_2029_01NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_01NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_01NoID"];
+        };
+        ArrayOfLocalizationTile_2029_01NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_01NoID"][];
+        };
+        LocalizationTile_2029_02: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_02: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_02"];
+        };
+        ArrayOfLocalizationTile_2029_02s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_02"][];
+        };
+        LocalizationTile_2029_02NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_02NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_02NoID"];
+        };
+        ArrayOfLocalizationTile_2029_02NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_02NoID"][];
+        };
+        LocalizationTile_2029_03: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_03: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_03"];
+        };
+        ArrayOfLocalizationTile_2029_03s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_03"][];
+        };
+        LocalizationTile_2029_03NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_03NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_03NoID"];
+        };
+        ArrayOfLocalizationTile_2029_03NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_03NoID"][];
+        };
+        LocalizationTile_2029_04: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_04: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_04"];
+        };
+        ArrayOfLocalizationTile_2029_04s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_04"][];
+        };
+        LocalizationTile_2029_04NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_04NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_04NoID"];
+        };
+        ArrayOfLocalizationTile_2029_04NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_04NoID"][];
+        };
+        LocalizationTile_2029_05: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_05: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_05"];
+        };
+        ArrayOfLocalizationTile_2029_05s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_05"][];
+        };
+        LocalizationTile_2029_05NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_05NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_05NoID"];
+        };
+        ArrayOfLocalizationTile_2029_05NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_05NoID"][];
+        };
+        LocalizationTile_2029_06: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_06: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_06"];
+        };
+        ArrayOfLocalizationTile_2029_06s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_06"][];
+        };
+        LocalizationTile_2029_06NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_06NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_06NoID"];
+        };
+        ArrayOfLocalizationTile_2029_06NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_06NoID"][];
+        };
+        LocalizationTile_2029_07: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_07: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_07"];
+        };
+        ArrayOfLocalizationTile_2029_07s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_07"][];
+        };
+        LocalizationTile_2029_07NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_07NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_07NoID"];
+        };
+        ArrayOfLocalizationTile_2029_07NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_07NoID"][];
+        };
+        LocalizationTile_2029_08: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_08: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_08"];
+        };
+        ArrayOfLocalizationTile_2029_08s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_08"][];
+        };
+        LocalizationTile_2029_08NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_08NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_08NoID"];
+        };
+        ArrayOfLocalizationTile_2029_08NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_08NoID"][];
+        };
+        LocalizationTile_2029_09: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_09: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_09"];
+        };
+        ArrayOfLocalizationTile_2029_09s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_09"][];
+        };
+        LocalizationTile_2029_09NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_09NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_09NoID"];
+        };
+        ArrayOfLocalizationTile_2029_09NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_09NoID"][];
+        };
+        LocalizationTile_2029_10: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_10: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_10"];
+        };
+        ArrayOfLocalizationTile_2029_10s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_10"][];
+        };
+        LocalizationTile_2029_10NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_10NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_10NoID"];
+        };
+        ArrayOfLocalizationTile_2029_10NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_10NoID"][];
+        };
+        LocalizationTile_2029_11: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_11: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_11"];
+        };
+        ArrayOfLocalizationTile_2029_11s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_11"][];
+        };
+        LocalizationTile_2029_11NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_11NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_11NoID"];
+        };
+        ArrayOfLocalizationTile_2029_11NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_11NoID"][];
+        };
+        LocalizationTile_2029_12: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_12: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_12"];
+        };
+        ArrayOfLocalizationTile_2029_12s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_12"][];
+        };
+        LocalizationTile_2029_12NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_12NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_12NoID"];
+        };
+        ArrayOfLocalizationTile_2029_12NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_12NoID"][];
+        };
+        LocalizationTile_2030_01: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_01: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_01"];
+        };
+        ArrayOfLocalizationTile_2030_01s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_01"][];
+        };
+        LocalizationTile_2030_01NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_01NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_01NoID"];
+        };
+        ArrayOfLocalizationTile_2030_01NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_01NoID"][];
+        };
+        LocalizationTile_2030_02: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_02: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_02"];
+        };
+        ArrayOfLocalizationTile_2030_02s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_02"][];
+        };
+        LocalizationTile_2030_02NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_02NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_02NoID"];
+        };
+        ArrayOfLocalizationTile_2030_02NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_02NoID"][];
+        };
+        LocalizationTile_2030_03: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_03: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_03"];
+        };
+        ArrayOfLocalizationTile_2030_03s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_03"][];
+        };
+        LocalizationTile_2030_03NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_03NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_03NoID"];
+        };
+        ArrayOfLocalizationTile_2030_03NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_03NoID"][];
+        };
+        LocalizationTile_2030_04: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_04: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_04"];
+        };
+        ArrayOfLocalizationTile_2030_04s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_04"][];
+        };
+        LocalizationTile_2030_04NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_04NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_04NoID"];
+        };
+        ArrayOfLocalizationTile_2030_04NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_04NoID"][];
+        };
+        LocalizationTile_2030_05: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_05: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_05"];
+        };
+        ArrayOfLocalizationTile_2030_05s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_05"][];
+        };
+        LocalizationTile_2030_05NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_05NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_05NoID"];
+        };
+        ArrayOfLocalizationTile_2030_05NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_05NoID"][];
+        };
+        LocalizationTile_2030_06: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_06: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_06"];
+        };
+        ArrayOfLocalizationTile_2030_06s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_06"][];
+        };
+        LocalizationTile_2030_06NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_06NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_06NoID"];
+        };
+        ArrayOfLocalizationTile_2030_06NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_06NoID"][];
+        };
+        LocalizationTile_2030_07: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_07: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_07"];
+        };
+        ArrayOfLocalizationTile_2030_07s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_07"][];
+        };
+        LocalizationTile_2030_07NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_07NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_07NoID"];
+        };
+        ArrayOfLocalizationTile_2030_07NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_07NoID"][];
+        };
+        LocalizationTile_2030_08: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_08: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_08"];
+        };
+        ArrayOfLocalizationTile_2030_08s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_08"][];
+        };
+        LocalizationTile_2030_08NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_08NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_08NoID"];
+        };
+        ArrayOfLocalizationTile_2030_08NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_08NoID"][];
+        };
+        LocalizationTile_2030_09: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_09: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_09"];
+        };
+        ArrayOfLocalizationTile_2030_09s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_09"][];
+        };
+        LocalizationTile_2030_09NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_09NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_09NoID"];
+        };
+        ArrayOfLocalizationTile_2030_09NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_09NoID"][];
+        };
+        LocalizationTile_2030_10: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_10: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_10"];
+        };
+        ArrayOfLocalizationTile_2030_10s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_10"][];
+        };
+        LocalizationTile_2030_10NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_10NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_10NoID"];
+        };
+        ArrayOfLocalizationTile_2030_10NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_10NoID"][];
+        };
+        LocalizationTile_2030_11: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_11: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_11"];
+        };
+        ArrayOfLocalizationTile_2030_11s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_11"][];
+        };
+        LocalizationTile_2030_11NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_11NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_11NoID"];
+        };
+        ArrayOfLocalizationTile_2030_11NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_11NoID"][];
+        };
+        LocalizationTile_2030_12: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_12: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_12"];
+        };
+        ArrayOfLocalizationTile_2030_12s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_12"][];
+        };
+        LocalizationTile_2030_12NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_12NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_12NoID"];
+        };
+        ArrayOfLocalizationTile_2030_12NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_12NoID"][];
+        };
         LocalizationTile_def: {
             /** @description Unique object identifier. */
             id?: number;
@@ -41137,8 +44940,18 @@ export interface components {
         PhotFluxFlexible: {
             /** @description MJD of the observation(s). Can be a given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values not allowed. */
             mjd: number | number[];
-            /** @description The bandpass of the observation(s). Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values not allowed. Allowed values: `bessellux`, `bessellb`, `bessellv`, `bessellr`, `besselli`, `standard::u`, `standard::b`, `standard::v`, `standard::r`, `standard::i`, `desu`, `desg`, `desr`, `desi`, `desz`, `desy`, `sdssu`, `sdssg`, `sdssr`, `sdssi`, `sdssz`, `f435w`, `f475w`, `f555w`, `f606w`, `f625w`, `f775w`, `f850lp`, `nicf110w`, `nicf160w`, `f098m`, `f105w`, `f110w`, `f125w`, `f127m`, `f139m`, `f140w`, `f153m`, `f160w`, `f218w`, `f225w`, `f275w`, `f300x`, `f336w`, `f350lp`, `f390w`, `f689m`, `f763m`, `f845m`, `f438w`, `uvf475w`, `uvf555w`, `uvf606w`, `uvf625w`, `uvf775w`, `uvf814w`, `uvf850lp`, `kepler`, `cspb`, `csphs`, `csphd`, `cspjs`, `cspjd`, `cspv3009`, `cspv3014`, `cspv9844`, `cspys`, `cspyd`, `cspg`, `cspi`, `cspk`, `cspr`, `cspu`, `f070w`, `f090w`, `f115w`, `f150w`, `f200w`, `f277w`, `f356w`, `f444w`, `f140m`, `f162m`, `f182m`, `f210m`, `f250m`, `f300m`, `f335m`, `f360m`, `f410m`, `f430m`, `f460m`, `f480m`, `f560w`, `f770w`, `f1000w`, `f1130w`, `f1280w`, `f1500w`, `f1800w`, `f2100w`, `f2550w`, `f1065c`, `f1140c`, `f1550c`, `f2300c`, `lsstu`, `lsstg`, `lsstr`, `lssti`, `lsstz`, `lssty`, `keplercam::us`, `keplercam::b`, `keplercam::v`, `keplercam::r`, `keplercam::i`, `4shooter2::us`, `4shooter2::b`, `4shooter2::v`, `4shooter2::r`, `4shooter2::i`, `f062`, `f087`, `f106`, `f129`, `f158`, `f184`, `f213`, `f146`, `euclidvis`, `euclidy`, `euclidj`, `euclidh`, `ztfg`, `ztfr`, `ztfi`, `uvot::b`, `uvot::u`, `uvot::uvm2`, `uvot::uvw1`, `uvot::uvw2`, `uvot::v`, `uvot::white`, `ps1::open`, `ps1::g`, `ps1::r`, `ps1::i`, `ps1::z`, `ps1::y`, `ps1::w`, `atlasc`, `atlaso`, `2massj`, `2massh`, `2massks`, `gaia::gbp`, `gaia::g`, `gaia::grp`, `gaia::grvs`, `tess`, `galex::fuv`, `galex::nuv`, `gotob`, `gotog`, `gotol`, `gotor`, `skymapperu`, `skymapperg`, `skymapperr`, `skymapperi`, `skymapperz`, `ogle4::v`, `ogle4::i`, `moa2::v`, `moa2::r`, `moa2::i`, `moa::blue`, `moa::red`, `ztf::g`, `ztf::r`, `ztf::i`, `megacam6::g`, `megacam6::r`, `megacam6::i`, `megacam6::i2`, `megacam6::z`, `hsc::g`, `hsc::r`, `hsc::r2`, `hsc::i`, `hsc::i2`, `hsc::z`, `hsc::y`, `swiftxrt`, `nicerxti`, `epwxt`, `epfxt`, `svommxt`, `svomeclairs`, `svomgrm`, `svomvtb`, `svomvtr`, `radio-0.34GHz`, `radio-1.4GHz`, `radio-3GHz`, `radio-6GHz`, `radio-10GHz`, `radio-15GHz`, `radio-22GHz`, `radio-33GHz`, `radio-45GHz`, `radio-93GHz`, `radio-95GHz`, `swiftbat`, `fermigbm`, `fermilat`, `konus`, `integralacs`, `integralibis`, `integraljemx`, `caletcgbm`, `nustar`, `maxigsc`, `sma-230GHz`, `sma-345GHz`, `sma-400GHz`, `argusbeta`, `argusrho`, `askap-943MHz` */
-            filter: string | string[];
+            /** @description The bandpass of the observation(s). Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values only allowed with `frequency_ghz`, which then selects the closest radio band of the instrument. Allowed values: `bessellux`, `bessellb`, `bessellv`, `bessellr`, `besselli`, `standard::u`, `standard::b`, `standard::v`, `standard::r`, `standard::i`, `desu`, `desg`, `desr`, `desi`, `desz`, `desy`, `sdssu`, `sdssg`, `sdssr`, `sdssi`, `sdssz`, `f435w`, `f475w`, `f555w`, `f606w`, `f625w`, `f775w`, `f850lp`, `nicf110w`, `nicf160w`, `f098m`, `f105w`, `f110w`, `f125w`, `f127m`, `f139m`, `f140w`, `f153m`, `f160w`, `f218w`, `f225w`, `f275w`, `f300x`, `f336w`, `f350lp`, `f390w`, `f689m`, `f763m`, `f845m`, `f438w`, `uvf475w`, `uvf555w`, `uvf606w`, `uvf625w`, `uvf775w`, `uvf814w`, `uvf850lp`, `kepler`, `cspb`, `csphs`, `csphd`, `cspjs`, `cspjd`, `cspv3009`, `cspv3014`, `cspv9844`, `cspys`, `cspyd`, `cspg`, `cspi`, `cspk`, `cspr`, `cspu`, `f070w`, `f090w`, `f115w`, `f150w`, `f200w`, `f277w`, `f356w`, `f444w`, `f140m`, `f162m`, `f182m`, `f210m`, `f250m`, `f300m`, `f335m`, `f360m`, `f410m`, `f430m`, `f460m`, `f480m`, `f560w`, `f770w`, `f1000w`, `f1130w`, `f1280w`, `f1500w`, `f1800w`, `f2100w`, `f2550w`, `f1065c`, `f1140c`, `f1550c`, `f2300c`, `lsstu`, `lsstg`, `lsstr`, `lssti`, `lsstz`, `lssty`, `keplercam::us`, `keplercam::b`, `keplercam::v`, `keplercam::r`, `keplercam::i`, `4shooter2::us`, `4shooter2::b`, `4shooter2::v`, `4shooter2::r`, `4shooter2::i`, `f062`, `f087`, `f106`, `f129`, `f158`, `f184`, `f213`, `f146`, `euclidvis`, `euclidy`, `euclidj`, `euclidh`, `ztfg`, `ztfr`, `ztfi`, `uvot::b`, `uvot::u`, `uvot::uvm2`, `uvot::uvw1`, `uvot::uvw2`, `uvot::v`, `uvot::white`, `ps1::open`, `ps1::g`, `ps1::r`, `ps1::i`, `ps1::z`, `ps1::y`, `ps1::w`, `atlasc`, `atlaso`, `2massj`, `2massh`, `2massks`, `gaia::gbp`, `gaia::g`, `gaia::grp`, `gaia::grvs`, `tess`, `galex::fuv`, `galex::nuv`, `gotob`, `gotog`, `gotol`, `gotor`, `skymapperu`, `skymapperg`, `skymapperr`, `skymapperi`, `skymapperz`, `ogle4::v`, `ogle4::i`, `moa2::v`, `moa2::r`, `moa2::i`, `moa::blue`, `moa::red`, `ztf::g`, `ztf::r`, `ztf::i`, `megacam6::g`, `megacam6::r`, `megacam6::i`, `megacam6::i2`, `megacam6::z`, `hsc::g`, `hsc::r`, `hsc::r2`, `hsc::i`, `hsc::i2`, `hsc::z`, `hsc::y`, `swiftxrt`, `nicerxti`, `epwxt`, `epfxt`, `svommxt`, `svomeclairs`, `svomgrm`, `svomvtb`, `svomvtr`, `radio-0.34GHz`, `radio-1.4GHz`, `radio-3GHz`, `radio-6GHz`, `radio-10GHz`, `radio-15GHz`, `radio-22GHz`, `radio-33GHz`, `radio-45GHz`, `radio-93GHz`, `radio-95GHz`, `swiftbat`, `fermigbm`, `fermilat`, `konus`, `integralacs`, `integralibis`, `integraljemx`, `caletcgbm`, `nustar`, `maxigsc`, `sma-230GHz`, `sma-345GHz`, `sma-400GHz`, `argusbeta`, `argusrho`, `askap-855MHz`, `askap-887MHz`, `askap-943MHz`, `askap-1367MHz`, `askap-1655MHz`, `irac-3.6um`, `irac-4.5um`, `irac-5.8um`, `irac-8.0um`, `mips-24um`, `mips-70um`, `mips-160um`, `pacs-70um`, `pacs-100um`, `pacs-160um`, `spire-250um`, `spire-350um`, `spire-500um`, `alma-band1`, `alma-band3`, `alma-band4`, `alma-band5`, `alma-band6`, `alma-band7`, `alma-band8`, `alma-band9`, `alma-band10` */
+            filter?: string | string[];
+            /**
+             * @description Central frequency of a radio observation [GHz], stored in `altdata`. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values allowed.
+             * @default null
+             */
+            frequency_ghz: unknown;
+            /**
+             * @description Bandwidth of a radio observation [GHz], stored in `altdata`. Needs `frequency_ghz`. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values allowed.
+             * @default null
+             */
+            bandwidth_ghz: unknown;
             /** @description ID of the `Obj`(s) to which the photometry will be attached. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values are not allowed. */
             obj_id: string | string[];
             /** @description ID of the `Instrument`(s) with which the photometry was acquired. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values are not allowed. */
@@ -41201,8 +45014,18 @@ export interface components {
         PhotMagFlexible: {
             /** @description MJD of the observation(s). Can be a given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values not allowed. */
             mjd: number | number[];
-            /** @description The bandpass of the observation(s). Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values not allowed. Allowed values: `bessellux`, `bessellb`, `bessellv`, `bessellr`, `besselli`, `standard::u`, `standard::b`, `standard::v`, `standard::r`, `standard::i`, `desu`, `desg`, `desr`, `desi`, `desz`, `desy`, `sdssu`, `sdssg`, `sdssr`, `sdssi`, `sdssz`, `f435w`, `f475w`, `f555w`, `f606w`, `f625w`, `f775w`, `f850lp`, `nicf110w`, `nicf160w`, `f098m`, `f105w`, `f110w`, `f125w`, `f127m`, `f139m`, `f140w`, `f153m`, `f160w`, `f218w`, `f225w`, `f275w`, `f300x`, `f336w`, `f350lp`, `f390w`, `f689m`, `f763m`, `f845m`, `f438w`, `uvf475w`, `uvf555w`, `uvf606w`, `uvf625w`, `uvf775w`, `uvf814w`, `uvf850lp`, `kepler`, `cspb`, `csphs`, `csphd`, `cspjs`, `cspjd`, `cspv3009`, `cspv3014`, `cspv9844`, `cspys`, `cspyd`, `cspg`, `cspi`, `cspk`, `cspr`, `cspu`, `f070w`, `f090w`, `f115w`, `f150w`, `f200w`, `f277w`, `f356w`, `f444w`, `f140m`, `f162m`, `f182m`, `f210m`, `f250m`, `f300m`, `f335m`, `f360m`, `f410m`, `f430m`, `f460m`, `f480m`, `f560w`, `f770w`, `f1000w`, `f1130w`, `f1280w`, `f1500w`, `f1800w`, `f2100w`, `f2550w`, `f1065c`, `f1140c`, `f1550c`, `f2300c`, `lsstu`, `lsstg`, `lsstr`, `lssti`, `lsstz`, `lssty`, `keplercam::us`, `keplercam::b`, `keplercam::v`, `keplercam::r`, `keplercam::i`, `4shooter2::us`, `4shooter2::b`, `4shooter2::v`, `4shooter2::r`, `4shooter2::i`, `f062`, `f087`, `f106`, `f129`, `f158`, `f184`, `f213`, `f146`, `euclidvis`, `euclidy`, `euclidj`, `euclidh`, `ztfg`, `ztfr`, `ztfi`, `uvot::b`, `uvot::u`, `uvot::uvm2`, `uvot::uvw1`, `uvot::uvw2`, `uvot::v`, `uvot::white`, `ps1::open`, `ps1::g`, `ps1::r`, `ps1::i`, `ps1::z`, `ps1::y`, `ps1::w`, `atlasc`, `atlaso`, `2massj`, `2massh`, `2massks`, `gaia::gbp`, `gaia::g`, `gaia::grp`, `gaia::grvs`, `tess`, `galex::fuv`, `galex::nuv`, `gotob`, `gotog`, `gotol`, `gotor`, `skymapperu`, `skymapperg`, `skymapperr`, `skymapperi`, `skymapperz`, `ogle4::v`, `ogle4::i`, `moa2::v`, `moa2::r`, `moa2::i`, `moa::blue`, `moa::red`, `ztf::g`, `ztf::r`, `ztf::i`, `megacam6::g`, `megacam6::r`, `megacam6::i`, `megacam6::i2`, `megacam6::z`, `hsc::g`, `hsc::r`, `hsc::r2`, `hsc::i`, `hsc::i2`, `hsc::z`, `hsc::y`, `swiftxrt`, `nicerxti`, `epwxt`, `epfxt`, `svommxt`, `svomeclairs`, `svomgrm`, `svomvtb`, `svomvtr`, `radio-0.34GHz`, `radio-1.4GHz`, `radio-3GHz`, `radio-6GHz`, `radio-10GHz`, `radio-15GHz`, `radio-22GHz`, `radio-33GHz`, `radio-45GHz`, `radio-93GHz`, `radio-95GHz`, `swiftbat`, `fermigbm`, `fermilat`, `konus`, `integralacs`, `integralibis`, `integraljemx`, `caletcgbm`, `nustar`, `maxigsc`, `sma-230GHz`, `sma-345GHz`, `sma-400GHz`, `argusbeta`, `argusrho`, `askap-943MHz` */
-            filter: string | string[];
+            /** @description The bandpass of the observation(s). Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values only allowed with `frequency_ghz`, which then selects the closest radio band of the instrument. Allowed values: `bessellux`, `bessellb`, `bessellv`, `bessellr`, `besselli`, `standard::u`, `standard::b`, `standard::v`, `standard::r`, `standard::i`, `desu`, `desg`, `desr`, `desi`, `desz`, `desy`, `sdssu`, `sdssg`, `sdssr`, `sdssi`, `sdssz`, `f435w`, `f475w`, `f555w`, `f606w`, `f625w`, `f775w`, `f850lp`, `nicf110w`, `nicf160w`, `f098m`, `f105w`, `f110w`, `f125w`, `f127m`, `f139m`, `f140w`, `f153m`, `f160w`, `f218w`, `f225w`, `f275w`, `f300x`, `f336w`, `f350lp`, `f390w`, `f689m`, `f763m`, `f845m`, `f438w`, `uvf475w`, `uvf555w`, `uvf606w`, `uvf625w`, `uvf775w`, `uvf814w`, `uvf850lp`, `kepler`, `cspb`, `csphs`, `csphd`, `cspjs`, `cspjd`, `cspv3009`, `cspv3014`, `cspv9844`, `cspys`, `cspyd`, `cspg`, `cspi`, `cspk`, `cspr`, `cspu`, `f070w`, `f090w`, `f115w`, `f150w`, `f200w`, `f277w`, `f356w`, `f444w`, `f140m`, `f162m`, `f182m`, `f210m`, `f250m`, `f300m`, `f335m`, `f360m`, `f410m`, `f430m`, `f460m`, `f480m`, `f560w`, `f770w`, `f1000w`, `f1130w`, `f1280w`, `f1500w`, `f1800w`, `f2100w`, `f2550w`, `f1065c`, `f1140c`, `f1550c`, `f2300c`, `lsstu`, `lsstg`, `lsstr`, `lssti`, `lsstz`, `lssty`, `keplercam::us`, `keplercam::b`, `keplercam::v`, `keplercam::r`, `keplercam::i`, `4shooter2::us`, `4shooter2::b`, `4shooter2::v`, `4shooter2::r`, `4shooter2::i`, `f062`, `f087`, `f106`, `f129`, `f158`, `f184`, `f213`, `f146`, `euclidvis`, `euclidy`, `euclidj`, `euclidh`, `ztfg`, `ztfr`, `ztfi`, `uvot::b`, `uvot::u`, `uvot::uvm2`, `uvot::uvw1`, `uvot::uvw2`, `uvot::v`, `uvot::white`, `ps1::open`, `ps1::g`, `ps1::r`, `ps1::i`, `ps1::z`, `ps1::y`, `ps1::w`, `atlasc`, `atlaso`, `2massj`, `2massh`, `2massks`, `gaia::gbp`, `gaia::g`, `gaia::grp`, `gaia::grvs`, `tess`, `galex::fuv`, `galex::nuv`, `gotob`, `gotog`, `gotol`, `gotor`, `skymapperu`, `skymapperg`, `skymapperr`, `skymapperi`, `skymapperz`, `ogle4::v`, `ogle4::i`, `moa2::v`, `moa2::r`, `moa2::i`, `moa::blue`, `moa::red`, `ztf::g`, `ztf::r`, `ztf::i`, `megacam6::g`, `megacam6::r`, `megacam6::i`, `megacam6::i2`, `megacam6::z`, `hsc::g`, `hsc::r`, `hsc::r2`, `hsc::i`, `hsc::i2`, `hsc::z`, `hsc::y`, `swiftxrt`, `nicerxti`, `epwxt`, `epfxt`, `svommxt`, `svomeclairs`, `svomgrm`, `svomvtb`, `svomvtr`, `radio-0.34GHz`, `radio-1.4GHz`, `radio-3GHz`, `radio-6GHz`, `radio-10GHz`, `radio-15GHz`, `radio-22GHz`, `radio-33GHz`, `radio-45GHz`, `radio-93GHz`, `radio-95GHz`, `swiftbat`, `fermigbm`, `fermilat`, `konus`, `integralacs`, `integralibis`, `integraljemx`, `caletcgbm`, `nustar`, `maxigsc`, `sma-230GHz`, `sma-345GHz`, `sma-400GHz`, `argusbeta`, `argusrho`, `askap-855MHz`, `askap-887MHz`, `askap-943MHz`, `askap-1367MHz`, `askap-1655MHz`, `irac-3.6um`, `irac-4.5um`, `irac-5.8um`, `irac-8.0um`, `mips-24um`, `mips-70um`, `mips-160um`, `pacs-70um`, `pacs-100um`, `pacs-160um`, `spire-250um`, `spire-350um`, `spire-500um`, `alma-band1`, `alma-band3`, `alma-band4`, `alma-band5`, `alma-band6`, `alma-band7`, `alma-band8`, `alma-band9`, `alma-band10` */
+            filter?: string | string[];
+            /**
+             * @description Central frequency of a radio observation [GHz], stored in `altdata`. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values allowed.
+             * @default null
+             */
+            frequency_ghz: unknown;
+            /**
+             * @description Bandwidth of a radio observation [GHz], stored in `altdata`. Needs `frequency_ghz`. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values allowed.
+             * @default null
+             */
+            bandwidth_ghz: unknown;
             /** @description ID of the `Obj`(s) to which the photometry will be attached. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values are not allowed. */
             obj_id: string | string[];
             /** @description ID of the `Instrument`(s) with which the photometry was acquired. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values are not allowed. */
@@ -41519,7 +45342,7 @@ export interface components {
              * @description Filter with which the observation was taken.
              * @enum {string}
              */
-            filter: "bessellux" | "bessellb" | "bessellv" | "bessellr" | "besselli" | "standard::u" | "standard::b" | "standard::v" | "standard::r" | "standard::i" | "desu" | "desg" | "desr" | "desi" | "desz" | "desy" | "sdssu" | "sdssg" | "sdssr" | "sdssi" | "sdssz" | "f435w" | "f475w" | "f555w" | "f606w" | "f625w" | "f775w" | "f850lp" | "nicf110w" | "nicf160w" | "f098m" | "f105w" | "f110w" | "f125w" | "f127m" | "f139m" | "f140w" | "f153m" | "f160w" | "f218w" | "f225w" | "f275w" | "f300x" | "f336w" | "f350lp" | "f390w" | "f689m" | "f763m" | "f845m" | "f438w" | "uvf475w" | "uvf555w" | "uvf606w" | "uvf625w" | "uvf775w" | "uvf814w" | "uvf850lp" | "kepler" | "cspb" | "csphs" | "csphd" | "cspjs" | "cspjd" | "cspv3009" | "cspv3014" | "cspv9844" | "cspys" | "cspyd" | "cspg" | "cspi" | "cspk" | "cspr" | "cspu" | "f070w" | "f090w" | "f115w" | "f150w" | "f200w" | "f277w" | "f356w" | "f444w" | "f140m" | "f162m" | "f182m" | "f210m" | "f250m" | "f300m" | "f335m" | "f360m" | "f410m" | "f430m" | "f460m" | "f480m" | "f560w" | "f770w" | "f1000w" | "f1130w" | "f1280w" | "f1500w" | "f1800w" | "f2100w" | "f2550w" | "f1065c" | "f1140c" | "f1550c" | "f2300c" | "lsstu" | "lsstg" | "lsstr" | "lssti" | "lsstz" | "lssty" | "keplercam::us" | "keplercam::b" | "keplercam::v" | "keplercam::r" | "keplercam::i" | "4shooter2::us" | "4shooter2::b" | "4shooter2::v" | "4shooter2::r" | "4shooter2::i" | "f062" | "f087" | "f106" | "f129" | "f158" | "f184" | "f213" | "f146" | "euclidvis" | "euclidy" | "euclidj" | "euclidh" | "ztfg" | "ztfr" | "ztfi" | "uvot::b" | "uvot::u" | "uvot::uvm2" | "uvot::uvw1" | "uvot::uvw2" | "uvot::v" | "uvot::white" | "ps1::open" | "ps1::g" | "ps1::r" | "ps1::i" | "ps1::z" | "ps1::y" | "ps1::w" | "atlasc" | "atlaso" | "2massj" | "2massh" | "2massks" | "gaia::gbp" | "gaia::g" | "gaia::grp" | "gaia::grvs" | "tess" | "galex::fuv" | "galex::nuv" | "gotob" | "gotog" | "gotol" | "gotor" | "skymapperu" | "skymapperg" | "skymapperr" | "skymapperi" | "skymapperz" | "ogle4::v" | "ogle4::i" | "moa2::v" | "moa2::r" | "moa2::i" | "moa::blue" | "moa::red" | "ztf::g" | "ztf::r" | "ztf::i" | "megacam6::g" | "megacam6::r" | "megacam6::i" | "megacam6::i2" | "megacam6::z" | "hsc::g" | "hsc::r" | "hsc::r2" | "hsc::i" | "hsc::i2" | "hsc::z" | "hsc::y" | "swiftxrt" | "nicerxti" | "epwxt" | "epfxt" | "svommxt" | "svomeclairs" | "svomgrm" | "svomvtb" | "svomvtr" | "radio-0.34GHz" | "radio-1.4GHz" | "radio-3GHz" | "radio-6GHz" | "radio-10GHz" | "radio-15GHz" | "radio-22GHz" | "radio-33GHz" | "radio-45GHz" | "radio-93GHz" | "radio-95GHz" | "swiftbat" | "fermigbm" | "fermilat" | "konus" | "integralacs" | "integralibis" | "integraljemx" | "caletcgbm" | "nustar" | "maxigsc" | "sma-230GHz" | "sma-345GHz" | "sma-400GHz" | "argusbeta" | "argusrho" | "askap-943MHz";
+            filter: "bessellux" | "bessellb" | "bessellv" | "bessellr" | "besselli" | "standard::u" | "standard::b" | "standard::v" | "standard::r" | "standard::i" | "desu" | "desg" | "desr" | "desi" | "desz" | "desy" | "sdssu" | "sdssg" | "sdssr" | "sdssi" | "sdssz" | "f435w" | "f475w" | "f555w" | "f606w" | "f625w" | "f775w" | "f850lp" | "nicf110w" | "nicf160w" | "f098m" | "f105w" | "f110w" | "f125w" | "f127m" | "f139m" | "f140w" | "f153m" | "f160w" | "f218w" | "f225w" | "f275w" | "f300x" | "f336w" | "f350lp" | "f390w" | "f689m" | "f763m" | "f845m" | "f438w" | "uvf475w" | "uvf555w" | "uvf606w" | "uvf625w" | "uvf775w" | "uvf814w" | "uvf850lp" | "kepler" | "cspb" | "csphs" | "csphd" | "cspjs" | "cspjd" | "cspv3009" | "cspv3014" | "cspv9844" | "cspys" | "cspyd" | "cspg" | "cspi" | "cspk" | "cspr" | "cspu" | "f070w" | "f090w" | "f115w" | "f150w" | "f200w" | "f277w" | "f356w" | "f444w" | "f140m" | "f162m" | "f182m" | "f210m" | "f250m" | "f300m" | "f335m" | "f360m" | "f410m" | "f430m" | "f460m" | "f480m" | "f560w" | "f770w" | "f1000w" | "f1130w" | "f1280w" | "f1500w" | "f1800w" | "f2100w" | "f2550w" | "f1065c" | "f1140c" | "f1550c" | "f2300c" | "lsstu" | "lsstg" | "lsstr" | "lssti" | "lsstz" | "lssty" | "keplercam::us" | "keplercam::b" | "keplercam::v" | "keplercam::r" | "keplercam::i" | "4shooter2::us" | "4shooter2::b" | "4shooter2::v" | "4shooter2::r" | "4shooter2::i" | "f062" | "f087" | "f106" | "f129" | "f158" | "f184" | "f213" | "f146" | "euclidvis" | "euclidy" | "euclidj" | "euclidh" | "ztfg" | "ztfr" | "ztfi" | "uvot::b" | "uvot::u" | "uvot::uvm2" | "uvot::uvw1" | "uvot::uvw2" | "uvot::v" | "uvot::white" | "ps1::open" | "ps1::g" | "ps1::r" | "ps1::i" | "ps1::z" | "ps1::y" | "ps1::w" | "atlasc" | "atlaso" | "2massj" | "2massh" | "2massks" | "gaia::gbp" | "gaia::g" | "gaia::grp" | "gaia::grvs" | "tess" | "galex::fuv" | "galex::nuv" | "gotob" | "gotog" | "gotol" | "gotor" | "skymapperu" | "skymapperg" | "skymapperr" | "skymapperi" | "skymapperz" | "ogle4::v" | "ogle4::i" | "moa2::v" | "moa2::r" | "moa2::i" | "moa::blue" | "moa::red" | "ztf::g" | "ztf::r" | "ztf::i" | "megacam6::g" | "megacam6::r" | "megacam6::i" | "megacam6::i2" | "megacam6::z" | "hsc::g" | "hsc::r" | "hsc::r2" | "hsc::i" | "hsc::i2" | "hsc::z" | "hsc::y" | "swiftxrt" | "nicerxti" | "epwxt" | "epfxt" | "svommxt" | "svomeclairs" | "svomgrm" | "svomvtb" | "svomvtr" | "radio-0.34GHz" | "radio-1.4GHz" | "radio-3GHz" | "radio-6GHz" | "radio-10GHz" | "radio-15GHz" | "radio-22GHz" | "radio-33GHz" | "radio-45GHz" | "radio-93GHz" | "radio-95GHz" | "swiftbat" | "fermigbm" | "fermilat" | "konus" | "integralacs" | "integralibis" | "integraljemx" | "caletcgbm" | "nustar" | "maxigsc" | "sma-230GHz" | "sma-345GHz" | "sma-400GHz" | "argusbeta" | "argusrho" | "askap-855MHz" | "askap-887MHz" | "askap-943MHz" | "askap-1367MHz" | "askap-1655MHz" | "irac-3.6um" | "irac-4.5um" | "irac-5.8um" | "irac-8.0um" | "mips-24um" | "mips-70um" | "mips-160um" | "pacs-70um" | "pacs-100um" | "pacs-160um" | "spire-250um" | "spire-350um" | "spire-500um" | "alma-band1" | "alma-band3" | "alma-band4" | "alma-band5" | "alma-band6" | "alma-band7" | "alma-band8" | "alma-band9" | "alma-band10";
             /** @description Name of channel of the photometric series. */
             channel?: string;
             /** @description Origin from which this photometric series was extracted (if any). */
@@ -41645,7 +45468,7 @@ export interface components {
              * @description Filter with which the observation was taken.
              * @enum {string}
              */
-            filter: "bessellux" | "bessellb" | "bessellv" | "bessellr" | "besselli" | "standard::u" | "standard::b" | "standard::v" | "standard::r" | "standard::i" | "desu" | "desg" | "desr" | "desi" | "desz" | "desy" | "sdssu" | "sdssg" | "sdssr" | "sdssi" | "sdssz" | "f435w" | "f475w" | "f555w" | "f606w" | "f625w" | "f775w" | "f850lp" | "nicf110w" | "nicf160w" | "f098m" | "f105w" | "f110w" | "f125w" | "f127m" | "f139m" | "f140w" | "f153m" | "f160w" | "f218w" | "f225w" | "f275w" | "f300x" | "f336w" | "f350lp" | "f390w" | "f689m" | "f763m" | "f845m" | "f438w" | "uvf475w" | "uvf555w" | "uvf606w" | "uvf625w" | "uvf775w" | "uvf814w" | "uvf850lp" | "kepler" | "cspb" | "csphs" | "csphd" | "cspjs" | "cspjd" | "cspv3009" | "cspv3014" | "cspv9844" | "cspys" | "cspyd" | "cspg" | "cspi" | "cspk" | "cspr" | "cspu" | "f070w" | "f090w" | "f115w" | "f150w" | "f200w" | "f277w" | "f356w" | "f444w" | "f140m" | "f162m" | "f182m" | "f210m" | "f250m" | "f300m" | "f335m" | "f360m" | "f410m" | "f430m" | "f460m" | "f480m" | "f560w" | "f770w" | "f1000w" | "f1130w" | "f1280w" | "f1500w" | "f1800w" | "f2100w" | "f2550w" | "f1065c" | "f1140c" | "f1550c" | "f2300c" | "lsstu" | "lsstg" | "lsstr" | "lssti" | "lsstz" | "lssty" | "keplercam::us" | "keplercam::b" | "keplercam::v" | "keplercam::r" | "keplercam::i" | "4shooter2::us" | "4shooter2::b" | "4shooter2::v" | "4shooter2::r" | "4shooter2::i" | "f062" | "f087" | "f106" | "f129" | "f158" | "f184" | "f213" | "f146" | "euclidvis" | "euclidy" | "euclidj" | "euclidh" | "ztfg" | "ztfr" | "ztfi" | "uvot::b" | "uvot::u" | "uvot::uvm2" | "uvot::uvw1" | "uvot::uvw2" | "uvot::v" | "uvot::white" | "ps1::open" | "ps1::g" | "ps1::r" | "ps1::i" | "ps1::z" | "ps1::y" | "ps1::w" | "atlasc" | "atlaso" | "2massj" | "2massh" | "2massks" | "gaia::gbp" | "gaia::g" | "gaia::grp" | "gaia::grvs" | "tess" | "galex::fuv" | "galex::nuv" | "gotob" | "gotog" | "gotol" | "gotor" | "skymapperu" | "skymapperg" | "skymapperr" | "skymapperi" | "skymapperz" | "ogle4::v" | "ogle4::i" | "moa2::v" | "moa2::r" | "moa2::i" | "moa::blue" | "moa::red" | "ztf::g" | "ztf::r" | "ztf::i" | "megacam6::g" | "megacam6::r" | "megacam6::i" | "megacam6::i2" | "megacam6::z" | "hsc::g" | "hsc::r" | "hsc::r2" | "hsc::i" | "hsc::i2" | "hsc::z" | "hsc::y" | "swiftxrt" | "nicerxti" | "epwxt" | "epfxt" | "svommxt" | "svomeclairs" | "svomgrm" | "svomvtb" | "svomvtr" | "radio-0.34GHz" | "radio-1.4GHz" | "radio-3GHz" | "radio-6GHz" | "radio-10GHz" | "radio-15GHz" | "radio-22GHz" | "radio-33GHz" | "radio-45GHz" | "radio-93GHz" | "radio-95GHz" | "swiftbat" | "fermigbm" | "fermilat" | "konus" | "integralacs" | "integralibis" | "integraljemx" | "caletcgbm" | "nustar" | "maxigsc" | "sma-230GHz" | "sma-345GHz" | "sma-400GHz" | "argusbeta" | "argusrho" | "askap-943MHz";
+            filter: "bessellux" | "bessellb" | "bessellv" | "bessellr" | "besselli" | "standard::u" | "standard::b" | "standard::v" | "standard::r" | "standard::i" | "desu" | "desg" | "desr" | "desi" | "desz" | "desy" | "sdssu" | "sdssg" | "sdssr" | "sdssi" | "sdssz" | "f435w" | "f475w" | "f555w" | "f606w" | "f625w" | "f775w" | "f850lp" | "nicf110w" | "nicf160w" | "f098m" | "f105w" | "f110w" | "f125w" | "f127m" | "f139m" | "f140w" | "f153m" | "f160w" | "f218w" | "f225w" | "f275w" | "f300x" | "f336w" | "f350lp" | "f390w" | "f689m" | "f763m" | "f845m" | "f438w" | "uvf475w" | "uvf555w" | "uvf606w" | "uvf625w" | "uvf775w" | "uvf814w" | "uvf850lp" | "kepler" | "cspb" | "csphs" | "csphd" | "cspjs" | "cspjd" | "cspv3009" | "cspv3014" | "cspv9844" | "cspys" | "cspyd" | "cspg" | "cspi" | "cspk" | "cspr" | "cspu" | "f070w" | "f090w" | "f115w" | "f150w" | "f200w" | "f277w" | "f356w" | "f444w" | "f140m" | "f162m" | "f182m" | "f210m" | "f250m" | "f300m" | "f335m" | "f360m" | "f410m" | "f430m" | "f460m" | "f480m" | "f560w" | "f770w" | "f1000w" | "f1130w" | "f1280w" | "f1500w" | "f1800w" | "f2100w" | "f2550w" | "f1065c" | "f1140c" | "f1550c" | "f2300c" | "lsstu" | "lsstg" | "lsstr" | "lssti" | "lsstz" | "lssty" | "keplercam::us" | "keplercam::b" | "keplercam::v" | "keplercam::r" | "keplercam::i" | "4shooter2::us" | "4shooter2::b" | "4shooter2::v" | "4shooter2::r" | "4shooter2::i" | "f062" | "f087" | "f106" | "f129" | "f158" | "f184" | "f213" | "f146" | "euclidvis" | "euclidy" | "euclidj" | "euclidh" | "ztfg" | "ztfr" | "ztfi" | "uvot::b" | "uvot::u" | "uvot::uvm2" | "uvot::uvw1" | "uvot::uvw2" | "uvot::v" | "uvot::white" | "ps1::open" | "ps1::g" | "ps1::r" | "ps1::i" | "ps1::z" | "ps1::y" | "ps1::w" | "atlasc" | "atlaso" | "2massj" | "2massh" | "2massks" | "gaia::gbp" | "gaia::g" | "gaia::grp" | "gaia::grvs" | "tess" | "galex::fuv" | "galex::nuv" | "gotob" | "gotog" | "gotol" | "gotor" | "skymapperu" | "skymapperg" | "skymapperr" | "skymapperi" | "skymapperz" | "ogle4::v" | "ogle4::i" | "moa2::v" | "moa2::r" | "moa2::i" | "moa::blue" | "moa::red" | "ztf::g" | "ztf::r" | "ztf::i" | "megacam6::g" | "megacam6::r" | "megacam6::i" | "megacam6::i2" | "megacam6::z" | "hsc::g" | "hsc::r" | "hsc::r2" | "hsc::i" | "hsc::i2" | "hsc::z" | "hsc::y" | "swiftxrt" | "nicerxti" | "epwxt" | "epfxt" | "svommxt" | "svomeclairs" | "svomgrm" | "svomvtb" | "svomvtr" | "radio-0.34GHz" | "radio-1.4GHz" | "radio-3GHz" | "radio-6GHz" | "radio-10GHz" | "radio-15GHz" | "radio-22GHz" | "radio-33GHz" | "radio-45GHz" | "radio-93GHz" | "radio-95GHz" | "swiftbat" | "fermigbm" | "fermilat" | "konus" | "integralacs" | "integralibis" | "integraljemx" | "caletcgbm" | "nustar" | "maxigsc" | "sma-230GHz" | "sma-345GHz" | "sma-400GHz" | "argusbeta" | "argusrho" | "askap-855MHz" | "askap-887MHz" | "askap-943MHz" | "askap-1367MHz" | "askap-1655MHz" | "irac-3.6um" | "irac-4.5um" | "irac-5.8um" | "irac-8.0um" | "mips-24um" | "mips-70um" | "mips-160um" | "pacs-70um" | "pacs-100um" | "pacs-160um" | "spire-250um" | "spire-350um" | "spire-500um" | "alma-band1" | "alma-band3" | "alma-band4" | "alma-band5" | "alma-band6" | "alma-band7" | "alma-band8" | "alma-band9" | "alma-band10";
             /** @description Name of channel of the photometric series. */
             channel?: string;
             /** @description Origin from which this photometric series was extracted (if any). */
@@ -41771,7 +45594,7 @@ export interface components {
              * @description Filter with which the observation was taken.
              * @enum {string}
              */
-            filter: "bessellux" | "bessellb" | "bessellv" | "bessellr" | "besselli" | "standard::u" | "standard::b" | "standard::v" | "standard::r" | "standard::i" | "desu" | "desg" | "desr" | "desi" | "desz" | "desy" | "sdssu" | "sdssg" | "sdssr" | "sdssi" | "sdssz" | "f435w" | "f475w" | "f555w" | "f606w" | "f625w" | "f775w" | "f850lp" | "nicf110w" | "nicf160w" | "f098m" | "f105w" | "f110w" | "f125w" | "f127m" | "f139m" | "f140w" | "f153m" | "f160w" | "f218w" | "f225w" | "f275w" | "f300x" | "f336w" | "f350lp" | "f390w" | "f689m" | "f763m" | "f845m" | "f438w" | "uvf475w" | "uvf555w" | "uvf606w" | "uvf625w" | "uvf775w" | "uvf814w" | "uvf850lp" | "kepler" | "cspb" | "csphs" | "csphd" | "cspjs" | "cspjd" | "cspv3009" | "cspv3014" | "cspv9844" | "cspys" | "cspyd" | "cspg" | "cspi" | "cspk" | "cspr" | "cspu" | "f070w" | "f090w" | "f115w" | "f150w" | "f200w" | "f277w" | "f356w" | "f444w" | "f140m" | "f162m" | "f182m" | "f210m" | "f250m" | "f300m" | "f335m" | "f360m" | "f410m" | "f430m" | "f460m" | "f480m" | "f560w" | "f770w" | "f1000w" | "f1130w" | "f1280w" | "f1500w" | "f1800w" | "f2100w" | "f2550w" | "f1065c" | "f1140c" | "f1550c" | "f2300c" | "lsstu" | "lsstg" | "lsstr" | "lssti" | "lsstz" | "lssty" | "keplercam::us" | "keplercam::b" | "keplercam::v" | "keplercam::r" | "keplercam::i" | "4shooter2::us" | "4shooter2::b" | "4shooter2::v" | "4shooter2::r" | "4shooter2::i" | "f062" | "f087" | "f106" | "f129" | "f158" | "f184" | "f213" | "f146" | "euclidvis" | "euclidy" | "euclidj" | "euclidh" | "ztfg" | "ztfr" | "ztfi" | "uvot::b" | "uvot::u" | "uvot::uvm2" | "uvot::uvw1" | "uvot::uvw2" | "uvot::v" | "uvot::white" | "ps1::open" | "ps1::g" | "ps1::r" | "ps1::i" | "ps1::z" | "ps1::y" | "ps1::w" | "atlasc" | "atlaso" | "2massj" | "2massh" | "2massks" | "gaia::gbp" | "gaia::g" | "gaia::grp" | "gaia::grvs" | "tess" | "galex::fuv" | "galex::nuv" | "gotob" | "gotog" | "gotol" | "gotor" | "skymapperu" | "skymapperg" | "skymapperr" | "skymapperi" | "skymapperz" | "ogle4::v" | "ogle4::i" | "moa2::v" | "moa2::r" | "moa2::i" | "moa::blue" | "moa::red" | "ztf::g" | "ztf::r" | "ztf::i" | "megacam6::g" | "megacam6::r" | "megacam6::i" | "megacam6::i2" | "megacam6::z" | "hsc::g" | "hsc::r" | "hsc::r2" | "hsc::i" | "hsc::i2" | "hsc::z" | "hsc::y" | "swiftxrt" | "nicerxti" | "epwxt" | "epfxt" | "svommxt" | "svomeclairs" | "svomgrm" | "svomvtb" | "svomvtr" | "radio-0.34GHz" | "radio-1.4GHz" | "radio-3GHz" | "radio-6GHz" | "radio-10GHz" | "radio-15GHz" | "radio-22GHz" | "radio-33GHz" | "radio-45GHz" | "radio-93GHz" | "radio-95GHz" | "swiftbat" | "fermigbm" | "fermilat" | "konus" | "integralacs" | "integralibis" | "integraljemx" | "caletcgbm" | "nustar" | "maxigsc" | "sma-230GHz" | "sma-345GHz" | "sma-400GHz" | "argusbeta" | "argusrho" | "askap-943MHz";
+            filter: "bessellux" | "bessellb" | "bessellv" | "bessellr" | "besselli" | "standard::u" | "standard::b" | "standard::v" | "standard::r" | "standard::i" | "desu" | "desg" | "desr" | "desi" | "desz" | "desy" | "sdssu" | "sdssg" | "sdssr" | "sdssi" | "sdssz" | "f435w" | "f475w" | "f555w" | "f606w" | "f625w" | "f775w" | "f850lp" | "nicf110w" | "nicf160w" | "f098m" | "f105w" | "f110w" | "f125w" | "f127m" | "f139m" | "f140w" | "f153m" | "f160w" | "f218w" | "f225w" | "f275w" | "f300x" | "f336w" | "f350lp" | "f390w" | "f689m" | "f763m" | "f845m" | "f438w" | "uvf475w" | "uvf555w" | "uvf606w" | "uvf625w" | "uvf775w" | "uvf814w" | "uvf850lp" | "kepler" | "cspb" | "csphs" | "csphd" | "cspjs" | "cspjd" | "cspv3009" | "cspv3014" | "cspv9844" | "cspys" | "cspyd" | "cspg" | "cspi" | "cspk" | "cspr" | "cspu" | "f070w" | "f090w" | "f115w" | "f150w" | "f200w" | "f277w" | "f356w" | "f444w" | "f140m" | "f162m" | "f182m" | "f210m" | "f250m" | "f300m" | "f335m" | "f360m" | "f410m" | "f430m" | "f460m" | "f480m" | "f560w" | "f770w" | "f1000w" | "f1130w" | "f1280w" | "f1500w" | "f1800w" | "f2100w" | "f2550w" | "f1065c" | "f1140c" | "f1550c" | "f2300c" | "lsstu" | "lsstg" | "lsstr" | "lssti" | "lsstz" | "lssty" | "keplercam::us" | "keplercam::b" | "keplercam::v" | "keplercam::r" | "keplercam::i" | "4shooter2::us" | "4shooter2::b" | "4shooter2::v" | "4shooter2::r" | "4shooter2::i" | "f062" | "f087" | "f106" | "f129" | "f158" | "f184" | "f213" | "f146" | "euclidvis" | "euclidy" | "euclidj" | "euclidh" | "ztfg" | "ztfr" | "ztfi" | "uvot::b" | "uvot::u" | "uvot::uvm2" | "uvot::uvw1" | "uvot::uvw2" | "uvot::v" | "uvot::white" | "ps1::open" | "ps1::g" | "ps1::r" | "ps1::i" | "ps1::z" | "ps1::y" | "ps1::w" | "atlasc" | "atlaso" | "2massj" | "2massh" | "2massks" | "gaia::gbp" | "gaia::g" | "gaia::grp" | "gaia::grvs" | "tess" | "galex::fuv" | "galex::nuv" | "gotob" | "gotog" | "gotol" | "gotor" | "skymapperu" | "skymapperg" | "skymapperr" | "skymapperi" | "skymapperz" | "ogle4::v" | "ogle4::i" | "moa2::v" | "moa2::r" | "moa2::i" | "moa::blue" | "moa::red" | "ztf::g" | "ztf::r" | "ztf::i" | "megacam6::g" | "megacam6::r" | "megacam6::i" | "megacam6::i2" | "megacam6::z" | "hsc::g" | "hsc::r" | "hsc::r2" | "hsc::i" | "hsc::i2" | "hsc::z" | "hsc::y" | "swiftxrt" | "nicerxti" | "epwxt" | "epfxt" | "svommxt" | "svomeclairs" | "svomgrm" | "svomvtb" | "svomvtr" | "radio-0.34GHz" | "radio-1.4GHz" | "radio-3GHz" | "radio-6GHz" | "radio-10GHz" | "radio-15GHz" | "radio-22GHz" | "radio-33GHz" | "radio-45GHz" | "radio-93GHz" | "radio-95GHz" | "swiftbat" | "fermigbm" | "fermilat" | "konus" | "integralacs" | "integralibis" | "integraljemx" | "caletcgbm" | "nustar" | "maxigsc" | "sma-230GHz" | "sma-345GHz" | "sma-400GHz" | "argusbeta" | "argusrho" | "askap-855MHz" | "askap-887MHz" | "askap-943MHz" | "askap-1367MHz" | "askap-1655MHz" | "irac-3.6um" | "irac-4.5um" | "irac-5.8um" | "irac-8.0um" | "mips-24um" | "mips-70um" | "mips-160um" | "pacs-70um" | "pacs-100um" | "pacs-160um" | "spire-250um" | "spire-350um" | "spire-500um" | "alma-band1" | "alma-band3" | "alma-band4" | "alma-band5" | "alma-band6" | "alma-band7" | "alma-band8" | "alma-band9" | "alma-band10";
             /** @description Uncertainty of ra position [arcsec] */
             ra_unc?: number | null;
             /** @description Uncertainty of dec position [arcsec] */
@@ -41827,7 +45650,7 @@ export interface components {
              * @description The bandpass of the observation.
              * @enum {string}
              */
-            filter: "bessellux" | "bessellb" | "bessellv" | "bessellr" | "besselli" | "standard::u" | "standard::b" | "standard::v" | "standard::r" | "standard::i" | "desu" | "desg" | "desr" | "desi" | "desz" | "desy" | "sdssu" | "sdssg" | "sdssr" | "sdssi" | "sdssz" | "f435w" | "f475w" | "f555w" | "f606w" | "f625w" | "f775w" | "f850lp" | "nicf110w" | "nicf160w" | "f098m" | "f105w" | "f110w" | "f125w" | "f127m" | "f139m" | "f140w" | "f153m" | "f160w" | "f218w" | "f225w" | "f275w" | "f300x" | "f336w" | "f350lp" | "f390w" | "f689m" | "f763m" | "f845m" | "f438w" | "uvf475w" | "uvf555w" | "uvf606w" | "uvf625w" | "uvf775w" | "uvf814w" | "uvf850lp" | "kepler" | "cspb" | "csphs" | "csphd" | "cspjs" | "cspjd" | "cspv3009" | "cspv3014" | "cspv9844" | "cspys" | "cspyd" | "cspg" | "cspi" | "cspk" | "cspr" | "cspu" | "f070w" | "f090w" | "f115w" | "f150w" | "f200w" | "f277w" | "f356w" | "f444w" | "f140m" | "f162m" | "f182m" | "f210m" | "f250m" | "f300m" | "f335m" | "f360m" | "f410m" | "f430m" | "f460m" | "f480m" | "f560w" | "f770w" | "f1000w" | "f1130w" | "f1280w" | "f1500w" | "f1800w" | "f2100w" | "f2550w" | "f1065c" | "f1140c" | "f1550c" | "f2300c" | "lsstu" | "lsstg" | "lsstr" | "lssti" | "lsstz" | "lssty" | "keplercam::us" | "keplercam::b" | "keplercam::v" | "keplercam::r" | "keplercam::i" | "4shooter2::us" | "4shooter2::b" | "4shooter2::v" | "4shooter2::r" | "4shooter2::i" | "f062" | "f087" | "f106" | "f129" | "f158" | "f184" | "f213" | "f146" | "euclidvis" | "euclidy" | "euclidj" | "euclidh" | "ztfg" | "ztfr" | "ztfi" | "uvot::b" | "uvot::u" | "uvot::uvm2" | "uvot::uvw1" | "uvot::uvw2" | "uvot::v" | "uvot::white" | "ps1::open" | "ps1::g" | "ps1::r" | "ps1::i" | "ps1::z" | "ps1::y" | "ps1::w" | "atlasc" | "atlaso" | "2massj" | "2massh" | "2massks" | "gaia::gbp" | "gaia::g" | "gaia::grp" | "gaia::grvs" | "tess" | "galex::fuv" | "galex::nuv" | "gotob" | "gotog" | "gotol" | "gotor" | "skymapperu" | "skymapperg" | "skymapperr" | "skymapperi" | "skymapperz" | "ogle4::v" | "ogle4::i" | "moa2::v" | "moa2::r" | "moa2::i" | "moa::blue" | "moa::red" | "ztf::g" | "ztf::r" | "ztf::i" | "megacam6::g" | "megacam6::r" | "megacam6::i" | "megacam6::i2" | "megacam6::z" | "hsc::g" | "hsc::r" | "hsc::r2" | "hsc::i" | "hsc::i2" | "hsc::z" | "hsc::y" | "swiftxrt" | "nicerxti" | "epwxt" | "epfxt" | "svommxt" | "svomeclairs" | "svomgrm" | "svomvtb" | "svomvtr" | "radio-0.34GHz" | "radio-1.4GHz" | "radio-3GHz" | "radio-6GHz" | "radio-10GHz" | "radio-15GHz" | "radio-22GHz" | "radio-33GHz" | "radio-45GHz" | "radio-93GHz" | "radio-95GHz" | "swiftbat" | "fermigbm" | "fermilat" | "konus" | "integralacs" | "integralibis" | "integraljemx" | "caletcgbm" | "nustar" | "maxigsc" | "sma-230GHz" | "sma-345GHz" | "sma-400GHz" | "argusbeta" | "argusrho" | "askap-943MHz";
+            filter: "bessellux" | "bessellb" | "bessellv" | "bessellr" | "besselli" | "standard::u" | "standard::b" | "standard::v" | "standard::r" | "standard::i" | "desu" | "desg" | "desr" | "desi" | "desz" | "desy" | "sdssu" | "sdssg" | "sdssr" | "sdssi" | "sdssz" | "f435w" | "f475w" | "f555w" | "f606w" | "f625w" | "f775w" | "f850lp" | "nicf110w" | "nicf160w" | "f098m" | "f105w" | "f110w" | "f125w" | "f127m" | "f139m" | "f140w" | "f153m" | "f160w" | "f218w" | "f225w" | "f275w" | "f300x" | "f336w" | "f350lp" | "f390w" | "f689m" | "f763m" | "f845m" | "f438w" | "uvf475w" | "uvf555w" | "uvf606w" | "uvf625w" | "uvf775w" | "uvf814w" | "uvf850lp" | "kepler" | "cspb" | "csphs" | "csphd" | "cspjs" | "cspjd" | "cspv3009" | "cspv3014" | "cspv9844" | "cspys" | "cspyd" | "cspg" | "cspi" | "cspk" | "cspr" | "cspu" | "f070w" | "f090w" | "f115w" | "f150w" | "f200w" | "f277w" | "f356w" | "f444w" | "f140m" | "f162m" | "f182m" | "f210m" | "f250m" | "f300m" | "f335m" | "f360m" | "f410m" | "f430m" | "f460m" | "f480m" | "f560w" | "f770w" | "f1000w" | "f1130w" | "f1280w" | "f1500w" | "f1800w" | "f2100w" | "f2550w" | "f1065c" | "f1140c" | "f1550c" | "f2300c" | "lsstu" | "lsstg" | "lsstr" | "lssti" | "lsstz" | "lssty" | "keplercam::us" | "keplercam::b" | "keplercam::v" | "keplercam::r" | "keplercam::i" | "4shooter2::us" | "4shooter2::b" | "4shooter2::v" | "4shooter2::r" | "4shooter2::i" | "f062" | "f087" | "f106" | "f129" | "f158" | "f184" | "f213" | "f146" | "euclidvis" | "euclidy" | "euclidj" | "euclidh" | "ztfg" | "ztfr" | "ztfi" | "uvot::b" | "uvot::u" | "uvot::uvm2" | "uvot::uvw1" | "uvot::uvw2" | "uvot::v" | "uvot::white" | "ps1::open" | "ps1::g" | "ps1::r" | "ps1::i" | "ps1::z" | "ps1::y" | "ps1::w" | "atlasc" | "atlaso" | "2massj" | "2massh" | "2massks" | "gaia::gbp" | "gaia::g" | "gaia::grp" | "gaia::grvs" | "tess" | "galex::fuv" | "galex::nuv" | "gotob" | "gotog" | "gotol" | "gotor" | "skymapperu" | "skymapperg" | "skymapperr" | "skymapperi" | "skymapperz" | "ogle4::v" | "ogle4::i" | "moa2::v" | "moa2::r" | "moa2::i" | "moa::blue" | "moa::red" | "ztf::g" | "ztf::r" | "ztf::i" | "megacam6::g" | "megacam6::r" | "megacam6::i" | "megacam6::i2" | "megacam6::z" | "hsc::g" | "hsc::r" | "hsc::r2" | "hsc::i" | "hsc::i2" | "hsc::z" | "hsc::y" | "swiftxrt" | "nicerxti" | "epwxt" | "epfxt" | "svommxt" | "svomeclairs" | "svomgrm" | "svomvtb" | "svomvtr" | "radio-0.34GHz" | "radio-1.4GHz" | "radio-3GHz" | "radio-6GHz" | "radio-10GHz" | "radio-15GHz" | "radio-22GHz" | "radio-33GHz" | "radio-45GHz" | "radio-93GHz" | "radio-95GHz" | "swiftbat" | "fermigbm" | "fermilat" | "konus" | "integralacs" | "integralibis" | "integraljemx" | "caletcgbm" | "nustar" | "maxigsc" | "sma-230GHz" | "sma-345GHz" | "sma-400GHz" | "argusbeta" | "argusrho" | "askap-855MHz" | "askap-887MHz" | "askap-943MHz" | "askap-1367MHz" | "askap-1655MHz" | "irac-3.6um" | "irac-4.5um" | "irac-5.8um" | "irac-8.0um" | "mips-24um" | "mips-70um" | "mips-160um" | "pacs-70um" | "pacs-100um" | "pacs-160um" | "spire-250um" | "spire-350um" | "spire-500um" | "alma-band1" | "alma-band3" | "alma-band4" | "alma-band5" | "alma-band6" | "alma-band7" | "alma-band8" | "alma-band9" | "alma-band10";
             /** @description ID of the Object to which the photometry will be attached. */
             obj_id: string;
             /** @description ID of the instrument with which the observation was carried out. */
@@ -41914,7 +45737,7 @@ export interface components {
              * @description The bandpass of the observation.
              * @enum {string}
              */
-            filter: "bessellux" | "bessellb" | "bessellv" | "bessellr" | "besselli" | "standard::u" | "standard::b" | "standard::v" | "standard::r" | "standard::i" | "desu" | "desg" | "desr" | "desi" | "desz" | "desy" | "sdssu" | "sdssg" | "sdssr" | "sdssi" | "sdssz" | "f435w" | "f475w" | "f555w" | "f606w" | "f625w" | "f775w" | "f850lp" | "nicf110w" | "nicf160w" | "f098m" | "f105w" | "f110w" | "f125w" | "f127m" | "f139m" | "f140w" | "f153m" | "f160w" | "f218w" | "f225w" | "f275w" | "f300x" | "f336w" | "f350lp" | "f390w" | "f689m" | "f763m" | "f845m" | "f438w" | "uvf475w" | "uvf555w" | "uvf606w" | "uvf625w" | "uvf775w" | "uvf814w" | "uvf850lp" | "kepler" | "cspb" | "csphs" | "csphd" | "cspjs" | "cspjd" | "cspv3009" | "cspv3014" | "cspv9844" | "cspys" | "cspyd" | "cspg" | "cspi" | "cspk" | "cspr" | "cspu" | "f070w" | "f090w" | "f115w" | "f150w" | "f200w" | "f277w" | "f356w" | "f444w" | "f140m" | "f162m" | "f182m" | "f210m" | "f250m" | "f300m" | "f335m" | "f360m" | "f410m" | "f430m" | "f460m" | "f480m" | "f560w" | "f770w" | "f1000w" | "f1130w" | "f1280w" | "f1500w" | "f1800w" | "f2100w" | "f2550w" | "f1065c" | "f1140c" | "f1550c" | "f2300c" | "lsstu" | "lsstg" | "lsstr" | "lssti" | "lsstz" | "lssty" | "keplercam::us" | "keplercam::b" | "keplercam::v" | "keplercam::r" | "keplercam::i" | "4shooter2::us" | "4shooter2::b" | "4shooter2::v" | "4shooter2::r" | "4shooter2::i" | "f062" | "f087" | "f106" | "f129" | "f158" | "f184" | "f213" | "f146" | "euclidvis" | "euclidy" | "euclidj" | "euclidh" | "ztfg" | "ztfr" | "ztfi" | "uvot::b" | "uvot::u" | "uvot::uvm2" | "uvot::uvw1" | "uvot::uvw2" | "uvot::v" | "uvot::white" | "ps1::open" | "ps1::g" | "ps1::r" | "ps1::i" | "ps1::z" | "ps1::y" | "ps1::w" | "atlasc" | "atlaso" | "2massj" | "2massh" | "2massks" | "gaia::gbp" | "gaia::g" | "gaia::grp" | "gaia::grvs" | "tess" | "galex::fuv" | "galex::nuv" | "gotob" | "gotog" | "gotol" | "gotor" | "skymapperu" | "skymapperg" | "skymapperr" | "skymapperi" | "skymapperz" | "ogle4::v" | "ogle4::i" | "moa2::v" | "moa2::r" | "moa2::i" | "moa::blue" | "moa::red" | "ztf::g" | "ztf::r" | "ztf::i" | "megacam6::g" | "megacam6::r" | "megacam6::i" | "megacam6::i2" | "megacam6::z" | "hsc::g" | "hsc::r" | "hsc::r2" | "hsc::i" | "hsc::i2" | "hsc::z" | "hsc::y" | "swiftxrt" | "nicerxti" | "epwxt" | "epfxt" | "svommxt" | "svomeclairs" | "svomgrm" | "svomvtb" | "svomvtr" | "radio-0.34GHz" | "radio-1.4GHz" | "radio-3GHz" | "radio-6GHz" | "radio-10GHz" | "radio-15GHz" | "radio-22GHz" | "radio-33GHz" | "radio-45GHz" | "radio-93GHz" | "radio-95GHz" | "swiftbat" | "fermigbm" | "fermilat" | "konus" | "integralacs" | "integralibis" | "integraljemx" | "caletcgbm" | "nustar" | "maxigsc" | "sma-230GHz" | "sma-345GHz" | "sma-400GHz" | "argusbeta" | "argusrho" | "askap-943MHz";
+            filter: "bessellux" | "bessellb" | "bessellv" | "bessellr" | "besselli" | "standard::u" | "standard::b" | "standard::v" | "standard::r" | "standard::i" | "desu" | "desg" | "desr" | "desi" | "desz" | "desy" | "sdssu" | "sdssg" | "sdssr" | "sdssi" | "sdssz" | "f435w" | "f475w" | "f555w" | "f606w" | "f625w" | "f775w" | "f850lp" | "nicf110w" | "nicf160w" | "f098m" | "f105w" | "f110w" | "f125w" | "f127m" | "f139m" | "f140w" | "f153m" | "f160w" | "f218w" | "f225w" | "f275w" | "f300x" | "f336w" | "f350lp" | "f390w" | "f689m" | "f763m" | "f845m" | "f438w" | "uvf475w" | "uvf555w" | "uvf606w" | "uvf625w" | "uvf775w" | "uvf814w" | "uvf850lp" | "kepler" | "cspb" | "csphs" | "csphd" | "cspjs" | "cspjd" | "cspv3009" | "cspv3014" | "cspv9844" | "cspys" | "cspyd" | "cspg" | "cspi" | "cspk" | "cspr" | "cspu" | "f070w" | "f090w" | "f115w" | "f150w" | "f200w" | "f277w" | "f356w" | "f444w" | "f140m" | "f162m" | "f182m" | "f210m" | "f250m" | "f300m" | "f335m" | "f360m" | "f410m" | "f430m" | "f460m" | "f480m" | "f560w" | "f770w" | "f1000w" | "f1130w" | "f1280w" | "f1500w" | "f1800w" | "f2100w" | "f2550w" | "f1065c" | "f1140c" | "f1550c" | "f2300c" | "lsstu" | "lsstg" | "lsstr" | "lssti" | "lsstz" | "lssty" | "keplercam::us" | "keplercam::b" | "keplercam::v" | "keplercam::r" | "keplercam::i" | "4shooter2::us" | "4shooter2::b" | "4shooter2::v" | "4shooter2::r" | "4shooter2::i" | "f062" | "f087" | "f106" | "f129" | "f158" | "f184" | "f213" | "f146" | "euclidvis" | "euclidy" | "euclidj" | "euclidh" | "ztfg" | "ztfr" | "ztfi" | "uvot::b" | "uvot::u" | "uvot::uvm2" | "uvot::uvw1" | "uvot::uvw2" | "uvot::v" | "uvot::white" | "ps1::open" | "ps1::g" | "ps1::r" | "ps1::i" | "ps1::z" | "ps1::y" | "ps1::w" | "atlasc" | "atlaso" | "2massj" | "2massh" | "2massks" | "gaia::gbp" | "gaia::g" | "gaia::grp" | "gaia::grvs" | "tess" | "galex::fuv" | "galex::nuv" | "gotob" | "gotog" | "gotol" | "gotor" | "skymapperu" | "skymapperg" | "skymapperr" | "skymapperi" | "skymapperz" | "ogle4::v" | "ogle4::i" | "moa2::v" | "moa2::r" | "moa2::i" | "moa::blue" | "moa::red" | "ztf::g" | "ztf::r" | "ztf::i" | "megacam6::g" | "megacam6::r" | "megacam6::i" | "megacam6::i2" | "megacam6::z" | "hsc::g" | "hsc::r" | "hsc::r2" | "hsc::i" | "hsc::i2" | "hsc::z" | "hsc::y" | "swiftxrt" | "nicerxti" | "epwxt" | "epfxt" | "svommxt" | "svomeclairs" | "svomgrm" | "svomvtb" | "svomvtr" | "radio-0.34GHz" | "radio-1.4GHz" | "radio-3GHz" | "radio-6GHz" | "radio-10GHz" | "radio-15GHz" | "radio-22GHz" | "radio-33GHz" | "radio-45GHz" | "radio-93GHz" | "radio-95GHz" | "swiftbat" | "fermigbm" | "fermilat" | "konus" | "integralacs" | "integralibis" | "integraljemx" | "caletcgbm" | "nustar" | "maxigsc" | "sma-230GHz" | "sma-345GHz" | "sma-400GHz" | "argusbeta" | "argusrho" | "askap-855MHz" | "askap-887MHz" | "askap-943MHz" | "askap-1367MHz" | "askap-1655MHz" | "irac-3.6um" | "irac-4.5um" | "irac-5.8um" | "irac-8.0um" | "mips-24um" | "mips-70um" | "mips-160um" | "pacs-70um" | "pacs-100um" | "pacs-160um" | "spire-250um" | "spire-350um" | "spire-500um" | "alma-band1" | "alma-band3" | "alma-band4" | "alma-band5" | "alma-band6" | "alma-band7" | "alma-band8" | "alma-band9" | "alma-band10";
             /** @description ID of the Object to which the photometry will be attached. */
             obj_id: string;
             /** @description ID of the instrument with which the observation was carried out. */
@@ -42013,7 +45836,7 @@ export interface components {
              * @description Filter with which the observation was taken.
              * @enum {string}
              */
-            filter: "bessellux" | "bessellb" | "bessellv" | "bessellr" | "besselli" | "standard::u" | "standard::b" | "standard::v" | "standard::r" | "standard::i" | "desu" | "desg" | "desr" | "desi" | "desz" | "desy" | "sdssu" | "sdssg" | "sdssr" | "sdssi" | "sdssz" | "f435w" | "f475w" | "f555w" | "f606w" | "f625w" | "f775w" | "f850lp" | "nicf110w" | "nicf160w" | "f098m" | "f105w" | "f110w" | "f125w" | "f127m" | "f139m" | "f140w" | "f153m" | "f160w" | "f218w" | "f225w" | "f275w" | "f300x" | "f336w" | "f350lp" | "f390w" | "f689m" | "f763m" | "f845m" | "f438w" | "uvf475w" | "uvf555w" | "uvf606w" | "uvf625w" | "uvf775w" | "uvf814w" | "uvf850lp" | "kepler" | "cspb" | "csphs" | "csphd" | "cspjs" | "cspjd" | "cspv3009" | "cspv3014" | "cspv9844" | "cspys" | "cspyd" | "cspg" | "cspi" | "cspk" | "cspr" | "cspu" | "f070w" | "f090w" | "f115w" | "f150w" | "f200w" | "f277w" | "f356w" | "f444w" | "f140m" | "f162m" | "f182m" | "f210m" | "f250m" | "f300m" | "f335m" | "f360m" | "f410m" | "f430m" | "f460m" | "f480m" | "f560w" | "f770w" | "f1000w" | "f1130w" | "f1280w" | "f1500w" | "f1800w" | "f2100w" | "f2550w" | "f1065c" | "f1140c" | "f1550c" | "f2300c" | "lsstu" | "lsstg" | "lsstr" | "lssti" | "lsstz" | "lssty" | "keplercam::us" | "keplercam::b" | "keplercam::v" | "keplercam::r" | "keplercam::i" | "4shooter2::us" | "4shooter2::b" | "4shooter2::v" | "4shooter2::r" | "4shooter2::i" | "f062" | "f087" | "f106" | "f129" | "f158" | "f184" | "f213" | "f146" | "euclidvis" | "euclidy" | "euclidj" | "euclidh" | "ztfg" | "ztfr" | "ztfi" | "uvot::b" | "uvot::u" | "uvot::uvm2" | "uvot::uvw1" | "uvot::uvw2" | "uvot::v" | "uvot::white" | "ps1::open" | "ps1::g" | "ps1::r" | "ps1::i" | "ps1::z" | "ps1::y" | "ps1::w" | "atlasc" | "atlaso" | "2massj" | "2massh" | "2massks" | "gaia::gbp" | "gaia::g" | "gaia::grp" | "gaia::grvs" | "tess" | "galex::fuv" | "galex::nuv" | "gotob" | "gotog" | "gotol" | "gotor" | "skymapperu" | "skymapperg" | "skymapperr" | "skymapperi" | "skymapperz" | "ogle4::v" | "ogle4::i" | "moa2::v" | "moa2::r" | "moa2::i" | "moa::blue" | "moa::red" | "ztf::g" | "ztf::r" | "ztf::i" | "megacam6::g" | "megacam6::r" | "megacam6::i" | "megacam6::i2" | "megacam6::z" | "hsc::g" | "hsc::r" | "hsc::r2" | "hsc::i" | "hsc::i2" | "hsc::z" | "hsc::y" | "swiftxrt" | "nicerxti" | "epwxt" | "epfxt" | "svommxt" | "svomeclairs" | "svomgrm" | "svomvtb" | "svomvtr" | "radio-0.34GHz" | "radio-1.4GHz" | "radio-3GHz" | "radio-6GHz" | "radio-10GHz" | "radio-15GHz" | "radio-22GHz" | "radio-33GHz" | "radio-45GHz" | "radio-93GHz" | "radio-95GHz" | "swiftbat" | "fermigbm" | "fermilat" | "konus" | "integralacs" | "integralibis" | "integraljemx" | "caletcgbm" | "nustar" | "maxigsc" | "sma-230GHz" | "sma-345GHz" | "sma-400GHz" | "argusbeta" | "argusrho" | "askap-943MHz";
+            filter: "bessellux" | "bessellb" | "bessellv" | "bessellr" | "besselli" | "standard::u" | "standard::b" | "standard::v" | "standard::r" | "standard::i" | "desu" | "desg" | "desr" | "desi" | "desz" | "desy" | "sdssu" | "sdssg" | "sdssr" | "sdssi" | "sdssz" | "f435w" | "f475w" | "f555w" | "f606w" | "f625w" | "f775w" | "f850lp" | "nicf110w" | "nicf160w" | "f098m" | "f105w" | "f110w" | "f125w" | "f127m" | "f139m" | "f140w" | "f153m" | "f160w" | "f218w" | "f225w" | "f275w" | "f300x" | "f336w" | "f350lp" | "f390w" | "f689m" | "f763m" | "f845m" | "f438w" | "uvf475w" | "uvf555w" | "uvf606w" | "uvf625w" | "uvf775w" | "uvf814w" | "uvf850lp" | "kepler" | "cspb" | "csphs" | "csphd" | "cspjs" | "cspjd" | "cspv3009" | "cspv3014" | "cspv9844" | "cspys" | "cspyd" | "cspg" | "cspi" | "cspk" | "cspr" | "cspu" | "f070w" | "f090w" | "f115w" | "f150w" | "f200w" | "f277w" | "f356w" | "f444w" | "f140m" | "f162m" | "f182m" | "f210m" | "f250m" | "f300m" | "f335m" | "f360m" | "f410m" | "f430m" | "f460m" | "f480m" | "f560w" | "f770w" | "f1000w" | "f1130w" | "f1280w" | "f1500w" | "f1800w" | "f2100w" | "f2550w" | "f1065c" | "f1140c" | "f1550c" | "f2300c" | "lsstu" | "lsstg" | "lsstr" | "lssti" | "lsstz" | "lssty" | "keplercam::us" | "keplercam::b" | "keplercam::v" | "keplercam::r" | "keplercam::i" | "4shooter2::us" | "4shooter2::b" | "4shooter2::v" | "4shooter2::r" | "4shooter2::i" | "f062" | "f087" | "f106" | "f129" | "f158" | "f184" | "f213" | "f146" | "euclidvis" | "euclidy" | "euclidj" | "euclidh" | "ztfg" | "ztfr" | "ztfi" | "uvot::b" | "uvot::u" | "uvot::uvm2" | "uvot::uvw1" | "uvot::uvw2" | "uvot::v" | "uvot::white" | "ps1::open" | "ps1::g" | "ps1::r" | "ps1::i" | "ps1::z" | "ps1::y" | "ps1::w" | "atlasc" | "atlaso" | "2massj" | "2massh" | "2massks" | "gaia::gbp" | "gaia::g" | "gaia::grp" | "gaia::grvs" | "tess" | "galex::fuv" | "galex::nuv" | "gotob" | "gotog" | "gotol" | "gotor" | "skymapperu" | "skymapperg" | "skymapperr" | "skymapperi" | "skymapperz" | "ogle4::v" | "ogle4::i" | "moa2::v" | "moa2::r" | "moa2::i" | "moa::blue" | "moa::red" | "ztf::g" | "ztf::r" | "ztf::i" | "megacam6::g" | "megacam6::r" | "megacam6::i" | "megacam6::i2" | "megacam6::z" | "hsc::g" | "hsc::r" | "hsc::r2" | "hsc::i" | "hsc::i2" | "hsc::z" | "hsc::y" | "swiftxrt" | "nicerxti" | "epwxt" | "epfxt" | "svommxt" | "svomeclairs" | "svomgrm" | "svomvtb" | "svomvtr" | "radio-0.34GHz" | "radio-1.4GHz" | "radio-3GHz" | "radio-6GHz" | "radio-10GHz" | "radio-15GHz" | "radio-22GHz" | "radio-33GHz" | "radio-45GHz" | "radio-93GHz" | "radio-95GHz" | "swiftbat" | "fermigbm" | "fermilat" | "konus" | "integralacs" | "integralibis" | "integraljemx" | "caletcgbm" | "nustar" | "maxigsc" | "sma-230GHz" | "sma-345GHz" | "sma-400GHz" | "argusbeta" | "argusrho" | "askap-855MHz" | "askap-887MHz" | "askap-943MHz" | "askap-1367MHz" | "askap-1655MHz" | "irac-3.6um" | "irac-4.5um" | "irac-5.8um" | "irac-8.0um" | "mips-24um" | "mips-70um" | "mips-160um" | "pacs-70um" | "pacs-100um" | "pacs-160um" | "spire-250um" | "spire-350um" | "spire-500um" | "alma-band1" | "alma-band3" | "alma-band4" | "alma-band5" | "alma-band6" | "alma-band7" | "alma-band8" | "alma-band9" | "alma-band10";
             /** @description Uncertainty of ra position [arcsec] */
             ra_unc?: number | null;
             /** @description Uncertainty of dec position [arcsec] */
@@ -43172,7 +46995,79 @@ export interface components {
             message?: string;
             data?: components["schemas"]["RoleNoID"][];
         };
+        RomanPointing: {
+            /** @description MAST obs_id of the L2 exposure. */
+            obs_id: string;
+            /** @description Roman program. */
+            program?: number | null;
+            /** @description Optical element: F062, F087, F106, F129, F146, F158, F184, F213, PRISM or GRISM. */
+            element: string;
+            /** @description WFI01 to WFI18. */
+            detector?: string | null;
+            /** @description Start MJD. */
+            t_min: number;
+            /** @description Exposure time [s]. */
+            t_exptime: number;
+            /** @description Footprint centre RA [deg]. */
+            s_ra: number;
+            /** @description Footprint centre Dec [deg]. */
+            s_dec: number;
+            /** @description Footprint corners as [[ra, dec], ...] [deg]. */
+            vertices: {
+                [key: string]: unknown;
+            };
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleRomanPointing: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["RomanPointing"];
+        };
+        ArrayOfRomanPointings: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["RomanPointing"][];
+        };
+        RomanPointingNoID: {
+            /** @description MAST obs_id of the L2 exposure. */
+            obs_id: string;
+            /** @description Roman program. */
+            program?: number | null;
+            /** @description Optical element: F062, F087, F106, F129, F146, F158, F184, F213, PRISM or GRISM. */
+            element: string;
+            /** @description WFI01 to WFI18. */
+            detector?: string | null;
+            /** @description Start MJD. */
+            t_min: number;
+            /** @description Exposure time [s]. */
+            t_exptime: number;
+            /** @description Footprint centre RA [deg]. */
+            s_ra: number;
+            /** @description Footprint centre Dec [deg]. */
+            s_dec: number;
+            /** @description Footprint corners as [[ra, dec], ...] [deg]. */
+            vertices: {
+                [key: string]: unknown;
+            };
+        };
+        SingleRomanPointingNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["RomanPointingNoID"];
+        };
+        ArrayOfRomanPointingNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["RomanPointingNoID"][];
+        };
         RomanSlitlessExposure: {
+            /** @description The source the exposure covers. */
+            readonly obj?: components["schemas"]["Obj"];
             /** @description MAST obs_id of the L2 exposure. */
             obs_id: string;
             obj_id: string;
@@ -43203,6 +47098,8 @@ export interface components {
             data?: components["schemas"]["RomanSlitlessExposure"][];
         };
         RomanSlitlessExposureNoID: {
+            /** @description The source the exposure covers. */
+            readonly obj?: components["schemas"]["Obj"];
             /** @description MAST obs_id of the L2 exposure. */
             obs_id: string;
             obj_id: string;
@@ -43356,8 +47253,8 @@ export interface components {
             tns_bot_name?: string | null;
             /** @description ID of the TNS bot. */
             tns_bot_id?: number | null;
-            /** @description Source group ID of the TNS bot. */
-            tns_source_group_id?: number | null;
+            /** @description Reporting group ID of the TNS bot. */
+            tns_reporting_group_id?: number | null;
             _tns_altdata?: string | null;
             /** @description Whether to publish objects that already exist in TNS but not reported under this internal name (e.g., reported by another survey). */
             publish_existing_tns_objects?: boolean | null;
@@ -43550,8 +47447,8 @@ export interface components {
             tns_bot_name?: string | null;
             /** @description ID of the TNS bot. */
             tns_bot_id?: number | null;
-            /** @description Source group ID of the TNS bot. */
-            tns_source_group_id?: number | null;
+            /** @description Reporting group ID of the TNS bot. */
+            tns_reporting_group_id?: number | null;
             _tns_altdata?: string | null;
             /** @description Whether to publish objects that already exist in TNS but not reported under this internal name (e.g., reported by another survey). */
             publish_existing_tns_objects?: boolean | null;
@@ -43621,6 +47518,12 @@ export interface components {
             } | null;
             /** @description ADES payload submitted to the MPC. */
             mpc_payload?: {
+                [key: string]: unknown;
+            } | null;
+            /** @description Outcome of linking the track's nights once the MPC put them in its ITF. */
+            mpc_identification_status?: string | null;
+            /** @description Identification sent to the MPC, with its response. */
+            mpc_identification?: {
                 [key: string]: unknown;
             } | null;
             /** @description Whether to publish to Hermes or not. */
@@ -43723,6 +47626,12 @@ export interface components {
             } | null;
             /** @description ADES payload submitted to the MPC. */
             mpc_payload?: {
+                [key: string]: unknown;
+            } | null;
+            /** @description Outcome of linking the track's nights once the MPC put them in its ITF. */
+            mpc_identification_status?: string | null;
+            /** @description Identification sent to the MPC, with its response. */
+            mpc_identification?: {
                 [key: string]: unknown;
             } | null;
             /** @description Whether to publish to Hermes or not. */
@@ -44026,6 +47935,52 @@ export interface components {
             message?: string;
             data?: components["schemas"]["SourceAllocationTriggerNoID"][];
         };
+        SourceHighlight: {
+            /** @description The Obj the record relates to. */
+            readonly obj?: components["schemas"]["Obj"];
+            /** @description The User the record belongs to. */
+            readonly user?: components["schemas"]["User"];
+            /** @description ID of the Obj the record relates to. */
+            obj_id: string;
+            /** @description ID of the User the record belongs to. */
+            user_id: number;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleSourceHighlight: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceHighlight"];
+        };
+        ArrayOfSourceHighlights: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceHighlight"][];
+        };
+        SourceHighlightNoID: {
+            /** @description The Obj the record relates to. */
+            readonly obj?: components["schemas"]["Obj"];
+            /** @description The User the record belongs to. */
+            readonly user?: components["schemas"]["User"];
+            /** @description ID of the Obj the record relates to. */
+            obj_id: string;
+            /** @description ID of the User the record belongs to. */
+            user_id: number;
+        };
+        SingleSourceHighlightNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceHighlightNoID"];
+        };
+        ArrayOfSourceHighlightNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceHighlightNoID"][];
+        };
         SourceInterest: {
             /** @description The Obj the record relates to. */
             readonly obj?: components["schemas"]["Obj"];
@@ -44185,6 +48140,106 @@ export interface components {
             status: "success";
             message?: string;
             data?: components["schemas"]["SourceNotificationNoID"][];
+        };
+        SourcePrediction: {
+            /** @description The Obj the record relates to. */
+            readonly obj?: components["schemas"]["Obj"];
+            /** @description The User the record belongs to. */
+            readonly user?: components["schemas"]["User"];
+            /** @description High-level predicted transient class (e.g. SN Ia, TDE, AGN, CV, Kilonova). */
+            prediction: string;
+            /** @description ID of the Obj the record relates to. */
+            obj_id: string;
+            /** @description ID of the User the record belongs to. */
+            user_id: number;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleSourcePrediction: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourcePrediction"];
+        };
+        ArrayOfSourcePredictions: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourcePrediction"][];
+        };
+        SourcePredictionNoID: {
+            /** @description The Obj the record relates to. */
+            readonly obj?: components["schemas"]["Obj"];
+            /** @description The User the record belongs to. */
+            readonly user?: components["schemas"]["User"];
+            /** @description High-level predicted transient class (e.g. SN Ia, TDE, AGN, CV, Kilonova). */
+            prediction: string;
+            /** @description ID of the Obj the record relates to. */
+            obj_id: string;
+            /** @description ID of the User the record belongs to. */
+            user_id: number;
+        };
+        SingleSourcePredictionNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourcePredictionNoID"];
+        };
+        ArrayOfSourcePredictionNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourcePredictionNoID"][];
+        };
+        SourceReaction: {
+            /** @description The Obj the record relates to. */
+            readonly obj?: components["schemas"]["Obj"];
+            /** @description The User the record belongs to. */
+            readonly user?: components["schemas"]["User"];
+            /** @description Reaction kind (telescope, eyes, rocket, bogus). */
+            reaction: string;
+            /** @description ID of the Obj the record relates to. */
+            obj_id: string;
+            /** @description ID of the User the record belongs to. */
+            user_id: number;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleSourceReaction: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceReaction"];
+        };
+        ArrayOfSourceReactions: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceReaction"][];
+        };
+        SourceReactionNoID: {
+            /** @description The Obj the record relates to. */
+            readonly obj?: components["schemas"]["Obj"];
+            /** @description The User the record belongs to. */
+            readonly user?: components["schemas"]["User"];
+            /** @description Reaction kind (telescope, eyes, rocket, bogus). */
+            reaction: string;
+            /** @description ID of the Obj the record relates to. */
+            obj_id: string;
+            /** @description ID of the User the record belongs to. */
+            user_id: number;
+        };
+        SingleSourceReactionNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceReactionNoID"];
+        };
+        ArrayOfSourceReactionNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceReactionNoID"][];
         };
         SourceView: {
             /** @description Object ID for which the view was registered. */
@@ -44425,6 +48480,8 @@ export interface components {
             owner_id: number;
             /** @description Unique object identifier. */
             id?: number;
+            /** @description Origin marker '<sender_url>|<author>|<kind>|<local_id>'. NULL on locally-authored records. */
+            sync_marker?: string | null;
         };
         SingleSpectrum: {
             /** @enum {string} */
@@ -44921,6 +48978,8 @@ export interface components {
             original_file_string?: string | null;
             /** @description Original file name that was passed to upload the spectrum. */
             original_file_filename?: string | null;
+            /** @description Origin marker '<sender_url>|<author>|<kind>|<local_id>'. NULL on locally-authored records. */
+            sync_marker?: string | null;
         };
         SingleSpectrumNoID: {
             /** @enum {string} */
@@ -45653,6 +49712,78 @@ export interface components {
             status: "success";
             message?: string;
             data?: components["schemas"]["SyncQueueNoID"][];
+        };
+        TNSAstroNote: {
+            /** @description TNS AstroNote identifier, e.g. '2026-396'. */
+            astronote_id: string;
+            /** @description Canonical URL of the AstroNote on wis-tns.org. */
+            url: string;
+            /** @description Title of the TNS AstroNote. */
+            title: string;
+            /** @description TNS AstroNote category, e.g. 'Object/s-Discovery/Classification'. */
+            note_type?: string | null;
+            /** @description Author and co-author listing from TNS. */
+            authors?: string | null;
+            /** @description Abstract or summary snippet of the AstroNote. */
+            abstract?: string | null;
+            /** @description TNS AstroNote keywords. */
+            keywords?: string[];
+            /** @description TNS transient names referenced by this AstroNote (e.g. '2026aoeh'). */
+            related_tns_names?: string[];
+            /**
+             * Format: date-time
+             * @description UTC timestamp when the AstroNote was published or last modified on TNS.
+             */
+            released_at?: string | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleTNSAstroNote: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["TNSAstroNote"];
+        };
+        ArrayOfTNSAstroNotes: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["TNSAstroNote"][];
+        };
+        TNSAstroNoteNoID: {
+            /** @description TNS AstroNote identifier, e.g. '2026-396'. */
+            astronote_id: string;
+            /** @description Canonical URL of the AstroNote on wis-tns.org. */
+            url: string;
+            /** @description Title of the TNS AstroNote. */
+            title: string;
+            /** @description TNS AstroNote category, e.g. 'Object/s-Discovery/Classification'. */
+            note_type?: string | null;
+            /** @description Author and co-author listing from TNS. */
+            authors?: string | null;
+            /** @description Abstract or summary snippet of the AstroNote. */
+            abstract?: string | null;
+            /** @description TNS AstroNote keywords. */
+            keywords?: string[];
+            /** @description TNS transient names referenced by this AstroNote (e.g. '2026aoeh'). */
+            related_tns_names?: string[];
+            /**
+             * Format: date-time
+             * @description UTC timestamp when the AstroNote was published or last modified on TNS.
+             */
+            released_at?: string | null;
+        };
+        SingleTNSAstroNoteNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["TNSAstroNoteNoID"];
+        };
+        ArrayOfTNSAstroNoteNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["TNSAstroNoteNoID"][];
         };
         TNSRetrievalRequest: {
             /** @description The Obj to look for on TNS. */
@@ -47972,6 +52103,12 @@ export interface components {
              * @default false
              */
             default_photometry: boolean;
+            /**
+             * Acknowledgment
+             * @description Acknowledgment sentence for papers citing this broker.
+             * @default null
+             */
+            acknowledgment: string | null;
         };
         /**
          * BrokerPatchBody
@@ -47984,6 +52121,12 @@ export interface components {
              * @default null
              */
             name: string | null;
+            /**
+             * Acknowledgment
+             * @description Acknowledgment sentence for papers citing this broker.
+             * @default null
+             */
+            acknowledgment: string | null;
             /**
              * Active
              * @description Whether the broker connection is active.
@@ -48184,12 +52327,6 @@ export interface components {
              */
             redshift_type: "spectroscopic" | "photometric" | null;
             /**
-             * Redshift History
-             * @description Record of who set which redshift values and when.
-             * @default null
-             */
-            redshift_history: unknown;
-            /**
              * Host Id
              * @description The ID of the Galaxy to which this Obj is associated.
              * @default null
@@ -48201,12 +52338,6 @@ export interface components {
              * @default null
              */
             summary: string | null;
-            /**
-             * Summary History
-             * @description Record of the summaries generated and written about this obj
-             * @default null
-             */
-            summary_history: unknown;
             /**
              * Altdata
              * @description Misc. alternative metadata stored in JSON format, e.g. `{'gaia': {'info': {'Teff': 5780}}}`
@@ -50339,6 +54470,12 @@ export interface components {
             phase: string;
             /** Allocation Id */
             allocation_id: number;
+            /**
+             * Request Kind
+             * @default observation_plan
+             * @enum {string}
+             */
+            request_kind: "observation_plan" | "followup";
             /** Start Minute */
             start_minute: number;
             /** End Minute */
@@ -50353,16 +54490,59 @@ export interface components {
              */
             auto_send: boolean;
             /**
+             * Require Approval
+             * @default false
+             */
+            require_approval: boolean;
+            /**
+             * Approval Timeout Minutes
+             * @default null
+             */
+            approval_timeout_minutes: number | null;
+            /**
              * Counterpart
              * @default null
              * @enum {string|null}
              */
-            counterpart: "candidate" | "confirmed" | null;
+            counterpart: "candidate" | "saved" | "confirmed" | null;
+            /**
+             * Max Candidates
+             * @default 1
+             */
+            max_candidates: number;
+            /**
+             * Candidate Ranking
+             * @default most_recent
+             * @enum {string}
+             */
+            candidate_ranking: "most_recent" | "skymap_probability" | "brightest";
+            /**
+             * Cancel On Confirmed Counterpart
+             * @default false
+             */
+            cancel_on_confirmed_counterpart: boolean;
+            /**
+             * Adapt On Skymap Update
+             * @default false
+             */
+            adapt_on_skymap_update: boolean;
             /**
              * Check Observability
              * @default false
              */
             check_observability: boolean;
+            /**
+             * Min Observed Fraction
+             * @default null
+             */
+            min_observed_fraction: number | null;
+            /**
+             * Require Quality Check
+             * @default false
+             */
+            require_quality_check: boolean;
+            /** Accepted Quality */
+            accepted_quality?: ("pass" | "warn")[];
             /**
              * Start After
              * @default null
@@ -50379,13 +54559,171 @@ export interface components {
              */
             fallback_for: string | null;
         };
+        /** ChirpMassRange */
+        ChirpMassRange: {
+            /**
+             * Min
+             * @default null
+             */
+            min: number | null;
+            /**
+             * Max
+             * @default null
+             */
+            max: number | null;
+            /**
+             * Min Probability
+             * @default 0.9
+             */
+            min_probability: number;
+        };
+        /** DurationRange */
+        DurationRange: {
+            /**
+             * Min
+             * @default null
+             */
+            min: number | null;
+            /**
+             * Max
+             * @default null
+             */
+            max: number | null;
+        };
+        /** GalacticSnTriggerCriteria */
+        GalacticSnTriggerCriteria: {
+            /**
+             * Max Galactic Latitude Deg
+             * @default null
+             */
+            max_galactic_latitude_deg: number | null;
+            /**
+             * Max Airmass
+             * @default 2.5
+             */
+            max_airmass: number | null;
+            /**
+             * Require Not Retracted
+             * @default true
+             */
+            require_not_retracted: boolean;
+        };
+        /** GrbTriggerCriteria */
+        GrbTriggerCriteria: {
+            /**
+             * Area Metric
+             * @default full_50
+             * @enum {string}
+             */
+            area_metric: "full_90" | "observable_90" | "full_50" | "observable_50";
+            /**
+             * Min Area Deg2
+             * @default null
+             */
+            min_area_deg2: number | null;
+            /**
+             * Max Area Deg2
+             * @default null
+             */
+            max_area_deg2: number | null;
+            /**
+             * Min Observable Probability
+             * @default null
+             */
+            min_observable_probability: number | null;
+            /**
+             * Min Galactic Latitude Deg
+             * @default null
+             */
+            min_galactic_latitude_deg: number | null;
+            /**
+             * Max Airmass
+             * @default null
+             */
+            max_airmass: number | null;
+            /**
+             * Max Moon Illumination
+             * @default null
+             */
+            max_moon_illumination: number | null;
+            /**
+             * Max Extinction Av Mag
+             * @default null
+             */
+            max_extinction_av_mag: number | null;
+            /**
+             * Max Redshift
+             * @default null
+             */
+            max_redshift: number | null;
+            /**
+             * Observable Within Hours
+             * @default null
+             */
+            observable_within_hours: number | null;
+            /** @default null */
+            duration_t90_sec: components["schemas"]["DurationRange"];
+            /**
+             * Min Ep Z Mev
+             * @default null
+             */
+            min_ep_z_mev: number | null;
+            /**
+             * Min Ml Merger Probability
+             * @default null
+             */
+            min_ml_merger_probability: number | null;
+            /**
+             * Require High Polarization Flag
+             * @default false
+             */
+            require_high_polarization_flag: boolean;
+            /**
+             * Require Repeated Flaring
+             * @default false
+             */
+            require_repeated_flaring: boolean;
+            /**
+             * Min Cluster Overlap Fraction
+             * @default null
+             */
+            min_cluster_overlap_fraction: number | null;
+            /**
+             * Min Local Galaxy Overlap Fraction
+             * @default null
+             */
+            min_local_galaxy_overlap_fraction: number | null;
+            /** @default null */
+            multi_messenger_coincidence: components["schemas"]["MultiMessengerCoincidenceCriteria"];
+            /**
+             * Require Not Retracted
+             * @default true
+             */
+            require_not_retracted: boolean;
+        };
         /** GwTriggerCriteria */
         GwTriggerCriteria: {
+            /**
+             * Area Metric
+             * @default full_90
+             * @enum {string}
+             */
+            area_metric: "full_90" | "observable_90" | "full_50" | "observable_50";
+            /**
+             * Min Area Deg2
+             * @default null
+             */
+            min_area_deg2: number | null;
             /**
              * Max Area Deg2
              * @default 300
              */
             max_area_deg2: number;
+            /**
+             * Min Observable Probability
+             * @default null
+             */
+            min_observable_probability: number | null;
             /**
              * Max Distance Mpc
              * @default 300
@@ -50395,7 +54733,60 @@ export interface components {
              * Min Has Ns
              * @default 0.5
              */
-            min_has_ns: number;
+            min_has_ns: number | null;
+            /**
+             * Max Has Ns
+             * @default null
+             */
+            max_has_ns: number | null;
+            /**
+             * Max Far Hz
+             * @default null
+             */
+            max_far_hz: number | null;
+            /**
+             * Min Bns Nsbh Prob
+             * @default null
+             */
+            min_bns_nsbh_prob: number | null;
+            /**
+             * Min Has Remnant
+             * @default null
+             */
+            min_has_remnant: number | null;
+            /**
+             * Min Has Ssm
+             * @default null
+             */
+            min_has_ssm: number | null;
+            /**
+             * Min Has Mass Gap
+             * @default null
+             */
+            min_has_mass_gap: number | null;
+            /**
+             * Max Nsbh Prob
+             * @default null
+             */
+            max_nsbh_prob: number | null;
+            /**
+             * Min Galactic Latitude Deg
+             * @default null
+             */
+            min_galactic_latitude_deg: number | null;
+            /** @default null */
+            chirp_mass_solar: components["schemas"]["ChirpMassRange"];
+            /** Notice Stage */
+            notice_stage?: ("early_warning" | "preliminary" | "initial" | "update")[];
+            /** Alert Group */
+            alert_group?: ("CBC" | "Burst")[];
+            /** Alert Search */
+            alert_search?: string[];
+            /**
+             * Min Instruments
+             * @default null
+             */
+            min_instruments: number | null;
             /**
              * Require Grb
              * @default false
@@ -50406,11 +54797,109 @@ export interface components {
              * @default false
              */
             require_broker_match: boolean;
+            /**
+             * Require Confirmed Counterpart
+             * @default false
+             */
+            require_confirmed_counterpart: boolean;
+        };
+        /** MultiMessengerCoincidenceCriteria */
+        MultiMessengerCoincidenceCriteria: {
+            /**
+             * Required
+             * @default false
+             */
+            required: boolean;
+            /** Partner Messengers */
+            partner_messengers?: string[];
+            /**
+             * Max Dt Seconds
+             * @default null
+             */
+            max_dt_seconds: number | null;
+            /**
+             * Require Spatial Overlap
+             * @default true
+             */
+            require_spatial_overlap: boolean;
+            /**
+             * Min Overlap Sigma
+             * @default null
+             */
+            min_overlap_sigma: number | null;
+            /**
+             * Max Joint Far Hz
+             * @default null
+             */
+            max_joint_far_hz: number | null;
+            /**
+             * Exclude If Arcmin Localized
+             * @default false
+             */
+            exclude_if_arcmin_localized: boolean;
+        };
+        /** NeutrinoTriggerCriteria */
+        NeutrinoTriggerCriteria: {
+            /**
+             * Min P Astro
+             * @default 0.4
+             */
+            min_p_astro: number;
+            /**
+             * P Astro Metric
+             * @default p_astro
+             * @enum {string}
+             */
+            p_astro_metric: "p_astro" | "signalness";
+            /**
+             * Min Energy Tev
+             * @default null
+             */
+            min_energy_tev: number | null;
+            /**
+             * Min Observable Probability
+             * @default 0.9
+             */
+            min_observable_probability: number;
+            /**
+             * Min Galactic Latitude Deg
+             * @default 10
+             */
+            min_galactic_latitude_deg: number;
+            /**
+             * Max Airmass
+             * @default 2
+             */
+            max_airmass: number;
+            /**
+             * Min Observable Duration Minutes
+             * @default 20
+             */
+            min_observable_duration_minutes: number | null;
+            /** Alert Streams */
+            alert_streams?: string[];
+            /**
+             * Exclude Data Quality Issues
+             * @default true
+             */
+            exclude_data_quality_issues: boolean;
+            /**
+             * Require Not Retracted
+             * @default true
+             */
+            require_not_retracted: boolean;
+            /** @default null */
+            multi_messenger_coincidence: components["schemas"]["MultiMessengerCoincidenceCriteria"];
         };
         /** CampaignPlanInput */
         CampaignPlanInput: {
             /** Group Id */
             group_id: number;
+            /**
+             * Plan Key
+             * @default default
+             */
+            plan_key: string;
             /**
              * Enabled
              * @default true
@@ -50419,14 +54908,110 @@ export interface components {
             /**
              * Trigger Type
              * @default gw
-             * @constant
+             * @enum {string}
              */
-            trigger_type: "gw";
-            criteria?: components["schemas"]["GwTriggerCriteria"];
+            trigger_type: "gw" | "neutrino" | "grb" | "galactic_sn";
+            /**
+             * Mode
+             * @default production
+             * @enum {string}
+             */
+            mode: "production" | "rehearsal";
+            /**
+             * Decision Mode
+             * @default execute
+             * @enum {string}
+             */
+            decision_mode: "execute" | "advisory" | "notify_only";
+            /**
+             * Dry Run
+             * @default null
+             */
+            dry_run: boolean | null;
+            /**
+             * Auto Publish
+             * @default false
+             */
+            auto_publish: boolean;
+            /** Criteria */
+            criteria?: components["schemas"]["GwTriggerCriteria"] | components["schemas"]["NeutrinoTriggerCriteria"] | components["schemas"]["GrbTriggerCriteria"] | components["schemas"]["GalacticSnTriggerCriteria"];
             /** Broker Filter Ids */
             broker_filter_ids?: number[];
             /** Steps */
             steps?: components["schemas"]["CampaignStepInput"][];
+        };
+        /** CampaignPlanFromDefaultInput */
+        CampaignPlanFromDefaultInput: {
+            /** Default Observation Plan Id */
+            default_observation_plan_id: number;
+            /**
+             * Plan Key
+             * @default null
+             */
+            plan_key: string | null;
+            /**
+             * Trigger Type
+             * @default null
+             * @enum {string|null}
+             */
+            trigger_type: "gw" | "neutrino" | null;
+            /**
+             * Mode
+             * @default rehearsal
+             * @enum {string}
+             */
+            mode: "production" | "rehearsal";
+            /**
+             * Dry Run
+             * @default null
+             */
+            dry_run: boolean | null;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Phase
+             * @default search
+             */
+            phase: string;
+            /**
+             * Start Minute
+             * @default null
+             */
+            start_minute: number | null;
+            /**
+             * End Minute
+             * @default null
+             */
+            end_minute: number | null;
+            /**
+             * Step Key
+             * @default null
+             */
+            step_key: string | null;
+            /**
+             * Auto Send
+             * @default null
+             */
+            auto_send: boolean | null;
+            /**
+             * Criteria
+             * @default null
+             */
+            criteria: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** CampaignPlanSubscriptionInput */
+        CampaignPlanSubscriptionInput: {
+            /**
+             * Notify On
+             * @default pass
+             * @enum {string}
+             */
+            notify_on: "pass" | "notify" | "fail" | "both";
         };
         /** CampaignDecision */
         CampaignDecision: {
@@ -50434,14 +55019,107 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "approve" | "stop" | "confirm_execution";
+            action: "approve" | "stop" | "confirm_execution" | "simulate_execution" | "approve_step" | "reject_step" | "send_step" | "adopt_request" | "detach_request" | "record_quality" | "publish" | "unpublish";
             /**
              * Step
              * @default null
              */
             step: string | null;
+            /**
+             * Request Id
+             * @default null
+             */
+            request_id: number | null;
+            /**
+             * Followup Request Id
+             * @default null
+             */
+            followup_request_id: number | null;
             /** Observation Ids */
             observation_ids?: number[];
+            /**
+             * Outcome
+             * @default observed
+             * @enum {string}
+             */
+            outcome: "observed" | "failed";
+            /**
+             * Quality Status
+             * @default null
+             * @enum {string|null}
+             */
+            quality_status: "pass" | "warn" | "fail" | null;
+            /**
+             * Quality Flags
+             * @default null
+             */
+            quality_flags: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** CampaignDataProductInput */
+        CampaignDataProductInput: {
+            /** Title */
+            title: string;
+            /**
+             * Product Type
+             * @default archive_link
+             * @enum {string}
+             */
+            product_type: "archive_link" | "quicklook_hosted";
+            /**
+             * Step Key
+             * @default null
+             */
+            step_key: string | null;
+            /**
+             * Instrument Id
+             * @default null
+             */
+            instrument_id: number | null;
+            /**
+             * Url
+             * @default null
+             */
+            url: string | null;
+            /**
+             * Doi
+             * @default null
+             */
+            doi: string | null;
+            /**
+             * Archive Name
+             * @default null
+             */
+            archive_name: string | null;
+            /**
+             * Facility Credit
+             * @default null
+             */
+            facility_credit: string | null;
+            /**
+             * Released At
+             * Format: date-time
+             * @default null
+             */
+            released_at: string | null;
+            /**
+             * Attachment Name
+             * @default null
+             */
+            attachment_name: string | null;
+            /**
+             * Attachment Base64
+             * @default null
+             */
+            attachment_base64: string | null;
+            /**
+             * Meta
+             * @default null
+             */
+            meta: {
+                [key: string]: unknown;
+            } | null;
         };
         /**
          * GcnAssociationRuleBody
@@ -51307,6 +55985,111 @@ export interface components {
             fromGroupIDs: number[] | null;
         };
         /**
+         * AnomalyQueuePostBody
+         * @description Request body for creating an anomaly review queue.
+         */
+        AnomalyQueuePostBody: {
+            /**
+             * Instrument Id
+             * @description Instrument whose photometry is scored.
+             */
+            instrument_id: number;
+            /**
+             * Bands
+             * @description Filters whose detections are pooled.
+             */
+            bands: string[];
+            /**
+             * Days
+             * @description How many days back to look for saved sources and photometry.
+             * @default 90
+             */
+            days: number;
+        };
+        /**
+         * AnomalyQueueResponse
+         * @description A group's anomaly review queue.
+         */
+        AnomalyQueueResponse: {
+            /** Id */
+            id: number;
+            /** Group Id */
+            group_id: number;
+            /** Instrument Id */
+            instrument_id: number;
+            /** Instrument Name */
+            instrument_name: string;
+            /** Bands */
+            bands: string[];
+            /** Days */
+            days: number;
+            /** Active */
+            active: boolean;
+            /**
+             * Metric Id
+             * @default null
+             */
+            metric_id: number | null;
+            /**
+             * Last Run
+             * Format: date-time
+             * @default null
+             */
+            last_run: string | null;
+            /**
+             * Last Error
+             * @default null
+             */
+            last_error: string | null;
+            /**
+             * Num Scored
+             * @default null
+             */
+            num_scored: number | null;
+        };
+        /**
+         * AnomalyQueuePatchBody
+         * @description Request body for editing a queue, or turning it on or off.
+         */
+        AnomalyQueuePatchBody: {
+            /**
+             * Instrument Id
+             * @description Instrument whose photometry is scored.
+             * @default null
+             */
+            instrument_id: number | null;
+            /**
+             * Bands
+             * @description Filters whose detections are pooled.
+             * @default null
+             */
+            bands: string[] | null;
+            /**
+             * Days
+             * @description How many days back to look for saved sources and photometry.
+             * @default null
+             */
+            days: number | null;
+            /**
+             * Active
+             * @description Whether the queue is on.
+             * @default null
+             */
+            active: boolean | null;
+        };
+        /**
+         * AnomalyReviewPutBody
+         * @description Request body for recording a group's verdict on a source.
+         */
+        AnomalyReviewPutBody: {
+            /**
+             * Verdict
+             * @description Interesting raises similar sources, routine lowers them, and skip only removes this one.
+             * @enum {string}
+             */
+            verdict: "interesting" | "routine" | "skip";
+        };
+        /**
          * GroupPostBody
          * @description Request body for creating a group.
          */
@@ -51687,14 +56470,6 @@ export interface components {
              * @default null
              */
             user_id: number | null;
-            /**
-             * Params
-             * @description Optional free-form parameters attached to the listing.
-             * @default null
-             */
-            params: {
-                [key: string]: unknown;
-            } | null;
         };
         /**
          * ListingPostResponse
@@ -52492,6 +57267,25 @@ export interface components {
              */
             queueName: string | null;
         };
+        /** ObservationQualityInput */
+        ObservationQualityInput: {
+            /** Instrument Id */
+            instrument_id: number;
+            /** Observation Ids */
+            observation_ids: number[];
+            /**
+             * Quality Status
+             * @enum {string}
+             */
+            quality_status: "pass" | "warn" | "fail";
+            /**
+             * Quality Flags
+             * @default null
+             */
+            quality_flags: {
+                [key: string]: unknown;
+            } | null;
+        };
         /**
          * ObservingRunBulkEditBody
          * @description Request body for bulk-updating the assignments of an observing run.
@@ -52880,10 +57674,22 @@ export interface components {
             instrument_id: (number | string | ((number | string) | null)[]) | null;
             /**
              * Filter
-             * @description The bandpass of the observation(s). Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values not allowed.
+             * @description The bandpass of the observation(s). Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values only allowed with `frequency_ghz`, which then selects the closest radio band of the instrument.
              * @default null
              */
             filter: (string | (string | null)[]) | null;
+            /**
+             * Frequency Ghz
+             * @description Central frequency of a radio observation [GHz], stored in `altdata`. Can be given as a scalar or a 1D list. Null values allowed.
+             * @default null
+             */
+            frequency_ghz: (number | (number | null)[]) | null;
+            /**
+             * Bandwidth Ghz
+             * @description Bandwidth of a radio observation [GHz], stored in `altdata`. Needs `frequency_ghz`. Can be given as a scalar or a 1D list. Null values allowed.
+             * @default null
+             */
+            bandwidth_ghz: (number | (number | null)[]) | null;
             /**
              * Magsys
              * @description The magnitude system to which the flux/mag, error, and zeropoint are tied. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values not allowed.
@@ -53072,10 +57878,22 @@ export interface components {
             instrument_id: (number | string | ((number | string) | null)[]) | null;
             /**
              * Filter
-             * @description The bandpass of the observation(s). Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values not allowed.
+             * @description The bandpass of the observation(s). Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values only allowed with `frequency_ghz`, which then selects the closest radio band of the instrument.
              * @default null
              */
             filter: (string | (string | null)[]) | null;
+            /**
+             * Frequency Ghz
+             * @description Central frequency of a radio observation [GHz], stored in `altdata`. Can be given as a scalar or a 1D list. Null values allowed.
+             * @default null
+             */
+            frequency_ghz: (number | (number | null)[]) | null;
+            /**
+             * Bandwidth Ghz
+             * @description Bandwidth of a radio observation [GHz], stored in `altdata`. Needs `frequency_ghz`. Can be given as a scalar or a 1D list. Null values allowed.
+             * @default null
+             */
+            bandwidth_ghz: (number | (number | null)[]) | null;
             /**
              * Magsys
              * @description The magnitude system to which the flux/mag, error, and zeropoint are tied. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values not allowed.
@@ -55313,12 +60131,6 @@ export interface components {
              */
             redshift_type: "spectroscopic" | "photometric" | null;
             /**
-             * Redshift History
-             * @description Record of who set which redshift values and when.
-             * @default null
-             */
-            redshift_history: unknown;
-            /**
              * Host Id
              * @description The ID of the Galaxy to which this Obj is associated.
              * @default null
@@ -55330,12 +60142,6 @@ export interface components {
              * @default null
              */
             summary: string | null;
-            /**
-             * Summary History
-             * @description Record of the summaries generated and written about this obj
-             * @default null
-             */
-            summary_history: unknown;
             /**
              * Altdata
              * @description Misc. alternative metadata stored in JSON format, e.g. `{'gaia': {'info': {'Teff': 5780}}}`
@@ -55539,12 +60345,6 @@ export interface components {
              */
             redshift_type: "spectroscopic" | "photometric" | null;
             /**
-             * Redshift History
-             * @description Record of who set which redshift values and when.
-             * @default null
-             */
-            redshift_history: unknown;
-            /**
              * Host Id
              * @description The ID of the Galaxy to which this Obj is associated.
              * @default null
@@ -55556,12 +60356,6 @@ export interface components {
              * @default null
              */
             summary: string | null;
-            /**
-             * Summary History
-             * @description Record of the summaries generated and written about this obj
-             * @default null
-             */
-            summary_history: unknown;
             /**
              * Altdata
              * @description Misc. alternative metadata stored in JSON format, e.g. `{'gaia': {'info': {'Teff': 5780}}}`
@@ -56009,6 +60803,12 @@ export interface components {
             altdata: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Sync Marker
+             * @description Origin marker '<sender_url>|<author>|spectrum|<local_id>' when this spectrum is a copy pushed by a group sync bot. Only sync bots may post with a sync_marker.
+             * @default null
+             */
+            sync_marker: string | null;
         };
         /**
          * SpectrumPostResponse
@@ -58024,6 +62824,11 @@ export interface components {
              * @default null
              */
             tns_send_after: string | null;
+            /**
+             * Submission Id
+             * @default null
+             */
+            submission_id: number | null;
         };
         /**
          * TNSClassificationReportResponse
@@ -58100,6 +62905,28 @@ export interface components {
             reported?: components["schemas"]["TNSClassificationReportResponse"][];
             /** Not Reported */
             not_reported?: components["schemas"]["TNSClassificationNotReportedResponse"][];
+        };
+        /**
+         * TNSValuesResponse
+         * @description TNS lists of IDs, each mapping a TNS ID to its name.
+         */
+        TNSValuesResponse: {
+            /** Groups */
+            groups?: {
+                [key: string]: string;
+            };
+            /** Instruments */
+            instruments?: {
+                [key: string]: string;
+            };
+            /** Filters */
+            filters?: {
+                [key: string]: string;
+            };
+            /** Objtypes */
+            objtypes?: {
+                [key: string]: string;
+            };
         };
         /**
          * SharingServiceCoauthorPostBody
@@ -58332,11 +63159,11 @@ export interface components {
              */
             tns_bot_id: number | null;
             /**
-             * Tns Source Group Id
-             * @description Source group ID of the TNS bot.
+             * Tns Reporting Group Id
+             * @description Reporting group ID of the TNS bot.
              * @default null
              */
-            tns_source_group_id: number | null;
+            tns_reporting_group_id: number | null;
             /**
              * Tns Altdata
              * @description TNS altdata (e.g. the API key), as a JSON object or string.

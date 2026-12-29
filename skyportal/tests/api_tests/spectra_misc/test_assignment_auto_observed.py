@@ -5,9 +5,16 @@ import sqlalchemy as sa
 
 from skyportal.models import ClassicalAssignment, DBSession
 from skyportal.tests import api
+from skyportal.tests.fixtures import ObservingRunFactory
 
-# red_transients_run, the run behind public_assignment, sits on this date.
-RUN_DATE = "3021-02-27"
+RUN_DATE = "2021-02-27"
+
+
+@pytest.fixture()
+def red_transients_run(user):
+    run = ObservingRunFactory(owner=user, calendar_date=RUN_DATE)
+    yield run
+    ObservingRunFactory.teardown(run)
 
 
 @pytest.fixture()
@@ -71,7 +78,7 @@ def test_spectrum_after_midnight_is_still_within_the_window(
     _post_spectrum(
         public_source.id,
         public_assignment.run.instrument.id,
-        "3021-02-28T06:00:00",
+        "2021-02-28T06:00:00",
         public_group.id,
         super_admin_token,
         posted_spectra,
@@ -106,7 +113,7 @@ def test_spectrum_outside_the_window_leaves_the_assignment_alone(
     _post_spectrum(
         public_source.id,
         public_assignment.run.instrument.id,
-        "3021-03-05T08:00:00",
+        "2021-03-05T08:00:00",
         public_group.id,
         super_admin_token,
         posted_spectra,

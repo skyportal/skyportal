@@ -28,6 +28,7 @@ from ....models import (
     Stream,
     User,
 )
+from ....models.photometry import REDUCED_IMAGE_ORIGIN
 from ....utils.parse import safe_round
 from ....utils.thumbnail import get_thumbnail_alt_link, get_thumbnail_header
 from ...base import BaseHandler
@@ -73,12 +74,21 @@ def get_redshift_to_display(source):
     return redshift_display
 
 
-def get_photometry(source_id, group_ids, stream_ids, session, created_before=None):
+def get_photometry(
+    source_id,
+    group_ids,
+    stream_ids,
+    session,
+    created_before=None,
+    include_reduced=True,
+):
     stmt = Photometry.select(session.user_or_token, mode="read").where(
         Photometry.obj_id == source_id
     )
     if created_before is not None:
         stmt = stmt.where(Photometry.created_at <= created_before)
+    if not include_reduced:
+        stmt = stmt.where(Photometry.origin.is_distinct_from(REDUCED_IMAGE_ORIGIN))
 
     filters = []
     if group_ids:

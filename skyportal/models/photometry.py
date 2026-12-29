@@ -29,6 +29,10 @@ _, cfg = load_env()
 PHOT_ZP = 23.9
 PHOT_SYS = "ab"
 
+# Origin of forced photometry on unsubtracted images. Its flux is all the light at
+# the position, so it must not be combined with fluxes from difference images.
+REDUCED_IMAGE_ORIGIN = "fp_reduced"
+
 # The minimum signal-to-noise ratio to consider a photometry point as a detection
 PHOT_DETECTION_THRESHOLD = cfg["misc.photometry_detection_threshold_nsigma"]
 
@@ -507,11 +511,15 @@ class Photometry(conesearch_alchemy.Point, Base):
             annotations=False,
             validation=True,
         )
+        altdata = self.altdata if isinstance(self.altdata, dict) else {}
+        frequency = altdata.get("frequency_ghz")
         return {
             "mjd": serialize_photometry.get("mjd"),
             "mag": serialize_photometry.get("mag"),
             "magerr": serialize_photometry.get("magerr"),
-            "filter": serialize_photometry.get("filter"),
+            "filter": f"radio-{frequency}GHz"
+            if frequency
+            else serialize_photometry.get("filter"),
             "limiting_mag": serialize_photometry.get("limiting_mag"),
             "instrument_id": serialize_photometry.get("instrument_id"),
             "instrument_name": serialize_photometry.get("instrument_name"),

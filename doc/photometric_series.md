@@ -1,4 +1,4 @@
-## How to work with photometric series
+# How to work with photometric series
 
 A photometric series is a set of photometry points taken for a single source,
 with a single filter, and usually in a single observing season.
@@ -11,7 +11,7 @@ There are some advantages to using a series instead of single photometry points:
 This format is particularly useful for high-cadence observations,
 where multiple images are taken in the same pointing.
 
-### Posting data
+## Posting data
 
 To upload a photometric series use the `POST /api/photometric_series` endpoint.
 The request body must contain a `data` field,
@@ -69,7 +69,7 @@ Some optional information can be given to the request body:
 Any of the above request body parameters can be given
 as metadata inside the photometry HDF5 file.
 
-### Importing a series from CSV
+## Importing a series from CSV
 
 Use the `photometry` command in `tools.import_survey_data` to upload a CSV
 for a source that already exists in SkyPortal. The CSV needs `mjd`, `mag`,
@@ -93,11 +93,11 @@ to SkyPortal. Add `--update-existing` to update series with matching names. Ther
 adapters that fetch a series for a named event. Choose one with `--survey`
 in place of `--origin` and omit `--input`.
 
-### Sharing and Access Control
+## Sharing and Access Control
 
 PhotometricSeries data is subject to SkyPortal's permission-based access control system.
 
-#### Group Sharing
+### Group Sharing
 
 By specifying `group_ids` when uploading a photometric series,
 you grant access to that series to members of those groups.
@@ -108,13 +108,13 @@ you grant access to that series to members of those groups.
 - If `group_ids` is not specified, the series is only accessible to the owner (via their single-user group)
 - Use `group_ids: "all"` to share the series with all public groups
 
-#### Stream Association
+### Stream Association
 
 By specifying `stream_ids` when uploading a photometric series,
 you associate the series with data streams.
 This allows automated pipelines and data workflows to identify and process the data appropriately.
 
-#### Updating Sharing Permissions
+### Updating Sharing Permissions
 
 To change which groups have access to a photometric series after creation,
 use the `PATCH /api/photometric_series/<id>` endpoint with new `group_ids`:
@@ -127,14 +127,14 @@ use the `PATCH /api/photometric_series/<id>` endpoint with new `group_ids`:
 
 This will update the group associations for the series.
 
-#### Permission Levels
+### Permission Levels
 
 - **Read:** Members of a series' groups, members of associated streams, or the owner can read the series
 - **Update:** Only the owner or users with "Manage photometry" permission who are in one of the series' groups can update
 - **Delete:** Only the owner or system admins can delete a series
 - **System Admin:** System administrators can read, update, and delete any photometric series
 
-#### API Response Data
+### API Response Data
 
 When retrieving a photometric series via the API,
 the response includes group and stream information:
@@ -164,7 +164,7 @@ the response includes group and stream information:
 You can disable the inclusion of group/stream information by using
 query parameters in the API request if needed.
 
-### Creating a binary file
+## Creating a binary file
 
 To generate an HDF5 file for upload as a photometric series,
 first load the data into a pandas DataFrame.
@@ -260,7 +260,7 @@ If receiving a JSON style dictionary, simply ingest it as
 If sending a JSON style dictionary, there is no way to include
 metadata, and that must be sent as request body parameters.
 
-### Downloading photometric series
+## Downloading photometric series
 
 To download a photometric series, use the `GET /api/photometric_series` endpoint.
 By changing the `dataFormat` query argument,

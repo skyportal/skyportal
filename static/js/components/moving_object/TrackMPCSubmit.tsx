@@ -3,6 +3,7 @@ import Alert from "@mui/material/Alert";
 import Autocomplete from "@mui/material/Autocomplete";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
+import Chip from "@mui/material/Chip";
 import CircularProgress from "@mui/material/CircularProgress";
 import Dialog from "@mui/material/Dialog";
 import DialogActions from "@mui/material/DialogActions";
@@ -18,6 +19,7 @@ import { showNotification } from "baselayer/components/Notifications";
 import { useAppDispatch } from "../../types/hooks";
 import { useGetSharingServicesQuery } from "../../ducks/sharingServices";
 import {
+  ITFOutlook,
   KnownObjectVerdict,
   TrackLookup,
   useGetTrackMPCQuery,
@@ -47,6 +49,23 @@ export const trackDoubts = (track: TrackLookup, excluded: string[] = []) => {
     doubts.push(`rms x${track.rms_ratio?.toFixed(1)}`);
   return doubts;
 };
+
+const itfNote = ({ identification_refusal }: ITFOutlook) =>
+  `Fewer than three nights with two detections, so the MPC will put it in its Isolated Tracklet File. ${
+    identification_refusal
+      ? `Fritz cannot link its nights afterwards: ${identification_refusal}.`
+      : "Fritz will then link its nights as one object."
+  }`;
+
+export const ITFChip = ({ itf }: { itf: ITFOutlook | null | undefined }) =>
+  itf ? (
+    <Chip
+      size="small"
+      color="warning"
+      label="goes to ITF"
+      title={itfNote(itf)}
+    />
+  ) : null;
 
 const SUBMISSION_TYPES = [
   { value: "regular", label: "Regular" },
@@ -105,9 +124,11 @@ const TrackMPCSubmit = ({
   );
   const [submit, { isLoading: submitting }] = useSubmitTrackToMPCMutation();
 
+  const defaultServiceId = preview?.sharing_service_id ?? onlyServiceId;
   useEffect(() => {
-    if (serviceId === "" && onlyServiceId != null) setServiceId(onlyServiceId);
-  }, [serviceId, onlyServiceId]);
+    if (serviceId === "" && defaultServiceId != null)
+      setServiceId(defaultServiceId);
+  }, [serviceId, defaultServiceId]);
 
   useEffect(() => {
     if (draft === null && preview?.submitter) setDraft(preview.submitter);
@@ -143,6 +164,7 @@ const TrackMPCSubmit = ({
   const active = preview?.submissions.find((s) =>
     ACTIVE_STATUSES.includes(s.mpc_status ?? ""),
   );
+  const submitLabel = active ? "Already submitted" : `Submit as ${draft ?? ""}`;
 
   const onSubmit = async () => {
     if (serviceId === "") return;
@@ -195,6 +217,9 @@ const TrackMPCSubmit = ({
               {s.created_at.slice(0, 16).replace("T", " ")}{" "}
               {s.submitter ?? s.username}: {s.mpc_status}
               {s.mpc_submission_id ? ` (${s.mpc_submission_id})` : ""}
+              {s.mpc_identification_status
+                ? `, ${s.mpc_identification_status}`
+                : ""}
             </Typography>
           ))}
           {servicesLoading && <CircularProgress size="1.5rem" />}
@@ -263,6 +288,9 @@ const TrackMPCSubmit = ({
                   {preview?.members_withheld} detections you cannot see are left
                   out.
                 </Alert>
+              )}
+              {preview?.itf && (
+                <Alert severity="info">{itfNote(preview.itf)}</Alert>
               )}
               {jplPending && (
                 <Alert severity="info">
@@ -341,11 +369,7 @@ const TrackMPCSubmit = ({
                 (doubts.length > 0 && !submitAnyway)
               }
             >
-              {submitting ? (
-                <CircularProgress size="0.9rem" />
-              ) : (
-                `Submit as ${draft ?? ""}`
-              )}
+              {submitting ? <CircularProgress size="0.9rem" /> : submitLabel}
             </Button>
           )}
         </DialogActions>

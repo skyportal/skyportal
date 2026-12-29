@@ -112,6 +112,10 @@ FOLLOWUP_STATUS_CATEGORIES = {
     "submitted": ("submitted",),
     "pending": ("pending",),
 }
+OBSERVATION_PLAN_STATUS_CATEGORIES = {
+    **FOLLOWUP_STATUS_CATEGORIES,
+    "pending": ("pending", "running"),
+}
 ASSIGNMENT_PURPOSES = ("classification", "follow-up")
 
 ANALYSIS_TYPES = (
@@ -256,10 +260,20 @@ sqla_enum_types = [
     allowed_webbook_status_types,
 ]
 
+GCN_TOPIC_NOTICE_TYPES = {
+    "gcn.notices.icecube.gold_bronze_track_alerts": (
+        "ICECUBE_ASTROTRACK_GOLD",
+        "ICECUBE_ASTROTRACK_BRONZE",
+    ),
+}
 GCN_NOTICE_TYPES = tuple(
-    str(notice_type).replace("gcn.notices.", "").replace("gcn.classic.voevent.", "")
-    for notice_type in cfg.get("gcn.notice_types.voevent", [])
+    notice_type
+    for topic in cfg.get("gcn.notice_types.voevent", [])
     + cfg.get("gcn.notice_types.json", [])
+    for notice_type in GCN_TOPIC_NOTICE_TYPES.get(
+        topic,
+        (str(topic).replace("gcn.notices.", "").replace("gcn.classic.voevent.", ""),),
+    )
 )
 GCN_ACKNOWLEDGEMENTS = tuple(
     text.strip('"') if text is not None else text

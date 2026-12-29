@@ -12,16 +12,17 @@ import pytest
 
 from skyportal import models
 from skyportal.facility_apis import observation_plan as facility
+from skyportal.facility_apis.rubin import RUBINMMAAPI
 from skyportal.facility_apis.ztf import ZTFMMAAPI
 from skyportal.utils import m4opt_plan
 
 GWEMOPT_ONLY = ("filter_strategy", "schedule_type", "schedule_strategy")
 
 
-def build_schema(api=facility.MMAAPI, *, references=False):
+def build_schema(api=facility.MMAAPI, *, references=False, instrument_name="ZTF"):
     """The real form schema, with the two queries it makes stubbed out."""
     instrument = mock.MagicMock()
-    instrument.name = "ZTF"
+    instrument.name = instrument_name
     instrument.id = 1
 
     session = mock.MagicMock()
@@ -149,3 +150,36 @@ def test_ztf_controls_match_the_m4opt_deployment(monkeypatch, deployment, visibl
     settings = {"maximum_airmass", "use_primary", "use_secondary", "use_references"}
     assert settings <= branches["gwemopt"].keys()
     assert settings & branches["m4opt"].keys() == (settings if visible else set())
+
+
+@pytest.mark.parametrize(
+    ("deployment", "has_airmass"), [("remote", True), ("local", False)]
+)
+def test_rubin_m4opt_form_sets_night1_defaults(monkeypatch, deployment, has_airmass):
+    monkeypatch.setattr(
+        m4opt_plan,
+        "_config",
+        lambda: {
+            "enabled": True,
+            "deployment": deployment,
+            "missions": {"LSST": "rubin"},
+        },
+    )
+    schema = build_schema(RUBINMMAAPI, instrument_name="LSST")
+    jsonschema.Draft7Validator.check_schema(schema)
+    assert schema["properties"]["filters"]["default"] == "lsstg,lsstr,lssti"
+    assert schema["properties"]["exposure_time"]["default"] == 30
+
+    branches = {
+        branch["properties"]["scheduler"]["enum"][0]: branch["properties"]
+        for branch in schema["dependencies"]["scheduler"]["oneOf"]
+    }
+    m4opt_props = branches["m4opt"]
+    assert m4opt_props["visits"]["default"] == 3
+    assert m4opt_props["minimum_time_difference"]["default"] == 30.0
+    assert m4opt_props["max_dec"]["default"] == 30.0
+    assert m4opt_props["max_area"]["default"] == 1500.0
+    assert ("maximum_airmass" in m4opt_props) is has_airmass
+    if has_airmass:
+        assert m4opt_props["maximum_airmass"]["default"] == 2.0
+    assert "use_references" not in m4opt_props

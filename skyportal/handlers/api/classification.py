@@ -192,9 +192,7 @@ async def post_classification(data, user_id, session):
 class ClassificationHandler(BaseHandler):
     async def _process_new_classifications(self, classification_ids):
         IOLoop.current().spawn_callback(
-            withdraw_classified_requests,
-            classification_ids,
-            self.associated_user_object.id,
+            withdraw_classified_requests, classification_ids
         )
 
         # A session of its own per classification, so a failure here neither

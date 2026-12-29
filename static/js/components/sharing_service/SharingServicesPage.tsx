@@ -43,6 +43,7 @@ import ExpandableCell from "../ExpandableCell";
 import { matchingTableSx } from "../source/AssociatedObjs";
 import {
   useGetSharingServicesQuery,
+  useGetTNSValuesQuery,
   useAddSharingServiceMutation,
   useEditSharingServiceMutation,
   useDeleteSharingServiceMutation,
@@ -787,6 +788,24 @@ const SharingServicesPage = () => {
   const { data: sharingServicesList = [] } = useGetSharingServicesQuery();
   const { data: instrumentList = [] } = useGetInstrumentsQuery();
   const { data: streams = [] } = useGetStreamsQuery();
+  const { data: tnsValues } = useGetTNSValuesQuery(undefined, {
+    skip: !manageDialogOpen || !enablePublishToTNS,
+  });
+  const tnsGroups = Object.entries(tnsValues?.groups ?? {})
+    .filter(([id]) => id !== "0")
+    .sort(([, a], [, b]) =>
+      a.localeCompare(b, undefined, { sensitivity: "base" }),
+    );
+  const currentTNSGroupId = String(
+    sharingServiceToManage?.tns_reporting_group_id ?? "",
+  );
+  if (
+    tnsGroups.length > 0 &&
+    currentTNSGroupId &&
+    !tnsValues?.groups?.[currentTNSGroupId]
+  ) {
+    tnsGroups.unshift([currentTNSGroupId, currentTNSGroupId]);
+  }
   const allowedInstrumentsForSharing = useGetConfigQuery().data?.[
     "allowedInstrumentsForSharing"
   ] as string[] | undefined;
@@ -823,7 +842,7 @@ const SharingServicesPage = () => {
       auto_sharing_allow_archival,
       publish_existing_tns_objects,
       tns_bot_id,
-      tns_source_group_id,
+      tns_reporting_group_id,
       tns_api_key,
       trove_username,
       trove_password,
@@ -845,7 +864,7 @@ const SharingServicesPage = () => {
       },
       publish_existing_tns_objects,
       tns_bot_id,
-      tns_source_group_id,
+      tns_reporting_group_id,
       ...((!isEdit || tns_api_key?.length > 0) && {
         _tns_altdata: { api_key: tns_api_key },
       }),
@@ -887,13 +906,13 @@ const SharingServicesPage = () => {
   };
 
   const validate = (errors: any) => {
-    const { tns_source_group_id } = sharingServiceToManage;
+    const { tns_reporting_group_id } = sharingServiceToManage;
     if (
       enablePublishToTNS &&
-      tns_source_group_id !== "" &&
-      Number.isNaN(Number(tns_source_group_id))
+      tns_reporting_group_id !== "" &&
+      Number.isNaN(Number(tns_reporting_group_id))
     ) {
-      errors.tns_source_group_id.addError(
+      errors.tns_reporting_group_id.addError(
         "TNS reporting group ID must be a number.",
       );
     }
@@ -974,9 +993,15 @@ const SharingServicesPage = () => {
         ...(enableTNS && {
           tns_bot_name: { type: "string", title: "TNS Bot Name" },
           tns_bot_id: { type: "number", title: "TNS Bot ID" },
-          tns_source_group_id: {
+          tns_reporting_group_id: {
             type: "integer",
-            title: "TNS Reporting Group ID",
+            title:
+              tnsGroups.length > 0
+                ? "TNS Reporting Group"
+                : "TNS Reporting Group ID",
+            ...(tnsGroups.length > 0 && {
+              enum: tnsGroups.map(([id]) => Number(id)),
+            }),
           },
           tns_api_key: { type: "string", title: "TNS API Key" },
           publish_existing_tns_objects: {
@@ -1013,7 +1038,7 @@ const SharingServicesPage = () => {
           : ["acknowledgments", "instrument_ids", "first_and_last_detections"]),
         ...(isCreation ? ["owner_group_ids"] : []),
         ...(enableTNS
-          ? ["tns_bot_name", "tns_bot_id", "tns_source_group_id"]
+          ? ["tns_bot_name", "tns_bot_id", "tns_reporting_group_id"]
           : []),
         ...(isCreation && enableTNS ? ["tns_api_key"] : []),
         ...(isCreation && enableTrove
@@ -1086,7 +1111,7 @@ const SharingServicesPage = () => {
                   TNS config:
                   <br />- Bot Name: {row.tns_bot_name}
                   <br />- Bot ID: {row.tns_bot_id}
-                  <br />- Reporting Group ID: {row.tns_source_group_id}
+                  <br />- Reporting Group ID: {row.tns_reporting_group_id}
                   <br />- Report existing TNS objects:{" "}
                   {row.publish_existing_tns_objects ? "Yes" : "No"}
                 </Box>
@@ -1413,6 +1438,14 @@ const SharingServicesPage = () => {
                 "ui:widget": SearchableSelectWidget,
                 "ui:enumNames": streams.map((stream: any) => stream.name),
               },
+              ...(tnsGroups.length > 0 && {
+                tns_reporting_group_id: {
+                  "ui:widget": SearchableSelectWidget,
+                  "ui:enumNames": tnsGroups.map(
+                    ([id, name]) => `${name} (${id})`,
+                  ),
+                },
+              }),
               trove_password: { "ui:widget": "password" },
               tns_api_key: { "ui:widget": "password" },
             }}

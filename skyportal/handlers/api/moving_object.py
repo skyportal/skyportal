@@ -47,6 +47,7 @@ from ...utils.mpc_submission import (
     UNNAMED_TRK_SUB,
     ack_email,
     default_submitter,
+    itf_outlook,
     next_trk_sub,
     service_submitters,
     track_psv,
@@ -412,8 +413,12 @@ class MovingObjectTrackLookupHandler(BaseHandler):
 
           Detections the requester's streams do not cover are omitted and
           counted, so a partially visible track cannot pass for a short one.
+          Those of other surveys are only counted, in other_surveys.
           The last JPL verdict on these same detections comes as known_object,
-          unless it is more than 24 hours old.
+          unless it is more than 24 hours old. itf is set when the track has
+          fewer than three nights of two detections, which the MPC puts in its
+          Isolated Tracklet File; its identification_refusal says why Fritz
+          cannot link those nights afterwards, or is null when it can.
         tags:
           - moving objects
         responses:
@@ -461,6 +466,9 @@ class MovingObjectTrackLookupHandler(BaseHandler):
                 return self.error(f"Error fetching track from {broker.name}: {e}")
             data["known_object"] = await recent_known_object(
                 session, broker.id, survey, data
+            )
+            data["itf"] = itf_outlook(
+                [d["jd"] for d in data["detections"] if d["jd"] is not None]
             )
             return self.success(data=data)
 
@@ -513,7 +521,11 @@ class MovingObjectTrackKnownHandler(BaseHandler):
             except Exception as e:
                 return self.error(f"Error fetching track from {broker.name}: {e}")
             if not track["detections"]:
-                return self.error(f"No detection of {track_id} is visible to you.")
+                return self.error(
+                    f"Your streams do not cover the {body.survey} detections of {track_id}."
+                    if track["members_withheld"]
+                    else f"{track_id} has no {body.survey} detection."
+                )
             check = await known_object_check(
                 self.current_user, broker, track["detections"], body.survey, session
             )
@@ -610,7 +622,9 @@ class MovingObjectTrackMPCHandler(BaseHandler):
         summary: Preview a track's MPC submission
         description: |
           The MPC submissions already made for a track and, given a sharing
-          service, the ADES PSV it would be filed with now.
+          service, the ADES PSV it would be filed with now. Without one, the
+          only MPC sharing service that files from the survey's observatory,
+          if there is one.
         tags:
           - moving objects
         responses:
@@ -642,12 +656,28 @@ class MovingObjectTrackMPCHandler(BaseHandler):
                         "submitter": s.custom_publishing_string,
                         "mpc_status": s.mpc_status,
                         "mpc_submission_id": s.mpc_submission_id,
+                        "mpc_identification_status": s.mpc_identification_status,
                         "created_at": s.created_at,
                     }
                     for s in submissions.unique().all()
                 ]
             }
             if query.sharing_service_id is None:
+                from ...utils.jpl_sbident import obscode_for_survey
+
+                observed_from = await obscode_for_survey(session, query.survey)
+                services = await session.scalars(
+                    SharingService.select(session.user_or_token).where(
+                        SharingService.enable_sharing_with_mpc.is_(True)
+                    )
+                )
+                matching = [
+                    s.id
+                    for s in services.unique().all()
+                    if (s.mpc_altdata or {}).get("observatory_code") == observed_from
+                ]
+                if len(matching) == 1:
+                    data["sharing_service_id"] = matching[0]
                 return self.success(data=data)
 
             sharing_service = await session.scalar(
@@ -672,6 +702,13 @@ class MovingObjectTrackMPCHandler(BaseHandler):
                 )
             except Exception as e:
                 return self.error(f"Cannot submit {track_id}: {e}")
+            data["itf"] = itf_outlook(
+                [
+                    d["jd"]
+                    for d in track["detections"]
+                    if d["jd"] is not None and d["candid"] not in exclude
+                ]
+            )
             data["submitter"] = submitter
             data["submitters"] = service_submitters(sharing_service)
             data["members_withheld"] = track["members_withheld"]

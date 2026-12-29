@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -19,9 +20,9 @@ import {
   useMeasureTrackCutoutsMutation,
   useMeasureTrackGeometryMutation,
 } from "../../ducks/moving_object_track";
-import KnownObjectChip, { sbdbUrl } from "./KnownObjectChip";
-import TrackMPCSubmit, { trackDoubts } from "./TrackMPCSubmit";
-import TrackVettingPanel from "./TrackVettingPanel";
+import KnownObjectChip, { confirmsName, sbdbUrl } from "./KnownObjectChip";
+import TrackMPCSubmit, { ITFChip, trackDoubts } from "./TrackMPCSubmit";
+import TrackVettingPanel, { turnAngle } from "./TrackVettingPanel";
 
 export const MPC_SURVEYS = ["ZTF", "DECAM"];
 
@@ -31,6 +32,7 @@ interface TrackCandidateSummaryProps {
   objId?: string;
   survey?: string | undefined;
   showId?: boolean;
+  label?: ReactNode;
 }
 
 /**
@@ -46,6 +48,7 @@ const TrackCandidateSummary = ({
   objId,
   survey = "ZTF",
   showId = true,
+  label,
 }: TrackCandidateSummaryProps) => {
   const { data: track } = useGetMovingObjectTrackQuery({
     trackId,
@@ -121,11 +124,7 @@ const TrackCandidateSummary = ({
 
   const turn =
     geometry && geometry.position_angles.length > 1
-      ? Math.abs(
-          (geometry.position_angles[0] ?? 0) -
-            (geometry.position_angles[geometry.position_angles.length - 1] ??
-              0),
-        )
+      ? turnAngle(geometry.position_angles)
       : null;
 
   return (
@@ -137,17 +136,28 @@ const TrackCandidateSummary = ({
         alignItems: "center",
       }}
     >
+      {label}
       {showId && <Chip size="small" label={track.id} />}
-      <Chip size="small" label={`${track.n_detections ?? "?"} det`} />
+      <Chip
+        size="small"
+        color={track.detections.length ? "default" : "warning"}
+        label={`${[
+          [survey, track.detections.length],
+          ...Object.entries(track.other_surveys),
+        ]
+          .map(([name, n]) => `${n} ${name}`)
+          .join(" + ")} det`}
+      />
       <Chip
         size="small"
         color={(track.n_nights ?? 0) >= 3 ? "success" : "default"}
         label={`${track.n_nights ?? "?"} nights`}
       />
+      <ITFChip itf={track.itf} />
       {track.arc_days != null && (
         <Chip size="small" label={`${track.arc_days.toFixed(1)} d arc`} />
       )}
-      {track.designation && (
+      {track.designation && !confirmsName(known, track.designation) && (
         <Chip
           size="small"
           color="error"
@@ -229,7 +239,11 @@ const TrackCandidateSummary = ({
         />
       )}
       <KnownObjectChip verdict={known} checking={checking} />
-      <Button size="small" onClick={openVetting}>
+      <Button
+        size="small"
+        onClick={openVetting}
+        disabled={!track.detections.length}
+      >
         Vet cutouts
       </Button>
 

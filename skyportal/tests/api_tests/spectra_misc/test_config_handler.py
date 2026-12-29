@@ -1,3 +1,5 @@
+import pytest
+
 from skyportal.tests import api
 
 # Keys the ConfigHandler advertises in its docstring schema. If the handler
@@ -48,6 +50,13 @@ def test_config_returns_required_keys(view_only_token):
     assert isinstance(cfg["colorPalette"], list) and cfg["colorPalette"]
     assert isinstance(cfg["bandpassesColors"], dict)
     assert isinstance(cfg["bandpassesWavelengths"], dict)
+    # In Å, including the bands registered from the config.
+    for band, wavelength in {
+        "irac-3.6um": 3.55e4,
+        "pacs-70um": 7e5,
+        "spire-500um": 5e6,
+    }.items():
+        assert cfg["bandpassesWavelengths"][band] == pytest.approx(wavelength, rel=1e-3)
     # The OpenAI api key should never be exposed to the frontend.
     assert isinstance(cfg["summary_apikey_set"], bool)
     assert "api_key" not in cfg["summary_parameters"]

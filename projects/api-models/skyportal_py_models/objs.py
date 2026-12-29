@@ -122,17 +122,10 @@ class ObjBody(BaseModel):
     redshift_type: Literal["spectroscopic", "photometric"] | None = Field(
         None, description="Whether the redshift is spectroscopic or photometric."
     )
-    redshift_history: Any = Field(
-        None, description="Record of who set which redshift values and when."
-    )
     host_id: int | None = Field(
         None, description="The ID of the Galaxy to which this Obj is associated."
     )
     summary: str | None = Field(None, description="Summary of the obj.")
-    summary_history: Any = Field(
-        None,
-        description="Record of the summaries generated and written about this obj",
-    )
     altdata: Any = Field(
         None,
         description="Misc. alternative metadata stored in JSON format, e.g. "

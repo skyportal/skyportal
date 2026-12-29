@@ -1,13 +1,8 @@
-import { Activity, lazy, Suspense, useCallback, useState } from "react";
+import { useCallback, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import Alert from "@mui/material/Alert";
 import AlertTitle from "@mui/material/AlertTitle";
-import Tab from "@mui/material/Tab";
-import Tabs from "@mui/material/Tabs";
-import Spinner from "../Spinner";
-import { useIsAnonymous } from "../../ducks/profile";
-import { useActiveTeam } from "../../ducks/teams";
 
 import { showNotification } from "baselayer/components/Notifications";
 import SourceTable from "./SourceTable";
@@ -169,44 +164,4 @@ const SavedSources = () => {
   );
 };
 
-const SourceAnnotationPanel = lazy(
-  () => import("./explorer/SourceAnnotationPanel"),
-);
-
-const SourceList = () => {
-  const isAnonymous = useIsAnonymous();
-  const teamFeatures = useActiveTeam().activeTeam?.features ?? [];
-  const [searchParams, setSearchParams] = useSearchParams();
-  const explorer = !isAnonymous && teamFeatures.includes("annotation_explorer");
-  const annotations = explorer && searchParams.get("view") === "annotations";
-
-  return (
-    <>
-      {explorer && (
-        <Tabs
-          aria-label="Sources views"
-          value={annotations ? "annotations" : "sources"}
-          onChange={(_, view) => {
-            const next = new URLSearchParams(searchParams);
-            if (view === "annotations") next.set("view", view);
-            else next.delete("view");
-            setSearchParams(next);
-          }}
-        >
-          <Tab value="sources" label="Saved sources" />
-          <Tab value="annotations" label="Annotation columns" />
-        </Tabs>
-      )}
-      <Activity mode={annotations ? "hidden" : "visible"}>
-        <SavedSources />
-      </Activity>
-      {annotations && (
-        <Suspense fallback={<Spinner />}>
-          <SourceAnnotationPanel mode="table" />
-        </Suspense>
-      )}
-    </>
-  );
-};
-
-export default SourceList;
+export default SavedSources;

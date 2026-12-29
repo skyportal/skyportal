@@ -7,6 +7,7 @@ import createPlotlyComponent from "react-plotly.js/factory";
 
 import Slider from "@mui/material/Slider";
 import Switch from "@mui/material/Switch";
+import Tooltip from "@mui/material/Tooltip";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
@@ -25,6 +26,12 @@ import {
   ModelSpectrumFit,
   spectrumKey,
 } from "./modelSpectrumTraces";
+import {
+  buildSymlogTicks,
+  computeSymlogLinthresh,
+  computeSymlogRange,
+  symlogForward,
+} from "./symlogAxis";
 import {
   BASE_LAYOUT,
   legibleLineColors,
@@ -137,6 +144,7 @@ const SpectraPlot = ({
   const [redshiftInput, setRedshiftInput] = useState<any>(redshift || 0);
   const [smoothingInput, setSmoothingInput] = useState<any>(0);
   const [rawFlux, setRawFlux] = useState(false);
+  const [logFlux, setLogFlux] = useState(false);
   const [customWavelengthInput, setCustomWavelengthInput] = useState<any>(0);
 
   const [specStats, setSpecStats] = useState<any>(null);
@@ -267,11 +275,20 @@ const SpectraPlot = ({
   const prepareSpectra = useCallback(
     (spectraData: any[], spectrumTypes: any[], raw = false) => {
       const stats: any = {};
+      const fluxesByType: Record<string, number[]> = {};
       spectrumTypes.forEach((type) => {
         stats[type] = {
-          flux: { min: 0, max: 0, maxLines: 0, range: [0, 1] },
+          flux: {
+            min: 0,
+            max: 0,
+            maxLines: 0,
+            range: [0, 1],
+            linthresh: 1,
+            symlogRange: [-1, 1],
+          },
           wavelength: { min: 100000, max: 0, range: [0, 100000] },
         };
+        fluxesByType[type] = [];
       });
 
       const newSpectra = spectraData
@@ -314,8 +331,19 @@ const SpectraPlot = ({
           );
 
           // Update stats
-          const minWavelength = Math.min(...wavelengths);
-          const maxWavelength = Math.max(...wavelengths);
+          let minWavelength = Infinity;
+          let maxWavelength = -Infinity;
+          let minFlux = Infinity;
+          let maxFlux = -Infinity;
+          for (let i = 0; i < wavelengths.length; i += 1) {
+            const w = wavelengths[i];
+            const f = fluxes[i];
+            if (w < minWavelength) minWavelength = w;
+            if (w > maxWavelength) maxWavelength = w;
+            if (f < minFlux) minFlux = f;
+            if (f > maxFlux) maxFlux = f;
+            fluxesByType[spectrum.type]?.push(f);
+          }
           stats[spectrum.type].wavelength.min = Math.min(
             stats[spectrum.type].wavelength.min,
             minWavelength,
@@ -324,11 +352,14 @@ const SpectraPlot = ({
             stats[spectrum.type].wavelength.max,
             maxWavelength,
           );
+          stats[spectrum.type].flux.min = Math.min(
+            stats[spectrum.type].flux.min,
+            minFlux,
+          );
 
           // Handle outlier flux peaks
           const medianFlux = median(fluxes);
           const meanFlux = mean(fluxes);
-          const maxFlux = Math.max(...fluxes);
 
           if (maxFlux > 10 * medianFlux || maxFlux > 10 * meanFlux) {
             const sortedFluxes = fluxes
@@ -370,6 +401,13 @@ const SpectraPlot = ({
           stats[type].wavelength.max + 100,
         ];
         stats[type].flux.range = [0, stats[type].flux.max * 1.05];
+        const linthresh = computeSymlogLinthresh(fluxesByType[type] || []);
+        stats[type].flux.linthresh = linthresh;
+        stats[type].flux.symlogRange = computeSymlogRange(
+          stats[type].flux.min,
+          stats[type].flux.maxLines,
+          linthresh,
+        );
       });
 
       return [newSpectra, stats];
@@ -434,11 +472,19 @@ const SpectraPlot = ({
           : color;
       };
 
+      const fluxStats = specStats[spectrumTypes[tabValue]].flux;
+      const toDisplayY = (ys: number[]) =>
+        logFlux ? ys.map((y) => symlogForward(y, fluxStats.linthresh)) : ys;
+
       const traces = spectraFiltered.map((spectrum: any, index: number) => {
         const name = formatTraceName(spectrum);
         const existingTraceVisibility = existingPlotData
           ? existingTracesVisibilities[spectrum.id]
           : true;
+        const linearY =
+          smoothingValue === 0
+            ? spectrum.fluxes_plotted
+            : smoothing_func([...spectrum.fluxes_plotted], smoothingValue);
 
         const trace = {
           mode: "lines",
@@ -446,10 +492,7 @@ const SpectraPlot = ({
           dataType: "Spectrum",
           spectrumId: spectrum.id,
           x: spectrum.wavelengths,
-          y:
-            smoothingValue === 0
-              ? spectrum.fluxes_plotted
-              : smoothing_func([...spectrum.fluxes_plotted], smoothingValue),
+          y: toDisplayY(linearY),
           text: spectrum.text,
           name,
           legendgroup: `${spectrum.id}`,
@@ -487,7 +530,7 @@ const SpectraPlot = ({
           dataType: "SpectrumNoSmooth",
           spectrumId: spectrum.id,
           x: spectrum.wavelengths,
-          y: spectrum.fluxes_plotted,
+          y: toDisplayY(spectrum.fluxes_plotted),
           name,
           legendgroup: `${spectrum.id}`,
           line: {
@@ -511,10 +554,9 @@ const SpectraPlot = ({
           specStats[spectrumTypes[tabValue]].wavelength.min / denom,
           specStats[spectrumTypes[tabValue]].wavelength.max / denom,
         ],
-        y: [
-          specStats[spectrumTypes[tabValue]].flux.min,
-          specStats[spectrumTypes[tabValue]].flux.max,
-        ],
+        y: logFlux
+          ? [...fluxStats.symlogRange]
+          : [fluxStats.min, fluxStats.max],
         mode: "markers",
         type: "scatter",
         name: "secondaryAxisX",
@@ -538,8 +580,14 @@ const SpectraPlot = ({
 
   const createLineTraces = () => {
     // Pre-create the y-axis array once instead of recreating it for each line
-    const maxFlux = specStats[types[tabIndex]].flux.maxLines * 1.05 || 1.05;
-    const yArray = Array.from({ length: 100 }, (_, i) => maxFlux * (i / 99));
+    const fluxStats = specStats[types[tabIndex]].flux;
+    const [yStart, yEnd] = logFlux
+      ? fluxStats.symlogRange
+      : [0, fluxStats.maxLines * 1.05 || 1.05];
+    const yArray = Array.from(
+      { length: 100 },
+      (_, i) => yStart + (yEnd - yStart) * (i / 99),
+    );
 
     const lineTraces = allLines
       .map((line: any) => {
@@ -619,10 +667,10 @@ const SpectraPlot = ({
     setData(newSpectra);
   }, [spectra, findTypes, prepareSpectra, rawFlux]);
 
-  // The two flux scales differ by orders of magnitude, so refit the y range.
+  // Flux scales differ by orders of magnitude (or coordinate transform), so refit y.
   useEffect(() => {
     setLayoutReset((prev) => prev + 1);
-  }, [rawFlux]);
+  }, [rawFlux, logFlux]);
 
   // Effect for updating spectrum traces and line traces (full recreation)
   useEffect(() => {
@@ -656,6 +704,7 @@ const SpectraPlot = ({
             )?.normfac ??
             (plotted.length ? median(plotted.map((s: any) => s.normfac)) : 1)
         : undefined;
+      const linthresh = specStats[types[tabIndex]]?.flux?.linthresh ?? 1;
       const modelTraces = buildModelSpectrumTraces(
         shownFits,
         (i) => {
@@ -665,6 +714,7 @@ const SpectraPlot = ({
             : color;
         },
         scaleOf,
+        logFlux ? (y) => symlogForward(y, linthresh) : undefined,
       );
       setPlotData([...traces, ...lineTraces, ...modelTraces]);
     }
@@ -681,6 +731,7 @@ const SpectraPlot = ({
     highlightedFit,
     fitSpectrumKey,
     sourceId,
+    logFlux,
   ]);
 
   // Effect for updating only smoothing (update y-values in place)
@@ -688,6 +739,7 @@ const SpectraPlot = ({
     if (plotData !== null && data !== null) {
       const smoothingValue = parseFloat(smoothingInput) || 0;
       const shouldSmooth = smoothingValue > 0;
+      const linthresh = specStats?.[types[tabIndex]]?.flux?.linthresh ?? 1;
 
       // Create a Map for O(1) spectrum lookup instead of repeated O(n) find calls
       const spectrumMap = new Map(data.map((s: any) => [s.id, s]));
@@ -697,11 +749,14 @@ const SpectraPlot = ({
           if (trace.dataType === "Spectrum") {
             const spectrum: any = spectrumMap.get(trace.spectrumId);
             if (spectrum) {
+              const linearY = shouldSmooth
+                ? smoothing_func([...spectrum.fluxes_plotted], smoothingValue)
+                : spectrum.fluxes_plotted;
               return {
                 ...trace,
-                y: shouldSmooth
-                  ? smoothing_func([...spectrum.fluxes_plotted], smoothingValue)
-                  : spectrum.fluxes_plotted,
+                y: logFlux
+                  ? linearY.map((y: number) => symlogForward(y, linthresh))
+                  : linearY,
               };
             }
           } else if (trace.dataType === "SpectrumNoSmooth") {
@@ -722,7 +777,7 @@ const SpectraPlot = ({
         });
       setPlotData(updatePlotData);
     }
-  }, [smoothingInput, data]);
+  }, [smoothingInput, data, logFlux, specStats, types, tabIndex]);
 
   // Effect for updating only line positions when redshift/vExp/customWavelength changes
   useEffect(() => {
@@ -813,6 +868,14 @@ const SpectraPlot = ({
     }
 
     const spectrumType = types[tabIndex];
+    const fluxStats = specStats[spectrumType].flux;
+    const symlogTicks = logFlux
+      ? buildSymlogTicks(
+          fluxStats.symlogRange[0],
+          fluxStats.symlogRange[1],
+          fluxStats.linthresh,
+        )
+      : null;
     const redshift_value = parseFloat(redshiftInput) || 0;
     const denom = 1 + redshift_value;
 
@@ -833,12 +896,23 @@ const SpectraPlot = ({
           text: fluxAxisTitle(
             (data || []).filter((s: any) => s.type === spectrumType),
             rawFlux,
+            logFlux,
           ),
         },
         side: "left",
-        range: [...specStats[spectrumType].flux.range],
+        range: logFlux ? [...fluxStats.symlogRange] : [...fluxStats.range],
         ...BASE_LAYOUT,
         ...axisTheme,
+        ...(logFlux && symlogTicks
+          ? {
+              tickmode: "array",
+              tickvals: symlogTicks.tickvals,
+              ticktext: symlogTicks.ticktext,
+              zeroline: true,
+              zerolinewidth: 1.5,
+              minor: { showgrid: false, ticks: "" },
+            }
+          : {}),
       },
       xaxis2: {
         title: { text: "Rest Wavelength (Å)" },
@@ -897,6 +971,7 @@ const SpectraPlot = ({
     axisTheme,
     data,
     rawFlux,
+    logFlux,
   ]);
   /* eslint-enable react-hooks/exhaustive-deps */
 
@@ -944,7 +1019,7 @@ const SpectraPlot = ({
     }
   }, [redshiftInput, specStats, types, tabIndex, plotData]);
 
-  // Keep secondary axis in sync with primary on any zoom/pan/relayout
+  // Keep secondary axis and symlog y-axis ticks in sync on any zoom/pan/relayout
   const handleRelayout = useCallback(
     (e: any) => {
       const plotElement = plotRef.current?.el;
@@ -954,6 +1029,7 @@ const SpectraPlot = ({
 
       const redshift_value = parseFloat(redshiftInput) || 0;
       const denom = 1 + redshift_value;
+      const updates: Record<string, any> = {};
 
       // Determine the new primary x range from the event or from the layout
       let x0;
@@ -967,21 +1043,43 @@ const SpectraPlot = ({
 
       if (x0 != null && x1 != null) {
         lastKnownXRangeRef.current = [x0, x1];
+        const target = [x0 / denom, x1 / denom];
+        const currentX2 = plotElement?._fullLayout?.xaxis2?.range;
+        if (
+          !currentX2 ||
+          currentX2[0] !== target[0] ||
+          currentX2[1] !== target[1]
+        ) {
+          updates["xaxis2.range"] = target;
+        }
+      }
+
+      if (logFlux && specStats && types[tabIndex]) {
+        const fluxStats = specStats[types[tabIndex]].flux;
+        const y0 = e["yaxis.range[0]"];
+        const y1 = e["yaxis.range[1]"];
+        const yRange =
+          y0 != null && y1 != null
+            ? [y0, y1]
+            : e["yaxis.autorange"]
+              ? fluxStats.symlogRange
+              : null;
+        if (yRange) {
+          const ticks = buildSymlogTicks(
+            yRange[0],
+            yRange[1],
+            fluxStats.linthresh,
+          );
+          updates["yaxis.tickvals"] = ticks.tickvals;
+          updates["yaxis.ticktext"] = ticks.ticktext;
+        }
+      }
+
+      if (Object.keys(updates).length > 0) {
         try {
-          const target = [x0 / denom, x1 / denom];
-          const currentX2 = plotElement?._fullLayout?.xaxis2?.range;
-          if (
-            currentX2 &&
-            currentX2[0] === target[0] &&
-            currentX2[1] === target[1]
-          ) {
-            return;
-          }
           isSyncingRef.current = true;
           (Plotly as any)
-            .relayout(plotElement, {
-              "xaxis2.range": target,
-            })
+            .relayout(plotElement, updates)
             .catch(() => {})
             .finally(() => {
               isSyncingRef.current = false;
@@ -991,7 +1089,7 @@ const SpectraPlot = ({
         }
       }
     },
-    [redshiftInput],
+    [redshiftInput, logFlux, specStats, types, tabIndex],
   );
 
   // After traces change (e.g., toggling lines), resync x2 to current x range
@@ -1363,6 +1461,18 @@ const SpectraPlot = ({
             }
             label="Raw flux (not normalized)"
           />
+          <Tooltip title="Symmetric log y-axis split at 0: compresses bright emission lines while keeping continuum and negative fluxes visible.">
+            <FormControlLabel
+              control={
+                <Switch
+                  checked={logFlux}
+                  onChange={(e) => setLogFlux(e.target.checked)}
+                  data-testid="symlogFluxSwitch"
+                />
+              }
+              label="Log flux (symlog)"
+            />
+          </Tooltip>
         </div>
         <div className={classes.gridItem}>
           <Typography id="input-slider">Custom Wavelength</Typography>

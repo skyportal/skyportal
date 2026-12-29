@@ -32,7 +32,6 @@ const useStyles = makeStyles()((theme) => ({
   },
   link: {
     fontSize: "1.5rem",
-    color: "blue",
   },
   info: {
     margin: "0",

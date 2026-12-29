@@ -29,3 +29,4 @@ from .source_views import SourceViewsHandler
 from .standards import StandardsHandler
 from .telegram import TelegramLinkHandler
 from .token import TokenHandler
+from .top_contributors import TopContributorsHandler

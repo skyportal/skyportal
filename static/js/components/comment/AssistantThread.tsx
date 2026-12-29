@@ -17,10 +17,12 @@ import remarkGfm from "remark-gfm";
 import type { CommentTarget } from "../../contexts/CommentPanelContext";
 import {
   AssistantUsage,
+  isFilterProposal,
   useAskAssistantMutation,
   useGetAssistantConversationQuery,
   useGetAssistantUsageQuery,
 } from "../../ducks/assistant";
+import AssistantAnalysisProposal from "./AssistantAnalysisProposal";
 import AssistantFilterProposal from "./AssistantFilterProposal";
 import AssistantSourceSave from "./AssistantSourceSave";
 import AssistantToolTrace from "./AssistantToolTrace";
@@ -256,7 +258,9 @@ const AssistantThread = ({ channel, target }: AssistantThreadProps) => {
             context_id:
               target.type === "filter"
                 ? `${target.brokerId}/${target.id}`
-                : String(target.id),
+                : target.type === "gcn_event"
+                  ? target.dateobs
+                  : target.id,
           }
         : pageContext),
     })
@@ -366,7 +370,10 @@ const AssistantThread = ({ channel, target }: AssistantThreadProps) => {
                   <ModelDot model={message.model} main={usage?.model} />
                 )}
               </Box>
-              <AssistantToolTrace calls={message.tool_calls ?? []} />
+              <AssistantToolTrace
+                calls={message.tool_calls ?? []}
+                provenance={message.provenance ?? null}
+              />
               <Box sx={markdownSx}>
                 <ReactMarkdown remarkPlugins={[remarkGfm]}>
                   {message.text}
@@ -388,9 +395,16 @@ const AssistantThread = ({ channel, target }: AssistantThreadProps) => {
                     groupId={groupId}
                   />
                 ))}
-              {message.proposal && (
+              {message.proposal && isFilterProposal(message.proposal) && (
                 <AssistantFilterProposal proposal={message.proposal} />
               )}
+              {(message.proposal?.analyses ?? []).map((run) => (
+                <AssistantAnalysisProposal
+                  key={run.analysis_service_id}
+                  run={run}
+                  offeredAt={message.created_at}
+                />
+              ))}
             </Box>
           ) : (
             <Box

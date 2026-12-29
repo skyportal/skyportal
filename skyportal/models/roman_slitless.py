@@ -1,8 +1,9 @@
 __all__ = ["RomanSlitlessExposure"]
 
 import sqlalchemy as sa
+from sqlalchemy.orm import relationship
 
-from baselayer.app.models import Base, restricted
+from baselayer.app.models import AccessibleIfRelatedRowsAreAccessible, Base, restricted
 
 STATUSES = (
     "pending",  # matched to the source, not yet extracted
@@ -18,12 +19,14 @@ class RomanSlitlessExposure(Base):
     """One Roman WFI prism or grism exposure of a source, and what became of it."""
 
     __tablename__ = "roman_slitless_exposures"
-    create = read = update = delete = restricted
+    create = update = delete = restricted
+    read = AccessibleIfRelatedRowsAreAccessible(obj="read")
 
     obs_id = sa.Column(sa.String, nullable=False, doc="MAST obs_id of the L2 exposure.")
     obj_id = sa.Column(
         sa.ForeignKey("objs.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    obj = relationship("Obj", doc="The source the exposure covers.")
     element = sa.Column(sa.String, nullable=False, doc="PRISM or GRISM.")
     mjd = sa.Column(sa.Float, nullable=False, doc="Mid-exposure MJD.")
     status = sa.Column(

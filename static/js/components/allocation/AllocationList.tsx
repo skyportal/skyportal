@@ -4,7 +4,6 @@ import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
 
 import { useGetDefaultSurveyEfficienciesQuery } from "../../ducks/default_survey_efficiencies";
-import { useGetDefaultObservationPlansQuery } from "../../ducks/default_observation_plans";
 import { useGetAllocationsQuery } from "../../ducks/allocations";
 import { useGetTelescopesQuery } from "../../ducks/telescopes";
 import { useGetProfileQuery } from "../../ducks/profile";
@@ -12,12 +11,9 @@ import { useGetGroupsQuery } from "../../ducks/groups";
 import Spinner from "../Spinner";
 import { useGetInstrumentsQuery } from "../../ducks/instruments";
 import AllocationTable from "./AllocationTable";
-import DefaultObservationPlanTable from "../observation_plan/DefaultObservationPlanTable";
 import DefaultSurveyEfficiencyTable from "../survey_efficiency/DefaultSurveyEfficiencyTable";
 
 const AllocationList = () => {
-  const { data: defaultObservationPlanList = [] } =
-    useGetDefaultObservationPlansQuery();
   const { data: defaultSurveyEfficiencyList = [] } =
     useGetDefaultSurveyEfficienciesQuery();
   const { data: instrumentList = [] } = useGetInstrumentsQuery();
@@ -43,7 +39,6 @@ const AllocationList = () => {
         sx={{ borderBottom: 1, borderColor: "divider" }}
       >
         <Tab label="Allocations" />
-        <Tab label="Default Observation Plans" />
         <Tab label="Default Survey Efficiencies" />
       </Tabs>
       {tab === 0 && (
@@ -57,14 +52,6 @@ const AllocationList = () => {
         />
       )}
       {tab === 1 && (
-        <DefaultObservationPlanTable
-          default_observation_plans={defaultObservationPlanList}
-          instruments={instrumentList}
-          telescopes={telescopeList}
-          managePermission={hasPermission("Manage observation plans")}
-        />
-      )}
-      {tab === 2 && (
         <DefaultSurveyEfficiencyTable
           default_survey_efficiencies={defaultSurveyEfficiencyList}
         />

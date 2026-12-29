@@ -59,11 +59,8 @@ def post_listing(
         with an alphanumeric character or underscore; ``"favorites"`` and
         ``"rejected_candidates"`` have special meaning in the web app.
         ``user_id`` defaults to the token's own user, and only admins may
-        add listings to other users' accounts. ``params`` is required for
-        the ``"watchlist"`` list and must contain numeric ``arcsec`` (0 to
-        3600) and ``cadence`` (1 or more) keys, plus an optional boolean
-        ``end_of_night``. A given user, object, and list name combination
-        may only be saved once.
+        add listings to other users' accounts. A given user, object, and list
+        name combination may only be saved once.
     """
     response = client.post(
         "/api/listing",

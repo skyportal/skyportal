@@ -11,12 +11,23 @@ import {
 
 // SBDB resolves a number or a bare designation, not "145755 (1996 TC37)".
 export const sbdbUrl = (name: string) => {
-  const bare = name.replace(/\s*\([^)]*\)\s*$/, "").trim();
+  const bare =
+    name.match(/^\((\w+)\)/)?.[1] ??
+    name.replace(/\s*\([^)]*\)\s*$/, "").trim();
   const key =
     bare.match(/^(\d+[PI]?)(?:\/| [A-Z][a-z]|$)/)?.[1] ||
     bare ||
     name.replace(/[()]/g, "").trim();
   return `https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=${encodeURIComponent(key)}`;
+};
+
+export const confirmsName = (
+  verdict: KnownObjectVerdict | null | undefined,
+  name: string,
+) => {
+  if (!verdict?.verified || !verdict.known) return false;
+  const match = verdict.matches[0];
+  return match != null && sbdbUrl(match.name) === sbdbUrl(name);
 };
 
 const TOOLTIP_SLOT_PROPS = { tooltip: { sx: { maxWidth: "36rem" } } };
@@ -122,7 +133,7 @@ const KnownObjectChip = ({
           target="_blank"
           rel="noopener noreferrer"
           clickable
-          label={`known: ${match.name}`}
+          label={`known: ${match.name.replace(/^\(([^)]*)\)$/, "$1")}`}
         />
       </Tooltip>
     );

@@ -21,6 +21,7 @@ import numpy as np
 import requests
 import scipy
 from astropy.coordinates import ICRS, Angle, Latitude, Longitude, SkyCoord
+from astropy.io import fits
 from astropy.table import Table
 from astropy.time import Time
 from astropy_healpix import HEALPix, nside_to_level, pixel_resolution_to_nside
@@ -131,11 +132,40 @@ IGWN_ALERT_TYPE_TO_NOTICE_TYPE = {
     "RETRACTION": "LVC_RETRACTION",
 }
 
+ICECUBE_PIPELINE_TO_NOTICE_TYPE = {
+    "Gold Track Alert": "ICECUBE_ASTROTRACK_GOLD",
+    "Bronze Track Alert": "ICECUBE_ASTROTRACK_BRONZE",
+}
+
+
+GW_STATE_TAGS = {
+    "BNS",
+    "NSBH",
+    "BBH",
+    "MassGap",
+    "Terrestrial",
+    "Significant",
+    "Subthreshold",
+    "< 1 per year",
+    "< 1 per 100 years",
+}
+
+
+def get_far_tags(far):
+    """Tags for the false alarm rate of a GW event, in Hz."""
+    per_year = far * 365 * 86400
+    tags = []
+    if per_year <= 1:
+        tags.append("< 1 per year")
+    if per_year <= 1 / 100:
+        tags.append("< 1 per 100 years")
+    return tags
+
 
 def get_igwn_gwalert_tags(payload):
     """Tags for an IGWN/LVK gwalert JSON alert, matching the vocabulary the
     VOEvent LVC path (get_tags) produced."""
-    tags = ["GW"]
+    tags = ["LVC", "GW"]
     if str(payload.get("alert_type", "")).upper() == "RETRACTION":
         tags.append("retracted")
         return tags
@@ -154,6 +184,8 @@ def get_igwn_gwalert_tags(payload):
         tags.append(event["pipeline"])
     if "significant" in event:
         tags.append("Significant" if event["significant"] else "Subthreshold")
+    if event.get("far") is not None:
+        tags += get_far_tags(event["far"])
     return tags
 
 
@@ -192,12 +224,20 @@ def get_json_tags(payload):
     if payload.get("mission") == "SNEWS":
         tags += ["SNEWS", "Supernova"]
 
+    if payload.get("pipeline") in ICECUBE_PIPELINE_TO_NOTICE_TYPE:
+        tags += ["Neutrino", "IceCube", payload["pipeline"].split()[0]]
+        if is_retraction(payload):
+            tags.append("retracted")
+
     return tags
 
 
 def get_json_trigger_id(payload):
     """Instrument trigger id of a GCN JSON notice, when the stream carries one."""
-    if payload.get("instrument") == "WXT":
+    if (
+        payload.get("instrument") == "WXT"
+        or payload.get("pipeline") in ICECUBE_PIPELINE_TO_NOTICE_TYPE
+    ):
         ids = payload.get("id") or []
         if not isinstance(ids, list | tuple):
             ids = [ids]
@@ -211,6 +251,9 @@ def get_json_trigger_id(payload):
 def get_json_aliases(payload):
     """Aliases of a GCN JSON notice, using the INSTRUMENT#ID convention that
     get_notice_aliases applies to VOEvent notices."""
+    if payload.get("pipeline") in ICECUBE_PIPELINE_TO_NOTICE_TYPE:
+        names = payload.get("event_name") or []
+        return [names] if isinstance(names, str) else names
     trigger_id = get_json_trigger_id(payload)
     if not trigger_id:
         return []
@@ -301,6 +344,21 @@ def from_igwn_gwalert(payload):
     return out
 
 
+def from_icecube_track_alert(payload):
+    """Give a `gcn.notices.icecube.gold_bronze_track_alerts` alert the notice
+    type of its GCN Classic VOEvent."""
+    fields = {"p_astro": "p_astro", "nu_energy": "nu_energy", "far": "FAR"}
+    return {
+        **payload,
+        "notice_type": ICECUBE_PIPELINE_TO_NOTICE_TYPE[payload["pipeline"]],
+        "properties": {
+            name: payload[field]
+            for field, name in fields.items()
+            if payload.get(field) is not None
+        },
+    }
+
+
 def get_tags(root, notice_type):
     """Get source classification tag strings from GCN notice."""
     # Get event stream.
@@ -352,8 +410,7 @@ def get_tags(root, notice_type):
     elif notice_type == "ICECUBE_ASTROTRACK_BRONZE":
         yield "Bronze"
 
-    # Is this a retracted LIGO/Virgo event?
-    if notice_type == "LVC_RETRACTION":
+    if notice_type == "LVC_RETRACTION" or is_retraction(root):
         yield "retracted"
 
     # Is this a short GRB, or a long GRB?
@@ -545,11 +602,9 @@ def is_retraction(root):
         if str(root.get("alert_type", "")).lower() == "retraction":
             return True
     else:
-        retraction = root.find("./What/Param[@name='Retraction']")
+        retraction = root.find(".//Param[@name='Retraction']")
         if retraction is not None:
-            retraction = int(retraction.attrib["value"])
-            if retraction == 1:
-                return True
+            return retraction.attrib["value"].strip().lower() in {"1", "true"}
 
     return False
 
@@ -581,6 +636,11 @@ def get_skymap_cone(root):
             ra = root.get("ra")
             dec = root.get("dec")
             error = error_radius(root.get("ra_dec_error"))
+            if (
+                error is not None
+                and root.get("pipeline") in ICECUBE_PIPELINE_TO_NOTICE_TYPE
+            ):
+                error /= gaussian_sigmas_for(root.get("containment_probability") or 0.9)
     else:
         mission = urlparse(root.attrib["ivorn"]).path.lstrip("/")
         # Try error cone
@@ -741,13 +801,7 @@ def get_properties(root):
 
     tags_list = []
     if "FAR" in property_dict:
-        thresholds = [1, 100]
-        for threshold in thresholds:
-            if property_dict["FAR"] * (365 * 86400) <= threshold:
-                if threshold == 1:
-                    tags_list.append("< 1 per year")
-                else:
-                    tags_list.append(f"< 1 per {threshold} years")
+        tags_list += get_far_tags(property_dict["FAR"])
 
     # Get instruments if present.
     try:
@@ -884,10 +938,18 @@ def _read_skymap(path, localization_name):
         else:
             return col.tolist()
 
-    skymap = ligo.skymap.io.read_sky_map(path, moc=True)
+    with fits.open(path, cache=False) as hdus:
+        header = hdus[1].header
+        # ligo.skymap rejects the lower-case "c" of IceCube maps
+        if "COORDSYS" in header:
+            header["COORDSYS"] = header["COORDSYS"].upper()
+        skymap = ligo.skymap.io.read_sky_map(hdus, moc=True)
     properties_dict, tags_list = properties_tags_from_meta(skymap.meta)
 
-    idx = np.where(skymap["PROBDENSITY"] < SKYMAP_MIN)[0]
+    skymap["PROBDENSITY"] = np.ma.filled(skymap["PROBDENSITY"], 0)
+    idx = np.where(
+        ~np.isfinite(skymap["PROBDENSITY"]) | (skymap["PROBDENSITY"] < SKYMAP_MIN)
+    )[0]
     skymap["PROBDENSITY"][idx] = 0
 
     nside = 128
@@ -1016,13 +1078,15 @@ def get_skymap_properties(localization):
     tags_list = []
     try:
         result = ligo.skymap.postprocess.crossmatch(
-            sky_map, contours=(0.9,), areas=(500,)
+            sky_map, contours=(0.5, 0.9), areas=(500,)
         )
     except Exception:
         return properties_dict, tags_list
-    area = result.contour_areas[0]
+    area_50, area = result.contour_areas
     prob = result.area_probs[0]
 
+    if not np.isnan(area_50):
+        properties_dict["area_50"] = area_50
     if not np.isnan(area):
         properties_dict["area_90"] = area
         thresholds = [200, 500, 1000]

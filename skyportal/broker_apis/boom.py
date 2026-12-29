@@ -1,6 +1,7 @@
 import json
 import math
 import re
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
@@ -148,6 +149,15 @@ def _object_id_clause(object_id):
     return {"$in": [text, int(text)]} if text.isdigit() else text
 
 
+MPC_STATION_SURVEYS = {
+    "F51": "Pan-STARRS",
+    "F52": "Pan-STARRS",
+    "G96": "Catalina",
+    "703": "Catalina",
+    "V00": "Bok",
+}
+
+
 # BOOM rejects a filter test whose window is wider than this ("JD window for
 # filter test cannot exceed 7.0 JD").
 MAX_TEST_WINDOW_DAYS = 7.0
@@ -159,13 +169,26 @@ DEFAULT_PROJECT_STAGE = {
 }
 
 
+def _keep_ids(stage):
+    """BOOM refuses a $project that leaves out _id or objectId."""
+    spec = stage.get("$project") if isinstance(stage, dict) else None
+    if not isinstance(spec, dict):
+        return stage
+    kept = {k: v for k, v in spec.items() if v or k not in ("_id", "objectId")}
+    if not kept:
+        return stage
+    if any(kept.values()):
+        kept["objectId"] = 1
+    return {**stage, "$project": kept}
+
+
 def _ensure_project_stage(pipeline):
     """Append BOOM's required terminal $project unless the caller wrote one."""
     # BOOM stores pipelines as JSON strings; parse so list() doesn't split the
     # string into single characters and send BOOM a garbage pipeline.
     if isinstance(pipeline, str):
         pipeline = json.loads(pipeline or "[]")
-    stages = list(pipeline or [])
+    stages = [_keep_ids(stage) for stage in pipeline or []]
     if stages and "$project" in stages[-1]:
         return stages
     return [*stages, DEFAULT_PROJECT_STAGE]
@@ -1168,6 +1191,66 @@ class BOOMBROKER(BrokerAPI):
         )
 
     @staticmethod
+    def query_skymap(broker, session, localization, **kwargs):
+        """Search BOOM alerts inside a localization's credible-region MOC."""
+        from astropy.time import Time
+
+        from ..utils.crossmatch import localization_moc, moc_ascii
+
+        credible_level = float(kwargs.get("credible_level", 0.9))
+        if not (0.0 < credible_level <= 1.0):
+            raise ValueError("credible_level must be in (0, 1].")
+
+        survey = _survey(kwargs)
+        # BOOM checks the permissions of a filter test on ZTF alone.
+        if _programids(kwargs, survey) == []:
+            return []
+
+        moc = localization_moc(localization, credible_level=credible_level * 100.0)
+        if moc is None:
+            return []
+
+        jd_start = kwargs.get("jd_start")
+        jd_end = kwargs.get("jd_end")
+        if jd_start is None or jd_end is None:
+            event_jd = kwargs.get("event_jd")
+            if event_jd is None:
+                dateobs = getattr(localization, "dateobs", None)
+                if dateobs is None:
+                    raise ValueError(
+                        "Provide jd_start and jd_end, or a localization with dateobs."
+                    )
+                event_jd = float(Time(dateobs).jd)
+            jd_start = (
+                float(jd_start)
+                if jd_start is not None
+                else float(event_jd) - float(kwargs.get("n_day_before", 1.0))
+            )
+            jd_end = (
+                float(jd_end)
+                if jd_end is not None
+                else float(event_jd) + float(kwargs.get("n_day_after", 6.0))
+            )
+        if float(jd_end) <= float(jd_start):
+            return []
+
+        result = BOOMBROKER.test_filter(
+            broker,
+            session,
+            pipeline=[],
+            moc_ascii=moc_ascii(moc),
+            survey=survey,
+            permissions=kwargs.get("permissions"),
+            start_jd=float(jd_start),
+            end_jd=float(jd_end),
+            sort_by="candidate.jd",
+            sort_order="Descending",
+            limit=int(kwargs.get("limit") or 100),
+        )
+        results = result.get("results", []) if isinstance(result, dict) else result
+        return [_to_standard(survey, record) for record in results or []]
+
+    @staticmethod
     def get_alert(broker, alert_id, session, **kwargs):
         # Full object: brightest alert joined with its aux history.
         survey = _survey(kwargs, alert_id)
@@ -1268,7 +1351,7 @@ class BOOMBROKER(BrokerAPI):
                 },
             )
             if not visible:
-                raise ValueError(f"No accessible alert with candid {alert_id}")
+                raise PermissionError("Your streams do not include this alert.")
 
         # Reached only once the scope check above has passed, so the cache
         # serves nobody the images they were just denied.
@@ -1280,12 +1363,17 @@ class BOOMBROKER(BrokerAPI):
             except Exception:
                 log(f"unreadable cutout cache entry for {key}, refetching")
 
-        cutouts = _request(
-            broker,
-            "GET",
-            f"surveys/{survey}/cutouts",
-            params={"candid": alert_id},
-        )
+        try:
+            cutouts = _request(
+                broker,
+                "GET",
+                f"surveys/{survey}/cutouts",
+                params={"candid": alert_id},
+            )
+        except requests.HTTPError as e:
+            if e.response is not None and e.response.status_code == 404:
+                return None
+            raise
         if cutouts:
             cutouts_cache[key] = dict_to_bytes({"cutouts": cutouts})
         return cutouts
@@ -1308,6 +1396,12 @@ class BOOMBROKER(BrokerAPI):
             raise
 
         members = track.get("members") or []
+        member_surveys = track.get("member_surveys") or [survey] * len(members)
+        other_surveys = Counter(s for s in member_surveys if s != survey)
+        other_surveys.update(
+            MPC_STATION_SURVEYS.get(o["stn"], f"MPC {o['stn']}")
+            for o in track.get("itf") or []
+        )
         scope = _scope_filter(kwargs, survey)
         alerts = (
             _request(
@@ -1341,7 +1435,7 @@ class BOOMBROKER(BrokerAPI):
         residuals = {
             member: residual
             for member, member_survey, residual in zip(
-                members, track.get("member_surveys") or [], track.get("residuals") or []
+                members, member_surveys, track.get("residuals") or []
             )
             if member_survey == survey and residual
         }
@@ -1396,7 +1490,8 @@ class BOOMBROKER(BrokerAPI):
             "detections": detections,
             # Members the requester's streams do not cover are simply absent,
             # so say so rather than let a short arc look like the whole track.
-            "members_withheld": len(members) - len(detections),
+            "members_withheld": member_surveys.count(survey) - len(detections),
+            "other_surveys": dict(other_surveys),
         }
 
     @staticmethod

@@ -46,6 +46,7 @@ const DATA_TYPES: SyncDataType[] = [
   "filters",
   "classifications",
   "photometry",
+  "spectra",
 ];
 
 interface Props {

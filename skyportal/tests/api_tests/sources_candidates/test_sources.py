@@ -1033,7 +1033,7 @@ def test_object_last_detected(
         "photometry",
         data={
             "obj_id": str(public_source.id),
-            "mjd": 99999.0,
+            "mjd": 61000.0,
             "instrument_id": ztf_camera.id,
             "mag": None,
             "magerr": None,
@@ -1053,7 +1053,7 @@ def test_object_last_detected(
         "photometry",
         data={
             "obj_id": str(public_source.id),
-            "mjd": 99900.0,
+            "mjd": 60990.0,
             "instrument_id": ztf_camera.id,
             "mag": None,
             "magerr": None,
@@ -1074,7 +1074,7 @@ def test_object_last_detected(
         "photometry",
         data={
             "obj_id": str(public_source.id),
-            "mjd": 90000.0,
+            "mjd": 60900.0,
             "instrument_id": ztf_camera.id,
             "flux": 12.24,
             "fluxerr": 0.031,
@@ -1098,7 +1098,7 @@ def test_object_last_detected(
     assert data["status"] == "success"
     assert arrow.get(
         Time(data["data"]["photstats"][-1]["last_detected_mjd"], format="mjd").datetime
-    ) == arrow.get((90000.0 - 40_587) * 86400.0)
+    ) == arrow.get((60900.0 - 40_587) * 86400.0)
 
 
 def test_source_photometry_summary_info(

@@ -4,6 +4,7 @@ import json
 import operator
 import textwrap
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from threading import Thread
 
@@ -18,11 +19,14 @@ from twilio.twiml.voice_response import Say, VoiceResponse
 
 from baselayer.app.env import load_env
 from baselayer.app.flow import Flow
-from baselayer.app.models import init_db
+from baselayer.app.models import init_db, session_context_id
 from baselayer.log import make_log
 from skyportal.models import (
     Allocation,
     AnalysisService,
+    CampaignEvaluation,
+    CampaignPlan,
+    CampaignPlanSubscription,
     Classification,
     Comment,
     DBSession,
@@ -66,6 +70,8 @@ from skyportal.utils.gcn_extraction_tags import (
     wants_classification,
 )
 from skyportal.utils.notifications import (
+    campaign_evaluation_notification_content,
+    campaign_evaluation_notification_text,
     discussion_notification_text,
     escape_markdown,
     escape_slack,
@@ -202,6 +208,7 @@ def user_preferences(target, notification_setting, resource_type):
             "mention",
             "analysis_services",
             "observation_plans",
+            "campaigns",
             "deployments",
             "feedback",
             "direct_messages",
@@ -271,6 +278,13 @@ def send_slack_notification(target):
             data = json.dumps(
                 {"url": integration_url, "text": f"{text} ({app_url}{target['url']})"}
             )
+        elif resource_type == "campaigns" and target.get("content"):
+            text = campaign_evaluation_notification_text(
+                target["content"], escape_slack
+            )
+            data = json.dumps(
+                {"url": integration_url, "text": f"{text} ({app_url}{target['url']})"}
+            )
         else:
             data = json.dumps(
                 {
@@ -323,6 +337,19 @@ def send_email_notification(target):
 
         elif resource_type == "observation_plans":
             subject = f"{cfg['app.title']} - New observation plans"
+
+        elif resource_type == "campaigns":
+            content = target.get("content") or {}
+            outcome_label = (content.get("outcome") or "update").upper()
+            event_label = content.get("event_label") or ""
+            subject = f"{cfg['app.title']} - Campaign trigger {outcome_label}" + (
+                f": {event_label}" if event_label else ""
+            )
+            if content:
+                text = campaign_evaluation_notification_text(
+                    content, html.escape, bold=""
+                )
+                body = f"<p>{text}</p>"
 
         elif resource_type == "analysis_services":
             subject = f"{cfg['app.title']} - New completed analysis service"
@@ -417,6 +444,8 @@ def plain_text(target):
         return group_admission_request_notification_text(
             content, str, bold="", sep=":\n"
         )
+    if content and resource_type == "campaigns":
+        return campaign_evaluation_notification_text(content, str, bold="")
     return target["text"].replace("*", "")
 
 
@@ -625,6 +654,7 @@ queue = []
 
 
 def service(queue):
+    session_context_id.set(uuid.uuid4().hex)
     while True:
         if len(queue) == 0:
             time.sleep(1)
@@ -648,6 +678,7 @@ def service(queue):
                     f"Error processing notification ID {notification.get('id')} "
                     f"in {send.__name__}: {str(e)}"
                 )
+        DBSession.remove()
 
 
 def api(queue):
@@ -706,6 +737,7 @@ def api(queue):
             # its linked pull requests are deployed: tell the author, not the admins
             is_feedback_deployed = is_feedback and bool(data.get("deployed"))
             is_discussion_message = target_class_name == "DiscussionMessage"
+            is_campaign_evaluation = target_class_name == "CampaignEvaluation"
 
             with DBSession() as session:
                 try:
@@ -988,6 +1020,50 @@ def api(queue):
 
                                 if group_admin is not None:
                                     users.append(group_admin)
+                    elif is_campaign_evaluation:
+                        target_class = CampaignEvaluation
+                        evaluation = session.scalar(
+                            sa.select(CampaignEvaluation)
+                            .where(CampaignEvaluation.id == target_id)
+                            .options(
+                                sa.orm.selectinload(
+                                    CampaignEvaluation.plan
+                                ).selectinload(CampaignPlan.group),
+                                sa.orm.selectinload(CampaignEvaluation.event),
+                            )
+                        )
+                        if (
+                            evaluation is None
+                            or evaluation.plan is None
+                            or evaluation.event is None
+                        ):
+                            return
+                        if evaluation.outcome == "pass":
+                            matching_modes = ("pass", "both")
+                        elif evaluation.outcome == "notify":
+                            matching_modes = ("notify", "pass", "both")
+                        else:
+                            matching_modes = ("fail", "both")
+                        subscriber_ids = sa.select(
+                            CampaignPlanSubscription.user_id
+                        ).where(
+                            CampaignPlanSubscription.plan_id == evaluation.plan_id,
+                            CampaignPlanSubscription.notify_on.in_(matching_modes),
+                        )
+                        users = [
+                            user
+                            for user in session.scalars(
+                                sa.select(User).where(User.id.in_(subscriber_ids))
+                            )
+                            if evaluation.is_accessible_by(user)
+                        ]
+                        target_content = campaign_evaluation_notification_content(
+                            evaluation
+                        )
+                        target_data = {
+                            **evaluation.to_dict(),
+                            "url": f"/gcn_events/{evaluation.event.dateobs.isoformat()}",
+                        }
                     else:
                         if is_classification:
                             users = session.scalars(
@@ -1609,14 +1685,27 @@ def api(queue):
                                             content,
                                         )
                                     )
+                                elif is_campaign_evaluation:
+                                    if (pref or {}).get("campaigns", {}).get(
+                                        "active"
+                                    ) is False:
+                                        continue
+                                    queue.append(
+                                        user_notification_target(
+                                            session,
+                                            user,
+                                            campaign_evaluation_notification_text(
+                                                target_content, escape_markdown
+                                            ),
+                                            "campaigns",
+                                            target_data["url"],
+                                            target_content,
+                                        )
+                                    )
                                 else:
                                     favorite_sources = session.scalars(
                                         sa.select(Listing)
-                                        .where(
-                                            Listing.list_name.in_(
-                                                ["favorites", "watchlist"]
-                                            )
-                                        )
+                                        .where(Listing.list_name == "favorites")
                                         .where(Listing.obj_id == target_data["obj_id"])
                                         .where(Listing.user_id == user.id)
                                     ).all()

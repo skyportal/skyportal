@@ -23,6 +23,7 @@ from skyportal.handlers.api.gcn import (
 )
 from skyportal.models import GcnEvent, User
 from skyportal.utils.gcn import (
+    from_icecube_track_alert,
     from_igwn_gwalert,
     get_dateobs,
     get_json_dateobs,
@@ -222,12 +223,17 @@ def poll_events(*args, **kwargs):
                         # normalize to the canonical JSON-notice shape.
                         payload = from_igwn_gwalert(payload)
                         notice_type = payload["notice_type"]
+                    elif notice_type == "icecube.gold_bronze_track_alerts":
+                        payload = from_icecube_track_alert(payload)
+                        notice_type = payload["notice_type"]
                     else:
                         payload["notice_type"] = notice_type
                     tags = get_json_tags(payload)
 
-                    if payload.get("alert_tense") == "test":
-                        log(f"Rejecting gcn_event from {topic}: test alert")
+                    if payload.get("alert_tense") in ("test", "injection"):
+                        log(
+                            f"Rejecting gcn_event from {topic}: {payload['alert_tense']} alert"
+                        )
                         continue
 
                     if payload["notice_type"] == "icecube.lvk_nu_track_search":
@@ -297,7 +303,9 @@ def poll_events(*args, **kwargs):
                                 return
 
                         # skip a VOEvent retraction if the event does not exist
-                        if alert_type == "voevent" and notice_type == "LVC_RETRACTION":
+                        if alert_type == "voevent" and (
+                            notice_type == "LVC_RETRACTION" or is_retraction(root)
+                        ):
                             dateobs = get_dateobs(root)
                             trigger_id = get_trigger(root)
                             existing_event = None

@@ -1,5 +1,6 @@
 import copy
 import json
+import re
 import traceback
 import uuid
 from collections import defaultdict
@@ -19,6 +20,7 @@ from matplotlib.colors import LinearSegmentedColormap, rgb2hex
 from pydantic import Field
 from skyportal_py_models.photometry import (
     ObjPhotometryGetQuery,
+    PhotometryBulkDeleteQuery,
     PhotometryGetQuery,
     PhotometryPatchBody,
     PhotometryPatchQuery,
@@ -70,6 +72,7 @@ from ...utils.data_access import default_extra_share_group_ids
 from ...utils.extinction import calculate_extinction, deredden_flux
 from ...utils.naive_datetime import utcnow_naive
 from ...utils.parse import str_to_bool
+from ...utils.sync_enqueue import enqueue_sync_many
 from ...utils.sync_marker import (
     SyncMarkerRefused,
     assert_marker_scoped_to_link,
@@ -90,6 +93,10 @@ log = make_log("api/photometry")
 MAX_NUMBER_ROWS = 10000
 
 CACHED_WAVELENGTHS = bandpass_wavelengths.load()
+
+RADIO_BAND_PATTERN = re.compile(r"\d[MG]Hz$|^alma-", re.IGNORECASE)
+# Wavelength in angstroms at 1 GHz
+GHZ_ANGSTROM = 2.99792458e9
 
 # Above this many newly-inserted points for one object, recompute its PhotStat
 # from the table (full_update) instead of incrementally adding each point — past
@@ -187,6 +194,10 @@ def get_effective_wavelength(bandpass_name, radius=None):
     """
     if radius is None and bandpass_name in CACHED_WAVELENGTHS:
         return CACHED_WAVELENGTHS[bandpass_name]
+
+    frequency = re.fullmatch(r"radio-([\d.]+)GHz", bandpass_name)
+    if frequency:
+        return GHZ_ANGSTROM / float(frequency[1])
 
     try:
         args = {}
@@ -709,6 +720,15 @@ def _blank(value):
         return False
 
 
+def refuse_future_mjds(mjds):
+    limit = Time.now().mjd + 1
+    future = [float(mjd) for mjd in mjds if mjd > limit]
+    if future:
+        raise ValidationError(
+            f"Photometry cannot be dated in the future, got MJD: {future[:10]}."
+        )
+
+
 async def standardize_photometry_data(data, session, *, refs=None):
     if not isinstance(data, dict):
         raise ValidationError(
@@ -741,7 +761,11 @@ async def standardize_photometry_data(data, session, *, refs=None):
                                 data["altdata"][key] * max_num_elements
                             )
                         else:
-                            raise ValueError(f"{key} in altdata incorrect length")
+                            raise ValidationError(
+                                f"altdata {key} must have one value per photometry "
+                                f"point ({max_num_elements}), got "
+                                f"{len(data['altdata'][key])}."
+                            )
                 elif max_num_elements > 1:
                     data["altdata"][key] = [data["altdata"][key]] * max_num_elements
 
@@ -799,13 +823,24 @@ async def standardize_photometry_data(data, session, *, refs=None):
         )
 
     if altdata is not None and len(altdata) > 0:
-        for index, e in enumerate(altdata):
-            altdata[index] = (
-                {k: v for k, v in e.items() if not _blank(v)}
-                if not all(_blank(v) for v in e.values())
-                else None
+        if not isinstance(altdata, list | tuple):
+            raise ValidationError("altdata must be a dict or a list of dicts/nulls.")
+        if len(altdata) != len(df):
+            raise ValidationError(
+                f"altdata length ({len(altdata)}) does not match number of "
+                f"photometry points ({len(df)})."
             )
-        df["altdata"] = altdata
+        cleaned_altdata = []
+        for e in altdata:
+            if e is None:
+                cleaned_altdata.append(None)
+            elif isinstance(e, dict):
+                cleaned_altdata.append(
+                    {k: v for k, v in e.items() if not _blank(v)} or None
+                )
+            else:
+                raise ValidationError("Each entry in altdata must be a dict or null.")
+        df["altdata"] = cleaned_altdata
 
     # `to_numeric` coerces numbers written as strings to numeric types
     #  (int, float)
@@ -817,6 +852,50 @@ async def standardize_photometry_data(data, session, *, refs=None):
     # (https://stackoverflow.com/questions/34844711/convert-entire-pandas
     # -dataframe-to-integers-in-pandas-0-17-0/34844867
     df = df.apply(to_numeric)
+
+    for field in ["frequency_ghz", "bandwidth_ghz"]:
+        given = df[field].notna()
+        df[field] = pd.to_numeric(df[field], errors="coerce")
+        if not df[field][given].between(0, 1000, inclusive="neither").all():
+            raise ValidationError(f"{field} must be between 0 and 1000 GHz.")
+    has_frequency = df["frequency_ghz"].notna()
+    if (df["bandwidth_ghz"].notna() & ~has_frequency).any():
+        raise ValidationError("bandwidth_ghz requires frequency_ghz.")
+
+    if has_frequency.any():
+        refs = refs or await resolve_photometry_refs(
+            df["instrument_id"].unique(), df["obj_id"].unique(), session
+        )
+        df["filter"] = df["filter"].astype(object)
+        df["altdata"] = df["altdata"].astype(object)
+        for index, row in df[has_frequency].iterrows():
+            instrument = refs[0].get(row["instrument_id"])
+            if instrument is None:
+                raise ValidationError(f"Invalid instrument ID: {row['instrument_id']}")
+            frequency = row["frequency_ghz"]
+            offsets = {
+                band: abs(
+                    np.log(frequency * BANDPASSES_WAVELENGTHS[band] / GHZ_ANGSTROM)
+                )
+                for band in instrument.filters or []
+                if RADIO_BAND_PATTERN.search(band) and band in BANDPASSES_WAVELENGTHS
+            }
+            if not offsets:
+                raise ValidationError(
+                    f"Instrument {instrument.name} has no radio band for "
+                    f"{frequency} GHz."
+                )
+            if pd.isna(row["filter"]):
+                df.at[index, "filter"] = min(offsets, key=offsets.get)
+            elif row["filter"] not in offsets:
+                raise ValidationError(
+                    f"frequency_ghz cannot be used with filter {row['filter']} "
+                    f"of {instrument.name}."
+                )
+            df.at[index, "altdata"] = {
+                **(row["altdata"] if isinstance(row["altdata"], dict) else {}),
+                **row[["frequency_ghz", "bandwidth_ghz"]].dropna().to_dict(),
+            }
 
     # set origin to 'None' where it is None.
     if "origin" in df.columns:
@@ -981,7 +1060,10 @@ async def standardize_photometry_data(data, session, *, refs=None):
         raise ValidationError(f"Error standardizing photometry data: {e}.")
 
     df["standardized_flux"] = standardized.flux
-    df["standardized_fluxerr"] = standardized.fluxerr
+    # The unique index has no frequency: keep equal limits of the same band apart
+    df["standardized_fluxerr"] = standardized.fluxerr * (
+        1 + 1e-12 * df["frequency_ghz"].fillna(0).to_numpy()
+    )
 
     # convert the reference flux to microjanskies, AB
     if ref_phot_table:
@@ -1176,7 +1258,7 @@ async def find_duplicate_photometry(session, df, ignore_flux=False):
 RESENT_FLUX_TOLERANCE = 0.01
 
 
-def _resent_distance(posted, p):
+def _resent_distance(posted, p, tolerance):
     if pd.isna(p.flux) and not pd.isna(posted["flux"]):
         return np.inf
     if pd.isna(posted["flux"]) != pd.isna(p.flux):
@@ -1185,12 +1267,12 @@ def _resent_distance(posted, p):
     distance = abs(posted["fluxerr"] - p.fluxerr)
     if not pd.isna(p.flux):
         distance = max(distance, abs(posted["flux"] - p.flux))
-    if distance > RESENT_FLUX_TOLERANCE * scale:
+    if distance > tolerance * scale:
         return None
     return distance
 
 
-async def update_flux_of_resent_points(session, df):
+async def update_flux_of_resent_points(session, df, tolerance=RESENT_FLUX_TOLERANCE):
     """Overwrite the flux and error of the closest stored copy of each point the
     posted rows send again. Returns the ids of the objects whose photometry changed.
     """
@@ -1214,7 +1296,7 @@ async def update_flux_of_resent_points(session, df):
             (distance, p)
             for p in stored
             if p.id not in taken
-            and (distance := _resent_distance(posted, p)) is not None
+            and (distance := _resent_distance(posted, p, tolerance)) is not None
         ]
         if not close:
             continue
@@ -1372,6 +1454,7 @@ async def insert_new_photometry_data(
     refresh=False,
     duplicates=None,
     sync_marker=None,
+    sync=False,
 ):
     # validate=True ⇒ ON CONFLICT DO NOTHING + raise if any row conflicted
     # (preserves the user-visible "duplicates already exist" error path).
@@ -1476,13 +1559,14 @@ async def insert_new_photometry_data(
         for packet in params
         for gid in group_ids
     ]
-    if group_photometry_params:
-        # A single multi-row INSERT rather than executemany: pg_insert with
-        # ON CONFLICT disables SQLAlchemy's insertmanyvalues batching, so
-        # executemany would emit one INSERT per row (an N+1).
+    # Multi-row INSERTs rather than executemany: pg_insert with
+    # ON CONFLICT disables SQLAlchemy's insertmanyvalues batching, so
+    # executemany would emit one INSERT per row (an N+1). PostgreSQL takes
+    # at most 65535 parameters per statement.
+    for start in range(0, len(group_photometry_params), 10000):
         await session.execute(
             pg_insert(GroupPhotometry)
-            .values(group_photometry_params)
+            .values(group_photometry_params[start : start + 10000])
             .on_conflict_do_nothing(index_elements=["group_id", "photometr_id"])
         )
 
@@ -1496,10 +1580,10 @@ async def insert_new_photometry_data(
         for packet in params
         for sid in stream_ids
     ]
-    if stream_photometry_params:
+    for start in range(0, len(stream_photometry_params), 10000):
         await session.execute(
             pg_insert(StreamPhotometry)
-            .values(stream_photometry_params)
+            .values(stream_photometry_params[start : start + 10000])
             .on_conflict_do_nothing(index_elements=["stream_id", "photometr_id"])
         )
 
@@ -1598,12 +1682,18 @@ async def insert_new_photometry_data(
         for p in all_phot:
             session.expunge(p)
     # Same transaction as the point; ON CONFLICT makes retries idempotent.
-    if sync_marker is not None and ids:
+    # Only mark rows freshly inserted by this call so a sync delivery that
+    # collides with an existing local point shares it without hijacking it.
+    if sync_marker is not None and ids and params[0].get("_inserted"):
         await session.execute(
             pg_insert(PhotometrySyncCopy.__table__)
             .values(photometry_id=ids[0], sync_marker=sync_marker)
             .on_conflict_do_nothing(index_elements=["photometry_id"])
         )
+    if sync and sync_marker is None and not stream_ids:
+        inserted_ids = [packet["id"] for packet in params if packet.get("_inserted")]
+        if inserted_ids:
+            await enqueue_sync_many(session, "photometry", inserted_ids, group_ids)
     await session.commit()
 
     if refresh:
@@ -1726,6 +1816,7 @@ async def add_external_photometry(
     refresh=False,
     apply_default_share=True,
     update_flux=False,
+    flux_tolerance=RESENT_FLUX_TOLERANCE,
 ):
     """Post external photometry to the database (e.g. from a facility API
     or the TNS retrieval worker).
@@ -1748,10 +1839,13 @@ async def add_external_photometry(
     update_flux : bool
         With ``duplicates="update"``, a posted point whose object, instrument,
         origin, mjd and filter match a stored point, with a flux and error within
-        ``RESENT_FLUX_TOLERANCE`` of its error, overwrites them instead of being
+        ``flux_tolerance`` of its error, overwrites them instead of being
         inserted beside it, and a stored upper limit at that epoch takes the
         posted measurement. For brokers that recompute the flux of points they
         already sent.
+    flux_tolerance : float
+        Largest difference, in units of the error, at which ``update_flux`` takes a
+        posted point for a stored one.
     """
     if duplicates not in ["error", "ignore", "update"]:
         raise ValueError(
@@ -1777,7 +1871,9 @@ async def add_external_photometry(
     try:
         if duplicates in ["ignore", "update"]:
             if update_flux and duplicates == "update":
-                changed = await update_flux_of_resent_points(session, df)
+                changed = await update_flux_of_resent_points(
+                    session, df, tolerance=flux_tolerance
+                )
                 await full_update_phot_stats(session, changed)
             duplicated_photometry = await find_duplicate_photometry(session, df)
             duplicated_photometry_pdidx = {g[0] for g in duplicated_photometry}
@@ -1910,7 +2006,13 @@ async def add_external_photometry(
 
 
 async def commit_external_photometry(
-    data, user_id, duplicates="update", refresh=False, *, update_flux=False
+    data,
+    user_id,
+    duplicates="update",
+    refresh=False,
+    *,
+    update_flux=False,
+    flux_tolerance=RESENT_FLUX_TOLERANCE,
 ):
     """Sync-to-async bridge for ``add_external_photometry``.
 
@@ -1932,6 +2034,8 @@ async def commit_external_photometry(
         Forwarded to ``add_external_photometry``.
     refresh, update_flux : bool
         Forwarded to ``add_external_photometry``.
+    flux_tolerance : float
+        Forwarded to ``add_external_photometry``.
 
     Returns
     -------
@@ -1949,6 +2053,7 @@ async def commit_external_photometry(
             duplicates=duplicates,
             refresh=refresh,
             update_flux=update_flux,
+            flux_tolerance=flux_tolerance,
         )
         return ids
 
@@ -1972,6 +2077,7 @@ class PhotometryHandler(BaseHandler):
         marker = body.sync_marker
 
         async with self.AsyncSession() as session:
+            bot_link = None
             if marker is not None:
                 bot_link = await resolve_sync_bot_link(session, self.current_user)
                 try:
@@ -1981,23 +2087,32 @@ class PhotometryHandler(BaseHandler):
                     assert_marker_scoped_to_link(marker, bot_link)
                 except SyncMarkerRefused as exc:
                     return self.error(str(exc))
-
-            try:
-                group_ids = await get_group_ids(
-                    body.model_dump(exclude_unset=True),
-                    self.associated_user_object,
-                    session,
-                )
-            except ValidationError as e:
-                return self.error(e.args[0])
-            try:
-                stream_ids = await get_stream_ids(
-                    body.model_dump(exclude_unset=True),
-                    self.associated_user_object,
-                    session,
-                )
-            except ValidationError as e:
-                return self.error(e.args[0])
+                if body.group_ids != [bot_link.group_id]:
+                    return self.error(
+                        f"sync_marker requires group_ids=[{bot_link.group_id}] "
+                        "(the bot's link group)."
+                    )
+                if body.stream_ids:
+                    return self.error("sync_marker cannot be combined with stream_ids.")
+                group_ids = [bot_link.group_id]
+                stream_ids = []
+            else:
+                try:
+                    group_ids = await get_group_ids(
+                        body.model_dump(exclude_unset=True),
+                        self.associated_user_object,
+                        session,
+                    )
+                except ValidationError as e:
+                    return self.error(e.args[0])
+                try:
+                    stream_ids = await get_stream_ids(
+                        body.model_dump(exclude_unset=True),
+                        self.associated_user_object,
+                        session,
+                    )
+                except ValidationError as e:
+                    return self.error(e.args[0])
 
             try:
                 body_dict = body.model_dump(exclude_unset=True)
@@ -2007,6 +2122,7 @@ class PhotometryHandler(BaseHandler):
                 df, instrument_cache = await standardize_photometry_data(
                     body_dict, session
                 )
+                refuse_future_mjds(df["mjd"])
             except (ValidationError, RuntimeError) as e:
                 return self.error(e.args[0])
 
@@ -2022,14 +2138,45 @@ class PhotometryHandler(BaseHandler):
                 )
 
             if marker is not None:
-                # Lookup by marker: if the side table already has a row, the
-                # linked Photometry is the copy to update in place.
+                # Lookup by marker: if the side table already has a row, attach
+                # this link's group and return the existing copy id.
                 existing_copy = await session.scalar(
                     sa.select(PhotometrySyncCopy).where(
                         PhotometrySyncCopy.sync_marker == marker
                     )
                 )
                 if existing_copy is not None:
+                    existing_phot = await session.get(
+                        Photometry, existing_copy.photometry_id
+                    )
+                    posted_obj_id = df["obj_id"].iloc[0]
+                    if (
+                        existing_phot is not None
+                        and existing_phot.obj_id != posted_obj_id
+                    ):
+                        return self.error(
+                            f"sync_marker matches a photometry point of "
+                            f"{existing_phot.obj_id}, not {posted_obj_id}."
+                        )
+                    now = utcnow_naive()
+                    await session.execute(
+                        pg_insert(GroupPhotometry)
+                        .values(
+                            [
+                                {
+                                    "photometr_id": existing_copy.photometry_id,
+                                    "group_id": gid,
+                                    "created_at": now,
+                                    "modified": now,
+                                }
+                                for gid in group_ids
+                            ]
+                        )
+                        .on_conflict_do_nothing(
+                            index_elements=["group_id", "photometr_id"]
+                        )
+                    )
+                    await session.commit()
                     return self.success(
                         data={
                             "ids": [existing_copy.photometry_id],
@@ -2051,8 +2198,10 @@ class PhotometryHandler(BaseHandler):
                     stream_ids,
                     self.associated_user_object,
                     session,
+                    validate=(marker is None),
                     refresh=refresh,
                     sync_marker=marker,
+                    sync=(marker is None),
                 )
             except Exception as e:
                 await session.rollback()
@@ -2111,6 +2260,7 @@ class PhotometryHandler(BaseHandler):
                 df, instrument_cache = await standardize_photometry_data(
                     body.model_dump(exclude_unset=True), session
                 )
+                refuse_future_mjds(df["mjd"])
             except ValidationError as e:
                 return self.error(e.args[0])
 
@@ -2334,6 +2484,7 @@ class PhotometryHandler(BaseHandler):
                         session,
                         validate=False,
                         refresh=refresh,
+                        sync=True,
                     )
 
                     for (df_index, _), id in zip(new_photometry.iterrows(), ids):
@@ -2436,6 +2587,12 @@ class PhotometryHandler(BaseHandler):
         group_ids = data.pop("group_ids", None)
         stream_ids = data.pop("stream_ids", None)
         magsys = data.get("magsys", "ab")
+
+        if data.get("mjd") is not None:
+            try:
+                refuse_future_mjds([data["mjd"]])
+            except ValidationError as e:
+                return self.error(e.args[0])
 
         async with self.AsyncSession() as session:
             photometry = (
@@ -2999,7 +3156,7 @@ class ObjPhotometryHandler(BaseHandler):
 
 class BulkDeletePhotometryHandler(BaseHandler):
     @permissions(["Delete bulk photometry"])
-    async def delete(self, upload_id: str):
+    async def delete(self, upload_id: str, *, query: PhotometryBulkDeleteQuery = None):
         """
         ---
         summary: Delete bulk-uploaded photometry
@@ -3022,12 +3179,16 @@ class BulkDeletePhotometryHandler(BaseHandler):
               application/json:
                 schema: Error
         """
+        query = self.parse_query(PhotometryBulkDeleteQuery)
+        in_upload = [Photometry.upload_id == upload_id]
+        if query.obj_id is not None:
+            in_upload.append(Photometry.obj_id == query.obj_id)
 
         async with self.AsyncSession() as session:
             photometry_to_delete = (
                 await session.scalars(
                     Photometry.select(session.user_or_token, mode="delete").where(
-                        Photometry.upload_id == upload_id
+                        *in_upload
                     )
                 )
             ).all()
@@ -3046,7 +3207,7 @@ class BulkDeletePhotometryHandler(BaseHandler):
                             Photometry,
                             Photometry.id == PhotometrySyncCopy.photometry_id,
                         )
-                        .where(Photometry.upload_id == upload_id)
+                        .where(*in_upload)
                     )
                 ).all()
             )

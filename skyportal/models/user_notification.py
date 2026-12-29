@@ -9,6 +9,7 @@ from baselayer.app.models import AccessibleIfUserMatches, Base
 
 from ..utils.notifications import post_notification_in_background
 from .analysis import ObjAnalysis
+from .campaign import CampaignEvaluation
 from .classification import Classification
 from .comment import Comment
 from .discussion import DiscussionMessage
@@ -70,6 +71,7 @@ class UserNotification(Base):
 @event.listens_for(ObjAnalysis, "after_update")
 @event.listens_for(EventObservationPlan, "after_insert")
 @event.listens_for(FollowupRequest, "after_update")
+@event.listens_for(CampaignEvaluation, "after_insert")
 def add_user_notifications(mapper, connection, target):
     if (
         isinstance(target, (ObjAnalysis, FollowupRequest))

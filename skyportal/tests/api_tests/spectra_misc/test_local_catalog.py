@@ -7,7 +7,7 @@ from psycopg.errors import ForeignKeyViolation
 from skyportal.models import DBSession, Galaxy, GalaxyCatalog, SpatialCatalog
 from skyportal.tests import api, assert_api, retry_until
 from skyportal.tests.api_tests.test_mcp import call_tool
-from skyportal.utils.catalog_import import import_simbad
+from skyportal.utils.catalog_import import import_points, import_simbad
 from skyportal.utils.galaxy_catalog_import import import_galaxies
 
 SIMBAD = Path(__file__).resolve().parents[2] / "data" / "simbad"
@@ -116,6 +116,43 @@ def test_simbad_import_and_search(
         row["release"]
         for row in get("catalogs/crossmatch", view_only_token, **params)["matches"]
     } == {"fixture-v2"}
+
+
+def test_release_activation_analyzes_catalog_tables(public_group, tmp_path):
+    """Activating a release refreshes planner statistics before it goes live."""
+    points = tmp_path / "points.csv"
+    points.write_text("name,ra,dec\nAnalyzed point,10.0,20.0\n")
+    statements = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(" ".join(statement.split()))
+
+    with DBSession.session_factory() as session:
+        engine = session.get_bind()
+        sa.event.listen(engine, "before_cursor_execute", record)
+        try:
+            release = import_points(
+                session,
+                points,
+                "Analyze fixture",
+                "v1",
+                group_ids=[public_group.id],
+            )
+        finally:
+            sa.event.remove(engine, "before_cursor_execute", record)
+        catalog_id = release.catalog_id
+    with DBSession.session_factory.begin() as session:
+        session.execute(
+            sa.delete(SpatialCatalog).where(SpatialCatalog.id == catalog_id)
+        )
+
+    analyzed = statements.index("ANALYZE catalog_points, catalog_identifiers")
+    activated = next(
+        index
+        for index, statement in enumerate(statements)
+        if statement.startswith("UPDATE catalog_point_releases")
+    )
+    assert analyzed < activated
 
 
 def test_shared_catalogs_include_galaxies_and_legacy_footprints(

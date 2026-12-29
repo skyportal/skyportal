@@ -511,6 +511,46 @@ def test_post_multiple_photometry_vector_altdata(
     assert sorted(values) == ["value1", "value2", "value3"]
 
 
+def test_post_multiple_photometry_vector_altdata_with_nulls(
+    upload_data_token, public_source, public_group, ztf_camera
+):
+    status, data = api(
+        "POST",
+        "photometry",
+        data={
+            "obj_id": str(public_source.id),
+            "instrument_id": ztf_camera.id,
+            "mjd": [59418, 59419, 59420],
+            "mag": [19.2, 19.3, 19.4],
+            "magerr": [0.05, 0.06, 0.07],
+            "limiting_mag": [20.0, 20.1, 20.2],
+            "magsys": ["ab", "ab", "ab"],
+            "filter": ["ztfr", "ztfg", "ztfr"],
+            "ra": [42.01, 42.01, 42.02],
+            "dec": [42.02, 42.01, 42.03],
+            "group_ids": [public_group.id],
+            "altdata": [{"key1": "value1", "empty": ""}, None, {"only_blank": None}],
+        },
+        token=upload_data_token,
+    )
+    assert_api(status, data)
+    ids = data["data"]["ids"]
+    assert len(ids) == 3
+
+    stored = {}
+    for phot_id in ids:
+        status, data = api(
+            "GET", f"photometry/{phot_id}?format=flux", token=upload_data_token
+        )
+        assert_api(status, data)
+        stored[data["data"]["mjd"]] = data["data"]["altdata"]
+    assert stored == {
+        59418.0: {"key1": "value1"},
+        59419.0: None,
+        59420.0: None,
+    }
+
+
 def test_post_multiple_photometry_scalar_altdata(
     upload_data_token, public_source, public_group, ztf_camera
 ):
@@ -3564,7 +3604,7 @@ def test_token_user_big_post(
         "photometry",
         data={
             "obj_id": str(public_source.id),
-            "mjd": [58000 + i for i in range(30000)],
+            "mjd": [30000 + i for i in range(30000)],
             "instrument_id": ztf_camera.id,
             "mag": np.random.uniform(low=18, high=22, size=30000).tolist(),
             "magerr": np.random.uniform(low=0.1, high=0.3, size=30000).tolist(),

@@ -75,13 +75,6 @@ const useStyles = makeStyles()((theme) => ({
     color: theme.palette.text.secondary,
     textAlign: "right",
   },
-  historyUser: {
-    color: theme.palette.primary.main,
-    textDecoration: "none",
-    "&:hover": {
-      textDecoration: "underline",
-    },
-  },
 }));
 
 interface RedshiftHistoryItem {
@@ -299,10 +292,7 @@ const SourceRedshift = ({ source, readOnly = false }: SourceRedshiftProps) => {
                   </div>
                 </div>
                 <div className={classes.historyMeta}>
-                  <Link
-                    to={`/user/${entry.set_by_user_id}`}
-                    className={classes.historyUser}
-                  >
+                  <Link to={`/user/${entry.set_by_user_id}`}>
                     {allUsers.find((u: any) => u.id === entry.set_by_user_id)
                       ?.username ?? entry.set_by_user_id}
                   </Link>

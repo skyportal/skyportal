@@ -1,3 +1,8 @@
+from .campaign_page import (
+    PublicCampaignPageHandler,
+    PublicCampaignProductDownloadHandler,
+    PublicGcnEventPageHandler,
+)
 from .finder import CachedSourceFinderHandler
 from .release import ReleaseHandler
 from .report import ReportHandler

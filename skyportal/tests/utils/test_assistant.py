@@ -7,6 +7,7 @@ from skyportal.utils.assistant import (
     condense,
     describe_context,
     describe_user,
+    describe_user_permissions,
     is_enabled,
     system_prompt,
 )
@@ -395,3 +396,36 @@ def test_the_prompt_sends_tns_questions_to_the_tns_tools():
     prompt = system_prompt()
     assert "get_tns_submissions" in prompt
     assert "get_tns_classification_reports" in prompt
+
+
+def test_prompt_describes_user_roles_and_acls():
+    assert describe_user_permissions(None) is None
+    assert describe_user_permissions({"username": "ann"}) is None
+
+    full_user = {
+        "username": "ann",
+        "first_name": "Ann",
+        "roles": ["Full user"],
+        "permissions": ["Upload data", "Comment"],
+    }
+    prompt = system_prompt(user=full_user)
+    assert "Their roles are Full user." in prompt
+    assert "Their effective ACLs are: Comment, Upload data." in prompt
+    assert "get_permissions" in prompt
+    assert "/user_management" in prompt
+
+    assert (
+        describe_user_permissions({"roles": ["View only"], "permissions": []})
+        == "Their roles are View only. They have no ACLs."
+    )
+    assert (
+        describe_user_permissions({"roles": [], "permissions": ["Comment"]})
+        == "They have no roles. Their effective ACLs are: Comment."
+    )
+    assert (
+        describe_user_permissions(
+            {"roles": ["Super admin"], "permissions": ["System admin", "Comment"]}
+        )
+        == "Their roles are Super admin; they have the System admin ACL "
+        "(which satisfies all ACL checks)."
+    )

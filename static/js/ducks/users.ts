@@ -42,7 +42,10 @@ export type ActivityKind =
   | "classifications"
   | "annotations"
   | "spectra"
-  | "followup_requests";
+  | "followup_requests"
+  | "gcn_events"
+  | "gcn_extractions"
+  | "tns_astronotes";
 
 export interface ActivityThumbnail {
   type: string;
@@ -55,17 +58,126 @@ export interface ActivitySavedGroup {
   name: string;
 }
 
+export interface ActivityAuthor {
+  id: number;
+  username: string;
+  first_name: string | null;
+  last_name: string | null;
+  gravatar_url: string;
+  is_bot: boolean;
+}
+
+export interface ActivityGcnNote {
+  id: number;
+  origin: string;
+  circular_id: number | null;
+  created_at: string;
+  detail: string;
+}
+
+export interface ActivityGcn {
+  dateobs: string;
+  aliases: string[];
+  tags: string[];
+  summary: string | null;
+  extractions?: ActivityGcnNote[];
+  circular_id?: number | null;
+  origin?: string | null;
+  subject?: string | null;
+  submitter?: string | null;
+  body?: string | null;
+  highlight?: ActivityHighlight;
+}
+
+export interface ActivityAstroNoteMatchedObj {
+  obj_id: string;
+  tns_name: string | null;
+}
+
+export interface ActivityAstroNote {
+  astronote_id: string;
+  url: string;
+  title: string;
+  note_type: string | null;
+  authors: string | null;
+  abstract: string | null;
+  keywords: string[];
+  related_tns_names: string[];
+  released_at: string;
+  matched_objs: ActivityAstroNoteMatchedObj[];
+  highlight?: ActivityHighlight;
+}
+
 export interface ActivityItem {
   kind: ActivityKind;
   created_at: string;
   obj_id: string | null;
   detail: string | null;
   groups?: ActivitySavedGroup[];
+  author?: ActivityAuthor | null;
+  reason?: string | null;
+  gcn?: ActivityGcn | null;
+  astronote?: ActivityAstroNote | null;
+}
+
+export type SourceReactionKind = "telescope" | "eyes" | "rocket" | "bogus";
+
+export interface SourceReactionEntry {
+  count: number;
+  reacted_by_me: boolean;
+}
+
+export interface ActivityHighlight {
+  count: number;
+  highlighted_by_me: boolean;
+  users?: ActivityAuthor[];
+}
+
+export interface ActivitySpectrum {
+  points: [number, number][];
+  instrument: string | null;
+}
+
+export interface ActivityClassification {
+  name: string;
+  probability: number | null;
+}
+
+export interface ActivityMlDisagreementScore {
+  classification: string;
+  probability: number;
+}
+
+export interface ActivityMlDisagreement {
+  classes: string[];
+  scores: ActivityMlDisagreementScore[];
+  needs_human: boolean;
+  tier: "wild_1" | "wild_2";
+}
+
+export type PredictionPresetKey =
+  "extragalactic" | "nuclear" | "fast" | "variable";
+
+export interface ActivityPrediction {
+  total: number;
+  my_prediction: string | null;
+  closed: boolean;
+  actual_classification: string | null;
+  my_won: boolean | null;
+  counts: Record<string, number> | null;
+  default_preset: PredictionPresetKey;
 }
 
 export interface ActivityObj {
   thumbnails: ActivityThumbnail[];
   photometry: [number, number, string][];
+  highlight?: ActivityHighlight;
+  reactions?: Partial<Record<SourceReactionKind, SourceReactionEntry>>;
+  prediction?: ActivityPrediction | null;
+  redshift?: number | null;
+  classification?: ActivityClassification | null;
+  spectrum?: ActivitySpectrum | null;
+  ml_disagreement?: ActivityMlDisagreement | null;
 }
 
 /** A user's contributions, limited to what the requester may see. */

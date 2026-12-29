@@ -28,7 +28,7 @@ import StyledDataGrid, {
 } from "../StyledDataGrid";
 import NewDefaultFollowupRequest from "./NewDefaultFollowupRequest";
 import JsonCell from "../JsonCell";
-import { PLAIN_LINKS_SX, purposeColumn } from "./columns";
+import { purposeColumn } from "./columns";
 
 const DefaultFollowupRequestToolbar = ({ onAdd }: { onAdd?: () => void }) => (
   <DataGridToolbar
@@ -220,7 +220,6 @@ const DefaultFollowupRequestList = ({
           row.active ? "" : INACTIVE_ROW_CLASS
         }
         sx={{
-          ...PLAIN_LINKS_SX,
           [`& .${INACTIVE_ROW_CLASS} .MuiDataGrid-cell:not([data-field="active"])`]:
             { opacity: 0.5 },
         }}

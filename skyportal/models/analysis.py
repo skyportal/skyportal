@@ -11,7 +11,7 @@ import json
 import os
 import re
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import joblib
@@ -723,25 +723,67 @@ def _default_analysis_under_limit():
 
 
 def _detection_since_analysis():
-    from .photometry import Photometry
+    from .photometry import REDUCED_IMAGE_ORIGIN, Photometry
 
     return sa.exists().where(
         Photometry.obj_id == ObjAnalysis.obj_id,
         Photometry.created_at > ObjAnalysis.created_at,
         Photometry.snr > cfg["misc.photometry_detection_threshold_nsigma"],
         func.coalesce(Photometry.origin, "").not_in(
-            ["fp", "forced phot", "forced photometry", "forcedphot", "alert_fp"]
+            [
+                "fp",
+                "forced phot",
+                "forced photometry",
+                "forcedphot",
+                "alert_fp",
+                REDUCED_IMAGE_ORIGIN,
+            ]
         ),
     )
 
 
-def _default_analysis_rerun_blocked(analysis_service_id, obj_id):
+OUTAGE_MESSAGES = (
+    "OSG batch submit failed",
+    "Job credentials are not available",
+)
+
+
+def _default_analysis_rerun_blocked(analysis_service_id, obj_id, parameters=None):
+    message = func.coalesce(ObjAnalysis.status_message, "")
+    fit = {
+        key: value
+        for key, value in (parameters or {}).items()
+        if not key.startswith("request_")
+        and key
+        not in (
+            "min_detections",
+            "min_detections_per_filter",
+            "require_redshift",
+            "singularity_image",
+        )
+    }
+    same_fit = (
+        sa.cast(ObjAnalysis.analysis_parameters, psql.JSONB).contains(fit)
+        if fit
+        else sa.true()
+    )
+    # Ignored after a day only, so an ongoing outage is not retried every sweep.
+    counted = sa.and_(
+        same_fit,
+        or_(
+            ObjAnalysis.status != "failure",
+            ObjAnalysis.created_at > utcnow_naive() - timedelta(days=1),
+            sa.and_(*(~message.ilike(f"%{text}%") for text in OUTAGE_MESSAGES)),
+        ),
+    )
+
     def attempt(column, n):
         return (
             sa.select(column)
             .where(
                 ObjAnalysis.obj_id == obj_id,
                 ObjAnalysis.analysis_service_id == analysis_service_id,
+                counted,
             )
             .order_by(ObjAnalysis.created_at.desc())
             .offset(n)
@@ -756,14 +798,13 @@ def _default_analysis_rerun_blocked(analysis_service_id, obj_id):
             status.is_not_distinct_from("completed"),
         )
 
-    insufficient = func.coalesce(ObjAnalysis.status_message, "").ilike(
-        "%insufficient_data%"
-    )
+    insufficient = message.ilike("%insufficient_data%")
     detection_since = _detection_since_analysis()
     return or_(
         sa.exists().where(
             ObjAnalysis.obj_id == obj_id,
             ObjAnalysis.analysis_service_id == analysis_service_id,
+            counted,
             or_(
                 ObjAnalysis.status.in_(["queued", "pending"]),
                 sa.and_(

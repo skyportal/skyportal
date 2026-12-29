@@ -119,6 +119,7 @@ const DialogContentDiv = ({
       <div className={classes.textContent}>
         <ShowClassification
           classifications={source.classifications}
+          objId={source.id}
           taxonomyList={taxonomyList}
         />
         <div className={classes.textContentItem}>

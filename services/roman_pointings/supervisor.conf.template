@@ -1,0 +1,7 @@
+{% if roman_pointings.enabled %}
+[program:roman_pointings]
+command=/usr/bin/env python services/roman_pointings/roman_pointings.py %(ENV_FLAGS)s
+environment=PYTHONPATH=".",PYTHONUNBUFFERED="1"
+stdout_logfile=log/roman_pointings.log
+redirect_stderr=true
+{% endif %}

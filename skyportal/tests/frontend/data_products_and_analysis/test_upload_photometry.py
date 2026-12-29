@@ -27,7 +27,7 @@ def test_upload_photometry_csv(
     page.locator(f'//li[@data-value="{public_group.id}"]').first.click()
     page.keyboard.press("Escape")
 
-    page.locator('//*[text()="Preview in Tabular Form"]').first.click()
+    page.locator('//*[text()="Preview"]').first.click()
     expect(page.locator('//div[text()="58001"]').first).to_be_visible()
     page.locator('//*[text()="Upload Photometry"]').first.click()
     expect(
@@ -63,7 +63,7 @@ def test_upload_photometry_csv_multiple_groups(
     page.locator(f'//li[@data-value="{public_group2.id}"]').first.click()
     page.keyboard.press("Escape")
 
-    page.locator('//*[text()="Preview in Tabular Form"]').first.click()
+    page.locator('//*[text()="Preview"]').first.click()
     expect(page.locator('//div[text()="58001"]').first).to_be_visible()
     page.locator('//*[text()="Upload Photometry"]').first.click()
     expect(
@@ -94,7 +94,7 @@ def test_upload_photometry_csv_with_altdata(
     page.locator(f'//li[@data-value="{public_group.id}"]').first.click()
     page.keyboard.press("Escape")
 
-    page.locator('//*[text()="Preview in Tabular Form"]').first.click()
+    page.locator('//*[text()="Preview"]').first.click()
     expect(page.locator('//div[text()="58001"]').first).to_be_visible()
     page.locator('//*[text()="Upload Photometry"]').first.click()
     expect(
@@ -113,7 +113,7 @@ def test_upload_photometry_csv_form_validation(
     csv_text_input.fill(
         "mjd,flux,fluxerr,zp,magsys,OTHER\n58001,55,1,25,ab,sdssg\n58002,53,1,25,ab,sdssg"
     )
-    page.locator('//*[text()="Preview in Tabular Form"]').first.click()
+    page.locator('//*[text()="Preview"]').first.click()
     expect(
         page.locator(
             '//div[contains(.,"Invalid input: Missing required column: filter")]'
@@ -148,7 +148,7 @@ def test_upload_photometry_csv_form_validation(
     page.locator(f'//li[@data-value="{public_group.id}"]').first.click()
     page.keyboard.press("Escape")
 
-    page.locator('//*[text()="Preview in Tabular Form"]').first.click()
+    page.locator('//*[text()="Preview"]').first.click()
     expect(page.locator('//div[text()="58001"]').first).to_be_visible()
 
 
@@ -157,7 +157,7 @@ def test_upload_photometry_form(page, sedm, super_admin_user, public_source):
     page.goto(f"/become_user/{super_admin_user.id}")
     page.goto(f"/upload_photometry/{public_source.id}")
 
-    page.locator('//*[contains(text(), "Using Form (one)")]').first.click()
+    page.locator('//*[text()="Single point"]').first.click()
 
     # instrument select
     page.locator(

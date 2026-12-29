@@ -1652,6 +1652,73 @@ def test_candidates_hidden_photometry_not_leaked(
     assert photometry_id not in (x["id"] for x in data["data"]["photometry"])
 
 
+def test_candidate_list_include_photometry_multiple_objects(
+    upload_data_token,
+    view_only_token,
+    public_filter,
+    public_group,
+    ztf_camera,
+):
+    """Each candidate on a page carries only its own photometry."""
+    start = str(utcnow_naive())
+    obj_with_phot_1 = str(uuid.uuid4())
+    obj_with_phot_2 = str(uuid.uuid4())
+    obj_without_phot = str(uuid.uuid4())
+
+    for obj_id in (obj_with_phot_1, obj_with_phot_2, obj_without_phot):
+        status, data = api(
+            "POST",
+            "candidates",
+            data={
+                "id": obj_id,
+                "ra": 234.22,
+                "dec": -22.33,
+                "filter_ids": [public_filter.id],
+                "passed_at": str(utcnow_naive()),
+            },
+            token=upload_data_token,
+        )
+        assert status == 200, data
+
+    expected_phot_ids = {obj_without_phot: set()}
+    for obj_id, mjd in ((obj_with_phot_1, 59001.0), (obj_with_phot_2, 59002.0)):
+        status, data = api(
+            "POST",
+            "photometry",
+            data={
+                "obj_id": obj_id,
+                "mjd": mjd,
+                "instrument_id": ztf_camera.id,
+                "flux": 12.24,
+                "fluxerr": 0.031,
+                "zp": 25.0,
+                "magsys": "ab",
+                "filter": "ztfg",
+                "group_ids": [public_group.id],
+            },
+            token=upload_data_token,
+        )
+        assert status == 200, data
+        expected_phot_ids[obj_id] = set(data["data"]["ids"])
+
+    status, data = api(
+        "GET",
+        "candidates",
+        params={
+            "filterIDs": f"{public_filter.id}",
+            "startDate": start,
+            "numPerPage": 100,
+            "includePhotometry": "true",
+        },
+        token=view_only_token,
+    )
+    assert status == 200, data
+    candidates = {c["id"]: c for c in data["data"]["candidates"]}
+    for obj_id, phot_ids in expected_phot_ids.items():
+        assert obj_id in candidates
+        assert {p["id"] for p in candidates[obj_id]["photometry"]} == phot_ids
+
+
 def test_candidate_list_pagination(
     view_only_token,
     upload_data_token,
@@ -2035,6 +2102,128 @@ def test_candidate_savers_skip_share_requests(
     assert len(data["data"]) == 1
     assert data["data"][0]["author"]["id"] == user.id
     assert data["data"][0]["saves"] == 1
+
+
+def test_top_classifiers_leaderboard(
+    user,
+    user_two_groups,
+    public_group,
+    upload_data_token,
+    classification_token,
+    classification_token_two_groups,
+    super_admin_token,
+    view_only_token,
+):
+    status, before_data = api(
+        "GET",
+        "internal/top_contributors",
+        params={"mode": "classifiers"},
+        token=view_only_token,
+    )
+    assert status == 200, before_data
+    before_by_uid = {
+        row["author"]["id"]: row["classifications"] for row in before_data["data"]
+    }
+
+    obj_id1 = str(uuid.uuid4())
+    obj_id2 = str(uuid.uuid4())
+    for oid in (obj_id1, obj_id2):
+        status, data = api(
+            "POST",
+            "sources",
+            data={"id": oid, "ra": 120.0, "dec": 15.0, "group_ids": [public_group.id]},
+            token=upload_data_token,
+        )
+        assert status == 200, data
+
+    status, data = api(
+        "POST",
+        "taxonomy",
+        data={
+            "name": f"top classifiers taxonomy {uuid.uuid4()}",
+            "hierarchy": {
+                "class": "Transient",
+                "subclasses": [{"class": "Ia"}, {"class": "II"}],
+            },
+            "group_ids": [public_group.id],
+            "provenance": "test",
+            "version": "1.0",
+            "isLatest": True,
+        },
+        token=super_admin_token,
+    )
+    assert status == 200, data
+    tax_id = data["data"]["taxonomy_id"]
+
+    # user classifies 2 distinct objects; user_two_groups classifies 1; ML classification is ignored.
+    for oid in (obj_id1, obj_id2):
+        status, data = api(
+            "POST",
+            "classification",
+            data={
+                "obj_id": oid,
+                "classification": "Ia",
+                "taxonomy_id": tax_id,
+                "probability": 1.0,
+                "ml": False,
+                "group_ids": [public_group.id],
+            },
+            token=classification_token,
+        )
+        assert status == 200, data
+
+    status, data = api(
+        "POST",
+        "classification",
+        data={
+            "obj_id": obj_id1,
+            "classification": "II",
+            "taxonomy_id": tax_id,
+            "probability": 1.0,
+            "ml": False,
+            "group_ids": [public_group.id],
+        },
+        token=classification_token_two_groups,
+    )
+    assert status == 200, data
+
+    status, data = api(
+        "POST",
+        "classification",
+        data={
+            "obj_id": obj_id2,
+            "classification": "II",
+            "taxonomy_id": tax_id,
+            "probability": 0.95,
+            "ml": True,
+            "group_ids": [public_group.id],
+        },
+        token=classification_token_two_groups,
+    )
+    assert status == 200, data
+
+    status, data = api(
+        "GET",
+        "internal/top_contributors",
+        params={"mode": "classifiers"},
+        token=view_only_token,
+    )
+    assert status == 200, data
+    by_uid = {row["author"]["id"]: row for row in data["data"]}
+    assert by_uid[user.id]["classifications"] == before_by_uid.get(user.id, 0) + 2
+    assert (
+        by_uid[user_two_groups.id]["classifications"]
+        == before_by_uid.get(user_two_groups.id, 0) + 1
+    )
+    assert by_uid[user.id]["count"] == by_uid[user.id]["classifications"]
+
+    status, data = api(
+        "GET",
+        "internal/top_contributors",
+        params={"mode": "invalid"},
+        token=view_only_token,
+    )
+    assert status == 400
 
 
 def test_candidate_filter_list(view_only_token, public_candidate):

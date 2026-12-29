@@ -1,19 +1,16 @@
 import asyncio
 import io
-from datetime import UTC, datetime
 from functools import partial
 
 from baselayer.app.access import auth_or_token
 
-from ...utils.source_explorer.query import build_source_explorer_dataset
+from ...utils.source_explorer.cache import get_source_explorer_dataset
 from ...utils.source_explorer.serialize import (
     build_columns_payload,
     build_csv_bytes,
     build_table_payload,
 )
 from ..base import BaseHandler
-
-EXPLORER_SLOTS = asyncio.Semaphore(2)
 
 
 class SourceExplorerHandler(BaseHandler):
@@ -25,16 +22,14 @@ class SourceExplorerHandler(BaseHandler):
         ]
         if not group_ids:
             raise ValueError("groupIDs is required")
-        async with EXPLORER_SLOTS:
-            async with self.AsyncSession() as session:
-                dataset = await build_source_explorer_dataset(
-                    session, session.user_or_token, group_ids
-                )
-            dataset["cached_at"] = datetime.now(UTC).isoformat()
-            if kind in {"columns", "refresh"}:
-                return build_columns_payload(dataset)
-            serialize = build_csv_bytes if kind == "csv" else build_table_payload
-            return await asyncio.to_thread(partial(serialize, dataset, **options))
+        async with self.AsyncSession() as session:
+            dataset = await get_source_explorer_dataset(
+                session, session.user_or_token, group_ids, refresh=kind == "refresh"
+            )
+        if kind in {"columns", "refresh"}:
+            return build_columns_payload(dataset)
+        serialize = build_csv_bytes if kind == "csv" else build_table_payload
+        return await asyncio.to_thread(partial(serialize, dataset, **options))
 
 
 def _to_int(value, default):
