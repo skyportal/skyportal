@@ -2687,9 +2687,7 @@ class PhotometryHandler(BaseHandler):
                     return self.error(
                         "Invalid group_ids field. Specify at least one valid group ID."
                     )
-                accessible_group_ids = [
-                    g.id for g in self.current_user.accessible_groups
-                ]
+                accessible_group_ids = await self.accessible_group_ids(session)
                 if not all(g.id in accessible_group_ids for g in groups):
                     return self.error(
                         "Cannot upload photometry to groups you are not a member of."
@@ -3265,7 +3263,7 @@ class PhotometryRangeHandler(BaseHandler):
             min_date = standardized["min_date"]
             max_date = standardized["max_date"]
 
-            gids = [g.id for g in self.current_user.accessible_groups]
+            gids = await self.accessible_group_ids(session)
 
             group_phot_subquery = (
                 GroupPhotometry.select(session.user_or_token)

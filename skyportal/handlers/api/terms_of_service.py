@@ -52,7 +52,7 @@ class TermsOfServiceHandler(BaseHandler):
             return self.success(data={"required": False})
 
         user = self.associated_user_object
-        required = not has_accepted(user.id, terms["version"])
+        required = not await has_accepted(user.id, terms["version"])
         return self.success(data={**terms, "required": required})
 
     @auth_or_token

@@ -250,7 +250,7 @@ class TornadoPathArgTest(AsyncHTTPTestCase):
         # would DBSession.remove() the session the test fixtures are using and
         # strand their transaction.
         for name in ("prepare", "on_finish"):
-            patcher = patch.object(BaselayerHandler, name, lambda self: None)
+            patcher = patch.object(BaselayerHandler, name)
             patcher.start()
             self.addCleanup(patcher.stop)
         super().setUp()

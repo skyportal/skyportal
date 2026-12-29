@@ -384,7 +384,7 @@ class ObjTagHandler(BaseHandler):
                 valid_group_ids = requested_group_ids
             else:
                 # Regular users can only add tags to their accessible groups
-                user_group_ids = {g.id for g in self.current_user.accessible_groups}
+                user_group_ids = set(await self.accessible_group_ids(session))
                 valid_group_ids = requested_group_ids.intersection(user_group_ids)
 
                 if not valid_group_ids:
@@ -508,7 +508,7 @@ class ObjTagHandler(BaseHandler):
                     else current_tag_group_ids
                 )
             else:
-                user_group_ids = {g.id for g in self.current_user.accessible_groups}
+                user_group_ids = set(await self.accessible_group_ids(session))
                 if requested_group_ids:
                     groups_to_remove = set(requested_group_ids) & user_group_ids
                     if not groups_to_remove:

@@ -1830,7 +1830,6 @@ class SourceHandler(BaseHandler):
                     "spatialCatalogEntryName must be defined if spatialCatalogName is as well"
                 )
 
-        user_accessible_group_ids = [g.id for g in self.current_user.accessible_groups]
         is_token_request = isinstance(self.current_user, Token)
 
         if obj_id is not None:
@@ -1882,6 +1881,7 @@ class SourceHandler(BaseHandler):
                 return self.success(data=source_info)
 
         async with self.AsyncSession() as session:
+            user_accessible_group_ids = await self.accessible_group_ids(session)
             try:
                 query_results = await get_sources(
                     self.associated_user_object.id,

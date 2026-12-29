@@ -75,9 +75,7 @@ class PublicReleaseHandler(BaseHandler):
             if not is_valid:
                 return self.error(message)
 
-            if not set(group_ids).issubset(
-                [g.id for g in self.current_user.accessible_groups]
-            ):
+            if not set(group_ids).issubset(await self.accessible_group_ids(session)):
                 return self.error("Invalid groups")
 
             groups_result = await session.scalars(
@@ -147,9 +145,7 @@ class PublicReleaseHandler(BaseHandler):
             if public_release is None:
                 return self.error("Release not found", status=404)
 
-            if not set(group_ids).issubset(
-                [g.id for g in self.current_user.accessible_groups]
-            ):
+            if not set(group_ids).issubset(await self.accessible_group_ids(session)):
                 return self.error("Invalid groups")
 
             groups_result = await session.scalars(
@@ -220,7 +216,7 @@ class PublicReleaseHandler(BaseHandler):
             public_releases = list_result.unique().all()
 
             # Retrieve group ids associated with each release that the user has access to
-            accessible_group_ids = [g.id for g in self.current_user.accessible_groups]
+            accessible_group_ids = await self.accessible_group_ids(session)
             gr_result = await session.execute(
                 sa.select(
                     GroupPublicRelease.publicrelease_id,

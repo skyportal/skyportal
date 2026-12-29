@@ -7,9 +7,10 @@ from tornado.iostream import StreamClosedError
 from tornado.web import Finish
 
 from baselayer.app.handlers.base import BaseHandler as BaselayerHandler
-from baselayer.app.models import DBSession, Token
+from baselayer.app.models import Token, new_async_session
 
 from .. import __version__
+from ..models import Group
 from ..utils.api_validate import (
     format_validation_errors,
     path_adapters_for,
@@ -47,22 +48,21 @@ def format_doc(**kwargs):
 class BaseHandler(BaselayerHandler):
     terms_of_service_exempt = ()
 
-    def prepare(self):
+    async def prepare(self):
         # baselayer's prepare() normalizes the captured strings (strips the
         # leading slash of patterns like `(/[0-9]+)`); type them afterwards.
-        result = super().prepare()
+        await super().prepare()
         self.coerce_path_args()
-        self.enforce_terms_of_service()
-        return result
+        await self.enforce_terms_of_service()
 
-    def enforce_terms_of_service(self):
+    async def enforce_terms_of_service(self):
         terms = terms_of_service()
         if terms is None or self.request.method in self.terms_of_service_exempt:
             return
         if self.token_from_header() is not None and tokens_exempt():
             return
-        user_id = self.acting_user_id()
-        if user_id is None or has_accepted(user_id, terms["version"]):
+        user_id = await self.acting_user_id()
+        if user_id is None or await has_accepted(user_id, terms["version"]):
             return
         self.error(
             f"You must accept the {terms['title']} before using this instance.",
@@ -77,12 +77,12 @@ class BaseHandler(BaselayerHandler):
             return None
         return header.removeprefix("token").strip()
 
-    def acting_user_id(self):
+    async def acting_user_id(self):
         # prepare() runs before auth_or_token, so the token is not resolved yet.
         token = self.token_from_header()
         if token is not None:
-            with DBSession() as session:
-                return session.scalar(
+            async with new_async_session() as session:
+                return await session.scalar(
                     sa.select(Token.created_by_id).where(Token.id == token)
                 )
         if self.current_user is None or getattr(self, "is_anonymous_user", False):
@@ -109,6 +109,12 @@ class BaseHandler(BaselayerHandler):
             except PydanticValidationError:
                 self.error(f"Invalid {name}: {value}")
                 raise Finish() from None
+
+    async def accessible_group_ids(self, session):
+        """Ids of `current_user.accessible_groups`, which blocks on the database for admins."""
+        if "System admin" in self.current_user.permissions:
+            return (await session.scalars(sa.select(Group.id))).all()
+        return [g.id for g in self.current_user.groups]
 
     @property
     def associated_user_object(self):

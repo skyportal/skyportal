@@ -6,7 +6,7 @@ from pathlib import Path
 import sqlalchemy as sa
 
 from baselayer.app.env import load_env
-from baselayer.app.models import DBSession
+from baselayer.app.models import new_async_session
 from baselayer.log import make_log
 
 from ..models import TermsOfServiceAcceptance
@@ -50,10 +50,10 @@ def tokens_exempt():
     return bool((cfg.get("app.terms_of_service") or {}).get("exempt_tokens"))
 
 
-def has_accepted(user_id, version):
-    with DBSession() as session:
+async def has_accepted(user_id, version):
+    async with new_async_session() as session:
         return (
-            session.scalar(
+            await session.scalar(
                 sa.select(TermsOfServiceAcceptance.id).where(
                     TermsOfServiceAcceptance.user_id == user_id,
                     TermsOfServiceAcceptance.version == version,
