@@ -893,7 +893,21 @@ def test_newsfeed_gcn_events_circex_and_widget_for_you(
     )
     DBSession().add(event)
     DBSession().flush()
+    from skyportal.models import GcnCircular
+
     DBSession().add(GcnTag(dateobs=dateobs, text="GW", sent_by_id=super_admin_user.id))
+    DBSession().add(
+        GcnCircular(
+            dateobs=dateobs,
+            circular_id=circular_id,
+            subject=f"{alias}: optical kilonova counterpart detected",
+            submitter="Jane Doe at Caltech <jdoe@caltech.edu>",
+            body=(
+                "SUBJECT: ignored header\n\n"
+                "We report rapid optical follow-up of a fading red counterpart."
+            ),
+        )
+    )
     extraction = GcnEventExtraction(
         dateobs=dateobs,
         sent_by_id=super_admin_user.id,
@@ -937,6 +951,15 @@ def test_newsfeed_gcn_events_circex_and_widget_for_you(
         )
         assert ext_items, items
         assert ext_items[0]["gcn"]["extraction"]["classification"] == "Kilonova"
+        assert (
+            ext_items[0]["gcn"]["subject"]
+            == f"{alias}: optical kilonova counterpart detected"
+        )
+        assert ext_items[0]["gcn"]["submitter"] == "Jane Doe at Caltech"
+        assert (
+            ext_items[0]["gcn"]["body"]
+            == "We report rapid optical follow-up of a fading red counterpart."
+        )
 
         # Highlight the older source and check front-page /api/newsfeed?mode=for_you.
         status, data = api(
@@ -959,6 +982,9 @@ def test_newsfeed_gcn_events_circex_and_widget_for_you(
         assert any(
             i["type"] == "gcn_extraction"
             and i.get("gcn", {}).get("circular_id") == circular_id
+            and i.get("gcn", {}).get("subject")
+            == f"{alias}: optical kilonova counterpart detected"
+            and i.get("gcn", {}).get("submitter") == "Jane Doe at Caltech"
             for i in wf_items
         )
         by_obj = {
@@ -1011,6 +1037,9 @@ def test_newsfeed_gcn_events_circex_and_widget_for_you(
         )
         DBSession().execute(
             sa.delete(SourceHighlight).where(SourceHighlight.user_id == user.id)
+        )
+        DBSession().execute(
+            sa.delete(GcnCircular).where(GcnCircular.circular_id == circular_id)
         )
         DBSession().execute(
             sa.delete(GcnEventExtraction).where(GcnEventExtraction.dateobs == dateobs)

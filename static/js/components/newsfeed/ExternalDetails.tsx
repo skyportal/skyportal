@@ -59,6 +59,48 @@ export const GcnDetails = ({ gcn }: { gcn: ActivityGcn }) => (
   </Box>
 );
 
+interface GcnExtractionDetailsProps {
+  gcn: ActivityGcn;
+  detail?: string | null | undefined;
+  showBody?: boolean;
+}
+
+export const GcnExtractionDetails = ({
+  gcn,
+  detail,
+  showBody = false,
+}: GcnExtractionDetailsProps) => {
+  const title = gcn.subject || detail;
+  const showDetailLine = Boolean(
+    detail && gcn.subject && detail !== gcn.subject && detail !== "Circex note",
+  );
+  return (
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5, mt: 0.75 }}>
+      {gcn.tags.length > 0 && <GcnTags gcnEvent={gcn} addTags={false} />}
+      {title && (
+        <Typography variant="body2" sx={{ fontWeight: 600, ...clamp(2) }}>
+          {title}
+        </Typography>
+      )}
+      {gcn.submitter && (
+        <Typography variant="caption" color="textSecondary" noWrap>
+          {gcn.submitter}
+        </Typography>
+      )}
+      {showBody && gcn.body && (
+        <Typography variant="body2" color="textSecondary" sx={clamp(3)}>
+          {gcn.body}
+        </Typography>
+      )}
+      {showDetailLine && (
+        <Typography variant="caption" color="textSecondary">
+          {detail}
+        </Typography>
+      )}
+    </Box>
+  );
+};
+
 interface AstroNoteDetailsProps {
   astronote: ActivityAstroNote;
   showAbstract?: boolean;

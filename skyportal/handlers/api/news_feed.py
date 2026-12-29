@@ -1,4 +1,5 @@
 import math
+import re
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
@@ -20,6 +21,7 @@ from ...models import (
     Classification,
     Comment,
     FollowupRequest,
+    GcnCircular,
     GcnEvent,
     GcnEventExtraction,
     Group,
@@ -210,9 +212,56 @@ def _gcn_event_payload(event):
     }
 
 
-def _gcn_extraction_payload(ext):
+def _clean_submitter(submitter):
+    if not submitter:
+        return None
+    # Strip trailing "<email@host>" so submitter lines read like AstroNote authors.
+    cleaned = re.sub(r"\s*<[^>]+>", "", str(submitter))
+    cleaned = " ".join(cleaned.split()).strip(" ,;")
+    return cleaned or None
+
+
+def _trim_circular_body(body, limit=360):
+    if not body:
+        return None
+    # Drop leading boilerplate email header lines if present in archived circulars.
+    lines = []
+    for line in str(body).splitlines():
+        stripped = line.strip()
+        if not lines and re.match(
+            r"^(TITLE|NUMBER|SUBJECT|DATE|FROM)\s*:", stripped, re.IGNORECASE
+        ):
+            continue
+        if stripped:
+            lines.append(stripped)
+    text = " ".join(lines)
+    if not text:
+        return None
+    return text[: limit - 3] + "..." if len(text) > limit else text
+
+
+async def _load_gcn_circulars(session, viewer, extractions):
+    cids = {ext.circular_id for ext in extractions if getattr(ext, "circular_id", None)}
+    if not cids:
+        return {}
+    rows = (
+        (
+            await session.scalars(
+                GcnCircular.select(viewer).where(GcnCircular.circular_id.in_(cids))
+            )
+        )
+        .unique()
+        .all()
+    )
+    return {row.circular_id: row for row in rows}
+
+
+def _gcn_extraction_payload(ext, circular=None):
     event = ext.gcnevent
     summary = summarize_gcn_extraction(ext.data or {})
+    subject = (
+        circular.subject.strip() if circular is not None and circular.subject else None
+    ) or summary.get("subject")
     return {
         "dateobs": ext.dateobs,
         "aliases": list(event.aliases or []) if event else [],
@@ -220,6 +269,9 @@ def _gcn_extraction_payload(ext):
         "summary": _trim_summary(event.summary) if event else None,
         "circular_id": ext.circular_id,
         "origin": ext.origin,
+        "subject": subject,
+        "submitter": _clean_submitter(circular.submitter) if circular else None,
+        "body": _trim_circular_body(circular.body) if circular else None,
         "extraction": summary,
     }
 
@@ -639,8 +691,18 @@ class NewsFeedHandler(BaseHandler):
                     )
             if "gcnExtractions" in selection:
                 gcn_extractions = await fetch_newest(GcnEventExtraction)
+                circulars_by_id = await _load_gcn_circulars(
+                    session, self.associated_user_object, gcn_extractions
+                )
+                seen_cids = set()
                 for ext in gcn_extractions:
-                    payload = _gcn_extraction_payload(ext)
+                    if ext.circular_id and ext.circular_id in seen_cids:
+                        continue
+                    if ext.circular_id:
+                        seen_cids.add(ext.circular_id)
+                    payload = _gcn_extraction_payload(
+                        ext, circulars_by_id.get(ext.circular_id)
+                    )
                     summary_text = _format_extraction_summary(payload["extraction"])
                     news_feed_items.append(
                         {
@@ -1412,6 +1474,13 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
             astronote = item.get("astronote")
             entity_key = (
                 item["obj_id"]
+                or (
+                    f"gcn_circular:{gcn['circular_id']}"
+                    if item["kind"] == "gcn_extractions"
+                    and gcn
+                    and gcn.get("circular_id")
+                    else None
+                )
                 or (f"gcn:{gcn['dateobs']}" if gcn and gcn.get("dateobs") else None)
                 or (
                     f"astronote:{astronote['astronote_id']}"
@@ -1442,6 +1511,13 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         chosen_an = chosen.get("astronote")
         chosen_entity = (
             chosen["obj_id"]
+            or (
+                f"gcn_circular:{chosen_gcn['circular_id']}"
+                if chosen["kind"] == "gcn_extractions"
+                and chosen_gcn
+                and chosen_gcn.get("circular_id")
+                else None
+            )
             or (
                 f"gcn:{chosen_gcn['dateobs']}"
                 if chosen_gcn and chosen_gcn.get("dateobs")
@@ -1912,6 +1988,12 @@ class NewsFeedActivityHandler(BaseHandler):
                     if model is TNSAstroNote
                     else {}
                 )
+                gcn_circulars = (
+                    await _load_gcn_circulars(session, viewer, rows)
+                    if model is GcnEventExtraction
+                    else {}
+                )
+                seen_circular_ids = set()
                 author_attr = ACTIVITY_AUTHORS[model]
                 for row in rows:
                     author = getattr(row, author_attr, None) if author_attr else None
@@ -1930,7 +2012,13 @@ class NewsFeedActivityHandler(BaseHandler):
                         item["gcn"] = _gcn_event_payload(row)
                         item["detail"] = _gcn_event_label(row)
                     elif model is GcnEventExtraction:
-                        gcn_payload = _gcn_extraction_payload(row)
+                        if mode == "for_you" and row.circular_id:
+                            if row.circular_id in seen_circular_ids:
+                                continue
+                            seen_circular_ids.add(row.circular_id)
+                        gcn_payload = _gcn_extraction_payload(
+                            row, gcn_circulars.get(row.circular_id)
+                        )
                         item["gcn"] = gcn_payload
                         item["detail"] = _format_extraction_summary(
                             gcn_payload["extraction"]

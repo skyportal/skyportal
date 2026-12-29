@@ -83,6 +83,9 @@ export interface ActivityGcn {
   extractions?: ActivityGcnNote[];
   circular_id?: number | null;
   origin?: string | null;
+  subject?: string | null;
+  submitter?: string | null;
+  body?: string | null;
 }
 
 export interface ActivityAstroNoteMatchedObj {

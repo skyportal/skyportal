@@ -17,6 +17,7 @@ import {
   AstroNoteDetails,
   CircularLink,
   GcnDetails,
+  GcnExtractionDetails,
   gcnLabel,
 } from "../newsfeed/ExternalDetails";
 import SegmentedControl from "../SegmentedControl";
@@ -206,10 +207,8 @@ const NewsFeedItem = ({ item }: { item: any }) => {
           <ItemSentence item={item} />
         </Typography>
         {item.type === "gcn_event" && <GcnDetails gcn={item.gcn} />}
-        {item.type === "gcn_extraction" && (
-          <Typography variant="body2" sx={{ mt: 0.5 }}>
-            {item.message}
-          </Typography>
+        {item.type === "gcn_extraction" && item.gcn && (
+          <GcnExtractionDetails gcn={item.gcn} detail={item.message} />
         )}
         {item.astronote && <AstroNoteDetails astronote={item.astronote} />}
         {item.type === "comment" && (
