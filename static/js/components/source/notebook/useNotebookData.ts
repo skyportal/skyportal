@@ -81,4 +81,4 @@ export const dataSummary = ({ data }: PreparedNotebook) =>
     count(data.photometry.length, "photometry point"),
     count(data.spectra.length, "spectrum", "spectra"),
     count(data.annotations.length, "annotation"),
-  ].join(", ")  } and ${count(data.analyses?.length ?? 0, "analysis run")}`;
+  ].join(", ")} and ${count(data.analyses?.length ?? 0, "analysis run")}`;
