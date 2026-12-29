@@ -280,6 +280,16 @@ export const newsFeedApi = skyportalApi.injectEndpoints({
       }),
       invalidatesTags: ["NewsFeed", "TopContributors"],
     }),
+    recordFeedImpressions: build.mutation<
+      { recorded: number },
+      { items: { key: string; dwell_ms: number }[] }
+    >({
+      query: (body) => ({
+        url: "api/newsfeed/impressions",
+        method: "POST",
+        body,
+      }),
+    }),
   }),
 });
 
@@ -299,4 +309,5 @@ export const {
   useRemoveSourceReactionMutation,
   usePlaceSourcePredictionMutation,
   useWithdrawSourcePredictionMutation,
+  useRecordFeedImpressionsMutation,
 } = newsFeedApi;

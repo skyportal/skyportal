@@ -746,6 +746,8 @@ interface ActivityFeedProps {
   autoLoad?: boolean;
   emptyMessage?: string | null;
   renderActions?: RenderActions;
+  getItemKey?: ((item: ActivityItem) => string | null) | undefined;
+  activeItemKey?: string | null | undefined;
 }
 
 export const ActivityFeed = ({
@@ -760,6 +762,8 @@ export const ActivityFeed = ({
   autoLoad = false,
   emptyMessage = null,
   renderActions,
+  getItemKey,
+  activeItemKey = null,
 }: ActivityFeedProps) => {
   const flatItems = useMemo(
     () => (pages ?? []).flatMap((page) => page.items),
@@ -811,25 +815,39 @@ export const ActivityFeed = ({
 
   const objs = Object.assign({}, ...pages.map((page) => page.objs));
   const colors = Object.assign({}, ...pages.map((page) => page.filter_colors));
-  const renderPost = (group: ActivityGroup, index: number) => (
-    <Paper
-      key={`${group.newest.kind}-${group.newest.obj_id}-${group.newest.author?.id ?? ""}-${group.newest.created_at}-${index}`}
-    >
-      <Post
-        author={
-          group.newest.author !== undefined
-            ? group.newest.author
-            : fallbackAuthor
-        }
-        linkAuthor={linkAuthor}
-        group={group}
-        obj={group.newest.obj_id ? objs[group.newest.obj_id] : undefined}
-        colors={colors}
-        collapsed={collapsed}
-        renderActions={renderActions}
-      />
-    </Paper>
-  );
+  const renderPost = (group: ActivityGroup, index: number) => {
+    const impressionKey = getItemKey ? getItemKey(group.newest) : null;
+    const isActive = Boolean(activeItemKey && impressionKey === activeItemKey);
+    return (
+      <Paper
+        key={`${group.newest.kind}-${group.newest.obj_id}-${group.newest.author?.id ?? ""}-${group.newest.created_at}-${index}`}
+        data-impression-key={impressionKey ?? undefined}
+        {...(isActive
+          ? {
+              sx: {
+                outline: 2,
+                outlineColor: "primary.main",
+                outlineOffset: -2,
+              },
+            }
+          : {})}
+      >
+        <Post
+          author={
+            group.newest.author !== undefined
+              ? group.newest.author
+              : fallbackAuthor
+          }
+          linkAuthor={linkAuthor}
+          group={group}
+          obj={group.newest.obj_id ? objs[group.newest.obj_id] : undefined}
+          colors={colors}
+          collapsed={collapsed}
+          renderActions={renderActions}
+        />
+      </Paper>
+    );
+  };
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>

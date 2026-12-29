@@ -1,6 +1,7 @@
 import math
 import re
 from collections import defaultdict
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 
 import sqlalchemy as sa
@@ -968,6 +969,83 @@ def _decode_rank_cursor(raw):
     return offset, datetime.fromisoformat(ts_str).replace(tzinfo=None)
 
 
+IMPRESSION_MAX_ENTRIES = 250
+IMPRESSION_RETENTION_DAYS = 14
+IMPRESSION_SESSION_GAP_SECONDS = 600
+IMPRESSION_DWELL_TASTE_MS = 4000
+IMPRESSION_KEY_PREFIXES = ("source:", "astronote:", "gcn:")
+
+
+def _impression_key(item):
+    """Canonical feed impression key shared by sources, AstroNotes, and GCN events."""
+    astronote = item.get("astronote")
+    if astronote and astronote.get("astronote_id"):
+        return f"astronote:{astronote['astronote_id']}"
+    gcn = item.get("gcn")
+    if gcn and gcn.get("dateobs") is not None:
+        raw_dt = gcn["dateobs"]
+        dt_str = (
+            raw_dt.replace(tzinfo=None).isoformat()
+            if isinstance(raw_dt, datetime)
+            else str(raw_dt)
+        )
+        return f"gcn:{dt_str}"
+    if item.get("obj_id"):
+        return f"source:{item['obj_id']}"
+    return None
+
+
+def _parse_impressions(preferences, now):
+    """Recent feed impressions from ``User.preferences``, as they stood at ``now``.
+
+    The pages of a feed share the ranking of their first page, so cards seen
+    since then keep the state they had before.
+    """
+    raw = (preferences or {}).get("newsFeedImpressions")
+    if not isinstance(raw, dict):
+        return {}
+    cutoff = now - timedelta(days=IMPRESSION_RETENTION_DAYS)
+    parsed = {}
+    for key, entry in raw.items():
+        if not isinstance(key, str) or not isinstance(entry, dict):
+            continue
+        for state in (entry, entry.get("before")):
+            seen = _parse_impression_state(state)
+            if seen is not None and seen[0] <= now:
+                if seen[0] >= cutoff:
+                    parsed[key] = seen
+                break
+    return parsed
+
+
+def _parse_impression_state(state):
+    if not isinstance(state, dict) or not isinstance(state.get("last_seen"), str):
+        return None
+    try:
+        last_seen = datetime.fromisoformat(state["last_seen"].rstrip("Z")).replace(
+            tzinfo=None
+        )
+    except ValueError:
+        return None
+    try:
+        count = max(1, int(state.get("count", 1)))
+        dwell_ms = max(0, int(state.get("dwell_ms", 0)))
+    except (TypeError, ValueError):
+        count, dwell_ms = 1, 0
+    return last_seen, count, dwell_ms
+
+
+def _impression_decay(count):
+    """Multiplicative score decay for items the user already scrolled past."""
+    if count <= 0:
+        return 1.0
+    if count == 1:
+        return 0.35
+    if count == 2:
+        return 0.14
+    return 0.05
+
+
 async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
     """Score candidate activity items for `me` and diversity-rerank them."""
     if not ranked_items:
@@ -1005,6 +1083,12 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
     ml_disagreements = {}
 
     signals = (getattr(me, "preferences", None) or {}).get("newsFeedSignals") or {}
+    impressions = _parse_impressions(getattr(me, "preferences", None), now)
+    dwelled_objs = {
+        key.removeprefix("source:")
+        for key, (_ts, _cnt, dwell_ms) in impressions.items()
+        if key.startswith("source:") and dwell_ms >= IMPRESSION_DWELL_TASTE_MS
+    }
     muted_classes = {str(c).lower() for c in (signals.get("muted_classes") or ())}
     muted_authors = {
         int(u) for u in (signals.get("muted_authors") or ()) if str(u).isdigit()
@@ -1291,7 +1375,27 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
                 )
             ).all()
         )
-        engaged_objs = my_recent_objs | my_viewed_recently | my_highlighted_objs
+        engaged_objs = (
+            my_recent_objs | my_viewed_recently | my_highlighted_objs | dwelled_objs
+        )
+        if dwelled_objs:
+            dwelled_cls = (
+                await session.scalars(
+                    Classification.select(
+                        viewer, columns=[Classification.classification]
+                    )
+                    .where(
+                        Classification.obj_id.in_(list(dwelled_objs)[:30]),
+                        sa.or_(
+                            Classification.probability.is_(None),
+                            Classification.probability > 0,
+                        ),
+                    )
+                    .order_by(Classification.ml.asc(), desc(Classification.created_at))
+                    .limit(40)
+                )
+            ).all()
+            my_classes.update(dwelled_cls)
         if engaged_objs:
             co_authors = (
                 await session.scalars(
@@ -1308,7 +1412,11 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
 
         # Optional semantic taste similarity via pgvector SummaryEmbedding.
         taste_objs = (
-            favorite_objs | interest_objs | my_highlighted_objs | my_recent_objs
+            favorite_objs
+            | interest_objs
+            | my_highlighted_objs
+            | my_recent_objs
+            | dwelled_objs
         )
         embedding_sim = await centroid_similarity(
             session, taste_objs, candidate_obj_ids
@@ -1408,6 +1516,17 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
                 reasons.append((1.2, "New since you viewed"))
             else:
                 seen_factor = 0.55
+
+        imp_key = _impression_key(item)
+        imp = impressions.get(imp_key) if imp_key else None
+        if imp is not None:
+            imp_seen, imp_count, _imp_dwell = imp
+            if created_at > imp_seen:
+                if last_view is None:
+                    bonus += 1.0
+                    reasons.append((1.0, "New since you saw it"))
+            else:
+                seen_factor = min(seen_factor, _impression_decay(imp_count))
 
         matched_classes = classes_by_obj.get(obj_id, set()) & my_classes
         if matched_classes:
@@ -2307,3 +2426,128 @@ class NewsFeedActivityHandler(BaseHandler):
                     ),
                 }
             )
+
+
+class NewsFeedImpressionsHandler(BaseHandler):
+    @auth_or_token
+    async def post(self):
+        """
+        ---
+        summary: Record news feed scroll impressions
+        description: >
+            Record feed items the user scrolled past (with dwell duration) so
+            For you ranking can demote already-seen items on subsequent loads
+            and use longer pauses as a soft taste signal.
+        tags:
+          - news feed
+        requestBody:
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key:
+                          type: string
+                        dwell_ms:
+                          type: integer
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
+        data = self.get_json()
+        raw_items = data.get("items") if isinstance(data, dict) else None
+        if not isinstance(raw_items, list):
+            return self.error("`items` must be a list of {key, dwell_ms} objects")
+
+        cleaned = {}
+        for entry in raw_items[:100]:
+            if not isinstance(entry, dict):
+                continue
+            key = entry.get("key")
+            if (
+                not isinstance(key, str)
+                or len(key) > 128
+                or not key.startswith(IMPRESSION_KEY_PREFIXES)
+            ):
+                continue
+            try:
+                dwell_ms = int(entry.get("dwell_ms", 0))
+            except (TypeError, ValueError):
+                dwell_ms = 0
+            dwell_ms = max(0, min(dwell_ms, 300_000))
+            cleaned[key] = max(dwell_ms, cleaned.get(key, 0))
+
+        if not cleaned:
+            return self.success(data={"recorded": 0})
+
+        now = datetime.now(UTC).replace(tzinfo=None)
+        now_iso = now.isoformat()
+        cutoff = now - timedelta(days=IMPRESSION_RETENTION_DAYS)
+        me_id = self.associated_user_object.id
+
+        async with self.AsyncSession() as session:
+            user = await session.scalar(
+                sa.select(User).where(User.id == me_id).with_for_update()
+            )
+            if user is None:
+                return self.error("User not found")
+            prefs = deepcopy(user.preferences or {})
+            existing_raw = prefs.get("newsFeedImpressions")
+            stored = dict(existing_raw) if isinstance(existing_raw, dict) else {}
+
+            # Prune expired or malformed entries before merging the new batch.
+            states = {
+                key: _parse_impression_state(entry) for key, entry in stored.items()
+            }
+            pruned = {
+                key: stored[key]
+                for key, state in states.items()
+                if state is not None and state[0] >= cutoff
+            }
+
+            for key, dwell_ms in cleaned.items():
+                count = 1
+                before = None
+                if key in pruned:
+                    prev_ts, count, prev_dwell = states[key]
+                    before = {
+                        "last_seen": prev_ts.isoformat(),
+                        "count": count,
+                        "dwell_ms": prev_dwell,
+                    }
+                    if (
+                        now - prev_ts
+                    ).total_seconds() >= IMPRESSION_SESSION_GAP_SECONDS:
+                        count += 1
+                    dwell_ms = max(prev_dwell, dwell_ms)
+                pruned[key] = {
+                    "last_seen": now_iso,
+                    "count": count,
+                    "dwell_ms": dwell_ms,
+                    "before": before,
+                }
+
+            if len(pruned) > IMPRESSION_MAX_ENTRIES:
+                ordered = sorted(
+                    pruned.items(),
+                    key=lambda kv: kv[1].get("last_seen", ""),
+                    reverse=True,
+                )[:IMPRESSION_MAX_ENTRIES]
+                pruned = dict(ordered)
+
+            prefs["newsFeedImpressions"] = pruned
+            user.preferences = prefs
+            await session.commit()
+
+        return self.success(data={"recorded": len(cleaned)})
