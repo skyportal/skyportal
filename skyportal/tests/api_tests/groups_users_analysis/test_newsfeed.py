@@ -1125,6 +1125,30 @@ def test_parse_tns_astronotes_index_html():
     fallback.feed(full_page_html)
     assert [n["astronote_id"] for n in fallback.notes] == ["2026-396"]
 
+    # Detail page parser extracts full abstract & authors cleanly (both lxml & fallback).
+    from skyportal.utils.astronotes import (
+        _TNSAstroNoteDetailFallbackParser,
+        parse_tns_astronote_detail_html,
+    )
+
+    detail_html = """
+    <div class="note-coauthors"><span class="note-top-title">Authors: </span>Daniel Yoo (Princeton University)</div>
+    <div class="note-abstract">
+      <span class="note-top-title">Abstract: </span>
+      <div class="abstract-wraapper">All four appeared between 2026 November 6 and December 1.<br>Deeper spectroscopy is encouraged.</div>
+    </div>
+    """
+    parsed_detail = parse_tns_astronote_detail_html(detail_html)
+    assert parsed_detail["authors"] == "Daniel Yoo (Princeton University)"
+    assert parsed_detail["abstract"] == (
+        "All four appeared between 2026 November 6 and December 1. "
+        "Deeper spectroscopy is encouraged."
+    )
+    fb_detail = _TNSAstroNoteDetailFallbackParser()
+    fb_detail.feed(detail_html)
+    assert fb_detail.authors == parsed_detail["authors"]
+    assert fb_detail.abstract == parsed_detail["abstract"]
+
 
 def test_newsfeed_tns_astronotes_crosslink(
     public_group, upload_data_token, view_only_token
@@ -1173,6 +1197,30 @@ def test_newsfeed_tns_astronotes_crosslink(
             session=DBSession(),
         )
         assert count == 1
+
+        # A subsequent index poll carrying a truncated ellipsis snippet must not
+        # overwrite the fuller abstract/authors already stored.
+        upsert_tns_astronotes(
+            [
+                {
+                    "astronote_id": an_id,
+                    "url": f"https://www.wis-tns.org/astronotes/astronote/{an_id}",
+                    "title": f"AT {tns_bare}: rapid blue transient",
+                    "note_type": "Object/s-Discovery/Classification",
+                    "authors": "Test…",
+                    "abstract": "Fast optical…",
+                    "keywords": ["Transient", "Optical"],
+                    "related_tns_names": [tns_bare],
+                    "released_at": now,
+                }
+            ],
+            session=DBSession(),
+        )
+        stored = DBSession().scalar(
+            sa.select(TNSAstroNote).where(TNSAstroNote.astronote_id == an_id)
+        )
+        assert stored.abstract == "Fast optical rise detected."
+        assert stored.authors == "Test Team"
 
         # Full-page activity feed cross-links to Obj.tns_name.
         status, data = api(

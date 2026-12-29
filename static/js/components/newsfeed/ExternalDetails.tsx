@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { Link as RouterLink } from "react-router-dom";
 
 import Box from "@mui/material/Box";
@@ -20,6 +21,89 @@ const clamp = (lines: number) => ({
   overflowWrap: "anywhere",
 });
 
+interface ExpandableTextProps {
+  text: string;
+  lines?: number;
+  externalUrl?: string | null | undefined;
+  externalLabel?: string;
+}
+
+const ExpandableText = ({
+  text,
+  lines = 3,
+  externalUrl,
+  externalLabel = "Read full note",
+}: ExpandableTextProps) => {
+  const [expanded, setExpanded] = useState(false);
+  const [overflows, setOverflows] = useState(false);
+  const textRef = useRef<HTMLParagraphElement | null>(null);
+  const endsWithEllipsis = /[…]$|\.\.\.$/.test(text.trim());
+
+  useEffect(() => {
+    const el = textRef.current;
+    if (!el || expanded) return;
+    setOverflows(el.scrollHeight > el.clientHeight + 1);
+  }, [text, lines, expanded]);
+
+  const canExpand = overflows || expanded;
+  const showExternalLink =
+    Boolean(externalUrl) && endsWithEllipsis && (expanded || !overflows);
+
+  return (
+    <Box>
+      <Typography
+        ref={textRef}
+        variant="body2"
+        color="textSecondary"
+        onClick={
+          overflows && !expanded
+            ? (event) => {
+                event.stopPropagation();
+                setExpanded(true);
+              }
+            : undefined
+        }
+        sx={{
+          overflowWrap: "anywhere",
+          ...(expanded ? {} : clamp(lines)),
+          ...(overflows && !expanded ? { cursor: "pointer" } : {}),
+        }}
+      >
+        {text}
+      </Typography>
+      {(canExpand || showExternalLink) && (
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 0.25 }}>
+          {canExpand && (
+            <Link
+              component="button"
+              type="button"
+              variant="caption"
+              underline="hover"
+              onClick={(event) => {
+                event.stopPropagation();
+                setExpanded((prev) => !prev);
+              }}
+            >
+              {expanded ? "Show less" : "Show more"}
+            </Link>
+          )}
+          {showExternalLink && externalUrl && (
+            <Link
+              href={externalUrl}
+              target="_blank"
+              rel="noreferrer"
+              variant="caption"
+              underline="hover"
+            >
+              {externalLabel}
+            </Link>
+          )}
+        </Box>
+      )}
+    </Box>
+  );
+};
+
 export const gcnLabel = (gcn: ActivityGcn) =>
   gcn.aliases[0] ?? dayjs.utc(gcn.dateobs).format("YYMMDD HH:mm:ss");
 
@@ -40,11 +124,7 @@ export const CircularLink = ({ id }: { id: number | null | undefined }) =>
 export const GcnDetails = ({ gcn }: { gcn: ActivityGcn }) => (
   <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75, mt: 0.75 }}>
     {gcn.tags.length > 0 && <GcnTags gcnEvent={gcn} addTags={false} />}
-    {gcn.summary && (
-      <Typography variant="body2" color="textSecondary" sx={clamp(2)}>
-        {gcn.summary}
-      </Typography>
-    )}
+    {gcn.summary && <ExpandableText text={gcn.summary} lines={2} />}
     {gcn.extractions?.map((extraction) => (
       <Typography
         key={extraction.id}
@@ -74,6 +154,9 @@ export const GcnExtractionDetails = ({
   const showDetailLine = Boolean(
     detail && gcn.subject && detail !== gcn.subject && detail !== "Circex note",
   );
+  const circularUrl = gcn.circular_id
+    ? `https://gcn.nasa.gov/circulars/${gcn.circular_id}`
+    : null;
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5, mt: 0.75 }}>
       {gcn.tags.length > 0 && <GcnTags gcnEvent={gcn} addTags={false} />}
@@ -83,17 +166,25 @@ export const GcnExtractionDetails = ({
         </Typography>
       )}
       {gcn.submitter && (
-        <Typography variant="caption" color="textSecondary" noWrap>
+        <Typography
+          component="div"
+          variant="caption"
+          color="textSecondary"
+          noWrap
+        >
           {gcn.submitter}
         </Typography>
       )}
       {showBody && gcn.body && (
-        <Typography variant="body2" color="textSecondary" sx={clamp(3)}>
-          {gcn.body}
-        </Typography>
+        <ExpandableText
+          text={gcn.body}
+          lines={3}
+          externalUrl={circularUrl}
+          externalLabel="Read full circular on GCN"
+        />
       )}
       {showDetailLine && (
-        <Typography variant="caption" color="textSecondary">
+        <Typography component="div" variant="caption" color="textSecondary">
           {detail}
         </Typography>
       )}
@@ -115,14 +206,22 @@ export const AstroNoteDetails = ({
       {astronote.title}
     </Typography>
     {astronote.authors && (
-      <Typography variant="caption" color="textSecondary" noWrap>
+      <Typography
+        component="div"
+        variant="caption"
+        color="textSecondary"
+        noWrap
+      >
         {astronote.authors}
       </Typography>
     )}
     {showAbstract && astronote.abstract && (
-      <Typography variant="body2" color="textSecondary" sx={clamp(3)}>
-        {astronote.abstract}
-      </Typography>
+      <ExpandableText
+        text={astronote.abstract}
+        lines={3}
+        externalUrl={astronote.url}
+        externalLabel="Read full note on TNS"
+      />
     )}
     {astronote.matched_objs.length > 1 && (
       <Box sx={{ display: "flex", flexWrap: "wrap", columnGap: 1 }}>

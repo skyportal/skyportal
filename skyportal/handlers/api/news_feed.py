@@ -221,7 +221,7 @@ def _clean_submitter(submitter):
     return cleaned or None
 
 
-def _trim_circular_body(body, limit=360):
+def _trim_circular_body(body, limit=4000):
     if not body:
         return None
     # Drop leading boilerplate email header lines if present in archived circulars.
