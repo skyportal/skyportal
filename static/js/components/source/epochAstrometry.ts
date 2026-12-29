@@ -3,6 +3,7 @@ import type { Annotation } from "../../types/domain";
 const MAX_PLOT_POINTS = 2000;
 const MS_PER_DAY = 86_400_000;
 const EPOCH_MJD = 40587;
+const MAS_PER_UNIT = { mas: 1, arcsec: 1000, deg: 3_600_000 };
 
 type CoordinateType = "offset" | "absolute" | "gaia_scan";
 type CoordinateUnit = "mas" | "arcsec" | "deg";
@@ -27,6 +28,15 @@ export interface AstrometrySeries {
   points: AstrometryPoint[];
   totalPoints: number;
   model?: { name?: string; points: EpochPosition[] };
+}
+
+/** Datasets whose coordinates can share axes, all in the frame's unit. */
+export interface AstrometryFrame {
+  key: string;
+  type: CoordinateType;
+  unit: CoordinateUnit;
+  reference?: Offset;
+  series: AstrometrySeries[];
 }
 
 function finite(value: unknown): number | undefined {
@@ -235,6 +245,65 @@ export function astrometryFromAnnotations(
       },
     ];
   });
+}
+
+function inUnit(
+  series: AstrometrySeries,
+  unit: CoordinateUnit,
+): AstrometrySeries {
+  if (series.unit === unit) return series;
+  const factor = MAS_PER_UNIT[series.unit] / MAS_PER_UNIT[unit];
+  const scale = ({ ra, dec }: Offset) => ({
+    ra: ra * factor,
+    dec: dec * factor,
+  });
+  const { model } = series;
+  return {
+    ...series,
+    unit,
+    points: series.points.map((point) => ({
+      ...point,
+      ...scale(point),
+      errorAxes: point.errorAxes.map(scale),
+    })),
+    ...(model && {
+      model: {
+        ...model,
+        points: model.points.map((point) => ({ ...point, ...scale(point) })),
+      },
+    }),
+  };
+}
+
+// Offsets are not shifted between references: a stated position can be coarser
+// than the offsets themselves. 1e-9 deg is 0.004 mas.
+function frameKey({ type, reference }: AstrometrySeries): string {
+  return type === "absolute" || !reference
+    ? type
+    : `${type} ${reference.ra.toFixed(9)} ${reference.dec.toFixed(9)}`;
+}
+
+export function astrometryFrames(
+  series: readonly AstrometrySeries[],
+): AstrometryFrame[] {
+  const frames = new Map<string, AstrometryFrame>();
+  for (const item of series) {
+    const { type, unit, reference } = item;
+    const key = frameKey(item);
+    const frame = frames.get(key);
+    if (frame) {
+      frame.series.push(inUnit(item, frame.unit));
+    } else {
+      frames.set(key, {
+        key,
+        type,
+        unit,
+        ...(reference && { reference }),
+        series: [item],
+      });
+    }
+  }
+  return [...frames.values()];
 }
 
 export function astrometryPlotCoordinates(
