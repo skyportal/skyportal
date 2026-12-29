@@ -113,7 +113,8 @@ const PostActions = ({ item, obj }: PostActionsProps) => {
   if (!objId || !obj) return null;
 
   const { author } = item;
-  const { classification, prediction, reactions } = obj;
+  const { classification, reactions } = obj;
+  const prediction = item.astronote ? null : obj.prediction;
   const highlighted = Boolean(obj.highlight?.highlighted_by_me);
   const highlightCount = obj.highlight?.count ?? 0;
   const result = prediction && predictionText(prediction);
