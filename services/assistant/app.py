@@ -43,6 +43,7 @@ from skyportal.models import (
 from skyportal.utils.app import app_worker_urls
 from skyportal.utils.assistant import (
     SERVICE_TOKEN_PREFIX,
+    SOURCE_NOTEBOOK_TOOLS,
     SOURCE_PROPOSAL_TOOLS,
     anthropic_reply,
     anthropic_request,
@@ -51,11 +52,14 @@ from skyportal.utils.assistant import (
     build_messages,
     chat_payload,
     check_analysis_request,
+    check_notebook_cell_request,
     condense,
     decode_json_arguments,
+    format_notebook_context,
     is_anthropic,
     lift_active_pipeline,
     merge_deltas,
+    offered_notebook_cell,
     offered_run,
     offered_tools,
     page_refusal,
@@ -227,6 +231,10 @@ def call_tool(
         )
         service = check_analysis_request(arguments, services, schema)
         return offered_run(arguments, service)
+    if name in SOURCE_NOTEBOOK_TOOLS:
+        # Offered, never run here: the cell runs in the browser once it is inserted.
+        checked = check_notebook_cell_request(arguments, schema)
+        return offered_notebook_cell(checked)
     result = _rpc(
         token,
         "tools/call",
@@ -987,7 +995,7 @@ def permitted_task_query(session, query_id, bot_id, context_type, context_id):
 CHANNEL_LOCKS = {}
 
 
-def respond(message_id):
+def respond(message_id, notebook_context=None):
     """Answer a message once the earlier ones of its chat have their answers."""
     with DBSession() as session:
         asked = session.execute(
@@ -998,12 +1006,12 @@ def respond(message_id):
             ).where(AssistantMessage.id == message_id)
         ).first()
     if asked is None or asked.run_status is not None:
-        return answer_message(message_id)
+        return answer_message(message_id, notebook_context=notebook_context)
     with CHANNEL_LOCKS.setdefault((asked.user_id, asked.channel), threading.Lock()):
-        answer_message(message_id)
+        answer_message(message_id, notebook_context=notebook_context)
 
 
-def answer_message(message_id):
+def answer_message(message_id, notebook_context=None):
     session_context_id.set(uuid.uuid4().hex)
     try:
         with DBSession() as session:
@@ -1050,11 +1058,16 @@ def answer_message(message_id):
                 session, requester_id, context_id
             ):
                 context_type = context_id = None
-            detail = (
-                filter_survey_note(session, context_id)
-                if context_type == "filter"
-                else None
-            )
+            detail_parts = []
+            if context_type == "filter":
+                survey_note = filter_survey_note(session, context_id)
+                if survey_note:
+                    detail_parts.append(survey_note)
+            if context_type == "source" and notebook_context:
+                nb_note = format_notebook_context(notebook_context)
+                if nb_note:
+                    detail_parts.append(nb_note)
+            detail = "\n\n".join(detail_parts) or None
             token_id = None if task else service_token(session, requester_id).id
             analysis_id = None if task else triggering_analysis(session, message, user)
 
@@ -1253,7 +1266,10 @@ class AssistantHandler(tornado.web.RequestHandler):
             )
 
         # Answer out of band: the caller is the API, not a user waiting.
-        IOLoop.current().run_in_executor(None, lambda: respond(data["message_id"]))
+        notebook_context = data.get("notebook_context")
+        IOLoop.current().run_in_executor(
+            None, lambda: respond(data["message_id"], notebook_context=notebook_context)
+        )
         return self.write({"status": "success"})
 
 

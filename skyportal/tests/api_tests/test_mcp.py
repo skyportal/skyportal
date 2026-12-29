@@ -147,6 +147,7 @@ def test_mcp_tools_list(view_only_token):
         "get_tns_classification_reports",
         "get_roman_coverage",
         "run_analysis",
+        "propose_notebook_cell",
         "get_comments",
         "post_comment",
         "get_gcn_events",

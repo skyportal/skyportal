@@ -37,6 +37,7 @@ import FeatureAnnouncementProvider from "../FeatureAnnouncementProvider";
 import SiteAnnouncementBanner from "../announcements/SiteAnnouncementBanner";
 import TermsOfServiceDialog from "../TermsOfServiceDialog";
 import { CommentPanelProvider } from "../../contexts/CommentPanelContext";
+import { NotebookBridgeProvider } from "../../contexts/NotebookBridgeContext";
 
 const CommentPanel = React.lazy(() => import("../comment/CommentPanel"));
 
@@ -164,7 +165,9 @@ root.render(
       <Theme {% if testing %} disableTransitions {% endif %}>
         <BrowserRouter basename="/">
           <CommentPanelProvider>
-            <MainContentInternal root={`${window.location.host}/`} />
+            <NotebookBridgeProvider>
+              <MainContentInternal root={`${window.location.host}/`} />
+            </NotebookBridgeProvider>
           </CommentPanelProvider>
         </BrowserRouter>
       </Theme>
