@@ -4,9 +4,10 @@ import uuid
 import pytest
 import sqlalchemy as sa
 
-from skyportal.models import DBSession, SharingServiceSubmission, Spectrum
+from skyportal.model_util import create_token, delete_token
+from skyportal.models import DBSession, Role, SharingServiceSubmission, Spectrum
 from skyportal.tests import api
-from skyportal.tests.fixtures import InstrumentFactory
+from skyportal.tests.fixtures import InstrumentFactory, UserFactory
 
 
 @pytest.fixture()
@@ -1085,3 +1086,78 @@ def test_a_reclassification_after_a_sent_tns_report_files_another(
     submissions = _submissions(tns_classification_service, super_admin_token)
     (new,) = [s for s in submissions if s["tns_status"] == "pending"]
     assert new["tns_report_classification_id"] == ia_id
+
+
+@pytest.mark.parametrize(
+    "person_class, reports_person", [("Ia", True), ("Supernova", False)]
+)
+def test_a_bot_reports_the_classification_of_a_person_it_agrees_with(
+    person_class,
+    reports_person,
+    tns_classification_service,
+    public_source,
+    public_group,
+    public_taxonomy,
+    classification_token,
+    super_admin_token,
+    user,
+):
+    bot = UserFactory(
+        groups=[public_group],
+        roles=[DBSession().scalar(sa.select(Role).where(Role.id == "Full user"))],
+        affiliations=["CIT"],
+        is_bot=True,
+    )
+    bot_id = bot.id
+    bot_token = create_token(ACLs=["Classify"], user_id=bot_id, name=str(uuid.uuid4()))
+    try:
+        group_url = (
+            f"sharing_service/{tns_classification_service}/group/{public_group.id}"
+        )
+        status, data = api(
+            "PUT",
+            group_url,
+            data={"auto_sharing_allow_bots": True},
+            token=super_admin_token,
+        )
+        assert status == 200, data
+        status, data = api(
+            "POST",
+            f"{group_url}/auto_publisher",
+            data={"user_ids": [bot_id]},
+            token=super_admin_token,
+        )
+        assert status == 200, data
+        _update_obj(public_source.id, {"tns_name": "2026abc"}, super_admin_token)
+
+        _update_spectra(
+            public_source.id, {"auto_report_to_tns": False}, super_admin_token
+        )
+        person_id = _classify(
+            public_source.id,
+            public_taxonomy.id,
+            public_group.id,
+            classification_token,
+            classification=person_class,
+        )
+        assert _submissions(tns_classification_service, super_admin_token) == []
+        _update_spectra(
+            public_source.id, {"auto_report_to_tns": True}, super_admin_token
+        )
+        classification_id = _classify(
+            public_source.id, public_taxonomy.id, public_group.id, bot_token
+        )
+
+        (submission,) = _submissions(tns_classification_service, super_admin_token)
+        assert submission["user_id"] == (user.id if reports_person else bot_id)
+        assert submission["tns_report_classification_id"] == (
+            person_id if reports_person else classification_id
+        )
+    finally:
+        api(
+            "DELETE",
+            f"sharing_service/{tns_classification_service}",
+            token=super_admin_token,
+        )
+        delete_token(bot_token)
+        UserFactory.teardown(bot_id)
