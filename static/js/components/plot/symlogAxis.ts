@@ -1,5 +1,5 @@
-// Symmetric log (symlog) helpers for plotting spectra with both bright emission
-// lines and negative flux values on a single continuous y-axis split at 0:
+// Symmetric log (symlog) helpers for plotting bright and negative flux values on
+// a single continuous y-axis split at 0:
 //   T(y) = sign(y) * log10(1 + |y| / linthresh)
 // Linear for |y| << linthresh, base-10 logarithmic for |y| >> linthresh.
 
