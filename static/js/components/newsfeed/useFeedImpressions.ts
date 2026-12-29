@@ -4,6 +4,8 @@ import { useRecordFeedImpressionsMutation } from "../../ducks/newsFeed";
 import type { ActivityItem } from "../../ducks/users";
 
 const MIN_DWELL_MS = 1500;
+// Dwell from which the server counts a card as a taste signal.
+const TASTE_DWELL_MS = 4000;
 const FLUSH_INTERVAL_MS = 5000;
 
 export const feedImpressionKey = (item: ActivityItem): string | null => {
@@ -22,52 +24,43 @@ export const feedImpressionKey = (item: ActivityItem): string | null => {
 /**
  * Observe rendered feed cards via IntersectionObserver and batch scroll-past
  * impressions (key + dwell duration) to `/api/newsfeed/impressions` without
- * invalidating or re-ordering the live feed.
+ * invalidating or re-ordering the live feed. Each card is sent once: when it
+ * leaves the screen or once it has been read for long enough.
  */
 const useFeedImpressions = (
   containerRef: RefObject<HTMLElement | null>,
   enabled: boolean,
-  observeVersion: number,
 ) => {
   const [recordImpressions] = useRecordFeedImpressionsMutation();
   const recordRef = useRef(recordImpressions);
-  const visibleSinceRef = useRef<Map<string, number>>(new Map());
   const pendingRef = useRef<Map<string, number>>(new Map());
+  const sentRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     recordRef.current = recordImpressions;
   }, [recordImpressions]);
 
-  const queueDwell = useCallback((key: string, dwellMs: number) => {
-    if (dwellMs < MIN_DWELL_MS) return;
-    const prev = pendingRef.current.get(key) ?? 0;
-    pendingRef.current.set(key, Math.max(prev, Math.round(dwellMs)));
+  const queue = useCallback((key: string, dwellMs: number) => {
+    if (dwellMs < MIN_DWELL_MS || sentRef.current.has(key)) return;
+    sentRef.current.add(key);
+    pendingRef.current.set(key, Math.round(dwellMs));
   }, []);
 
-  const flush = useCallback(() => {
-    const now = Date.now();
-    // Snapshot currently visible cards that have already met the dwell threshold
-    // while keeping them tracked in case the user keeps reading them.
-    visibleSinceRef.current.forEach((enterTime, key) => {
-      const dwell = now - enterTime;
-      if (dwell >= MIN_DWELL_MS) {
-        queueDwell(key, dwell);
-      }
-    });
+  const send = useCallback(() => {
     if (!pendingRef.current.size) return;
     const items = Array.from(pendingRef.current.entries()).map(
       ([key, dwell_ms]) => ({ key, dwell_ms }),
     );
     pendingRef.current.clear();
     recordRef.current({ items });
-  }, [queueDwell]);
+  }, []);
 
   const markSeen = useCallback(
-    (key: string | null, dwellMs = 4000) => {
-      if (!key) return;
-      queueDwell(key, dwellMs);
+    (key: string) => {
+      queue(key, MIN_DWELL_MS);
+      send();
     },
-    [queueDwell],
+    [queue, send],
   );
 
   useEffect(() => {
@@ -76,7 +69,7 @@ const useFeedImpressions = (
     }
     const root = containerRef.current;
     if (!root) return undefined;
-    const visibleSince = visibleSinceRef.current;
+    const visibleSince = new Map<string, number>();
 
     const observer = new IntersectionObserver(
       (entries) => {
@@ -85,14 +78,12 @@ const useFeedImpressions = (
           const key = entry.target.getAttribute("data-impression-key");
           if (!key) return;
           if (entry.isIntersecting) {
-            if (!visibleSince.has(key)) {
-              visibleSince.set(key, now);
-            }
+            if (!visibleSince.has(key)) visibleSince.set(key, now);
           } else {
             const enterTime = visibleSince.get(key);
             if (enterTime !== undefined) {
               visibleSince.delete(key);
-              queueDwell(key, now - enterTime);
+              if (!document.hidden) queue(key, now - enterTime);
             }
           }
         });
@@ -110,10 +101,25 @@ const useFeedImpressions = (
     const mutationObserver = new MutationObserver(observeNodes);
     mutationObserver.observe(root, { childList: true, subtree: true });
 
-    const interval = window.setInterval(flush, FLUSH_INTERVAL_MS);
+    const queueVisible = (minDwellMs: number) => {
+      const now = Date.now();
+      visibleSince.forEach((enterTime, key) => {
+        if (now - enterTime >= minDwellMs) queue(key, now - enterTime);
+      });
+    };
+
+    const interval = window.setInterval(() => {
+      if (document.hidden) return;
+      queueVisible(TASTE_DWELL_MS);
+      send();
+    }, FLUSH_INTERVAL_MS);
     const onVisibilityChange = () => {
-      if (document.visibilityState === "hidden") {
-        flush();
+      if (document.hidden) {
+        queueVisible(MIN_DWELL_MS);
+        send();
+      } else {
+        const now = Date.now();
+        visibleSince.forEach((_, key) => visibleSince.set(key, now));
       }
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -123,10 +129,10 @@ const useFeedImpressions = (
       mutationObserver.disconnect();
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", onVisibilityChange);
-      flush();
-      visibleSince.clear();
+      if (!document.hidden) queueVisible(MIN_DWELL_MS);
+      send();
     };
-  }, [containerRef, enabled, observeVersion, flush, queueDwell]);
+  }, [containerRef, enabled, queue, send]);
 
   return { markSeen };
 };

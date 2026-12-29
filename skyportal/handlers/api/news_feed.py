@@ -5,15 +5,15 @@ from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 
 import sqlalchemy as sa
+from sqlalchemy import desc, func, or_
+from sqlalchemy.orm import load_only, selectinload
+
+from baselayer.app.access import auth_or_token
 from skyportal_py_models.news_feed import (
     DEFAULT_NEWSFEED_ITEMS,
     MAX_NEWSFEED_ITEMS,
     NewsFeedGetQuery,
 )
-from sqlalchemy import desc, func, or_
-from sqlalchemy.orm import load_only, selectinload
-
-from baselayer.app.access import auth_or_token
 
 from ...models import (
     HIGHLIGHT_WINDOW_DAYS,
@@ -996,7 +996,11 @@ def _impression_key(item):
 
 
 def _parse_impressions(preferences, now):
-    """Parse bounded recent feed impressions from ``User.preferences``."""
+    """Recent feed impressions from ``User.preferences``, as they stood at ``now``.
+
+    The pages of a feed share the ranking of their first page, so cards seen
+    since then keep the state they had before.
+    """
     raw = (preferences or {}).get("newsFeedImpressions")
     if not isinstance(raw, dict):
         return {}
@@ -1005,22 +1009,30 @@ def _parse_impressions(preferences, now):
     for key, entry in raw.items():
         if not isinstance(key, str) or not isinstance(entry, dict):
             continue
-        ts_raw = entry.get("last_seen")
-        if not isinstance(ts_raw, str):
-            continue
-        try:
-            last_seen = datetime.fromisoformat(ts_raw.rstrip("Z")).replace(tzinfo=None)
-        except ValueError:
-            continue
-        if last_seen < cutoff:
-            continue
-        try:
-            count = max(1, int(entry.get("count", 1)))
-            dwell_ms = max(0, int(entry.get("dwell_ms", 0)))
-        except (TypeError, ValueError):
-            count, dwell_ms = 1, 0
-        parsed[key] = (last_seen, count, dwell_ms)
+        for state in (entry, entry.get("before")):
+            seen = _parse_impression_state(state)
+            if seen is not None and seen[0] <= now:
+                if seen[0] >= cutoff:
+                    parsed[key] = seen
+                break
     return parsed
+
+
+def _parse_impression_state(state):
+    if not isinstance(state, dict) or not isinstance(state.get("last_seen"), str):
+        return None
+    try:
+        last_seen = datetime.fromisoformat(state["last_seen"].rstrip("Z")).replace(
+            tzinfo=None
+        )
+    except ValueError:
+        return None
+    try:
+        count = max(1, int(state.get("count", 1)))
+        dwell_ms = max(0, int(state.get("dwell_ms", 0)))
+    except (TypeError, ValueError):
+        count, dwell_ms = 1, 0
+    return last_seen, count, dwell_ms
 
 
 def _impression_decay(count):
@@ -2457,7 +2469,7 @@ class NewsFeedImpressionsHandler(BaseHandler):
         if not isinstance(raw_items, list):
             return self.error("`items` must be a list of {key, dwell_ms} objects")
 
-        cleaned = []
+        cleaned = {}
         for entry in raw_items[:100]:
             if not isinstance(entry, dict):
                 continue
@@ -2473,7 +2485,7 @@ class NewsFeedImpressionsHandler(BaseHandler):
             except (TypeError, ValueError):
                 dwell_ms = 0
             dwell_ms = max(0, min(dwell_ms, 300_000))
-            cleaned.append((key, dwell_ms))
+            cleaned[key] = max(dwell_ms, cleaned.get(key, 0))
 
         if not cleaned:
             return self.success(data={"recorded": 0})
@@ -2494,47 +2506,36 @@ class NewsFeedImpressionsHandler(BaseHandler):
             stored = dict(existing_raw) if isinstance(existing_raw, dict) else {}
 
             # Prune expired or malformed entries before merging the new batch.
-            pruned = {}
-            for key, entry in stored.items():
-                if not isinstance(key, str) or not isinstance(entry, dict):
-                    continue
-                ts_raw = entry.get("last_seen")
-                if not isinstance(ts_raw, str):
-                    continue
-                try:
-                    ts = datetime.fromisoformat(ts_raw.rstrip("Z")).replace(tzinfo=None)
-                except ValueError:
-                    continue
-                if ts >= cutoff:
-                    pruned[key] = entry
+            states = {
+                key: _parse_impression_state(entry) for key, entry in stored.items()
+            }
+            pruned = {
+                key: stored[key]
+                for key, state in states.items()
+                if state is not None and state[0] >= cutoff
+            }
 
-            for key, dwell_ms in cleaned:
-                prev = pruned.get(key)
-                if prev is not None:
-                    try:
-                        prev_ts = datetime.fromisoformat(
-                            prev["last_seen"].rstrip("Z")
-                        ).replace(tzinfo=None)
-                    except (KeyError, ValueError, AttributeError):
-                        prev_ts = None
-                    prev_count = max(1, int(prev.get("count", 1)))
-                    prev_dwell = max(0, int(prev.get("dwell_ms", 0)))
-                    same_session = (
-                        prev_ts is not None
-                        and (now - prev_ts).total_seconds()
-                        < IMPRESSION_SESSION_GAP_SECONDS
-                    )
-                    pruned[key] = {
-                        "last_seen": now_iso,
-                        "count": prev_count if same_session else prev_count + 1,
-                        "dwell_ms": max(prev_dwell, dwell_ms),
+            for key, dwell_ms in cleaned.items():
+                count = 1
+                before = None
+                if key in pruned:
+                    prev_ts, count, prev_dwell = states[key]
+                    before = {
+                        "last_seen": prev_ts.isoformat(),
+                        "count": count,
+                        "dwell_ms": prev_dwell,
                     }
-                else:
-                    pruned[key] = {
-                        "last_seen": now_iso,
-                        "count": 1,
-                        "dwell_ms": dwell_ms,
-                    }
+                    if (
+                        now - prev_ts
+                    ).total_seconds() >= IMPRESSION_SESSION_GAP_SECONDS:
+                        count += 1
+                    dwell_ms = max(prev_dwell, dwell_ms)
+                pruned[key] = {
+                    "last_seen": now_iso,
+                    "count": count,
+                    "dwell_ms": dwell_ms,
+                    "before": before,
+                }
 
             if len(pruned) > IMPRESSION_MAX_ENTRIES:
                 ordered = sorted(

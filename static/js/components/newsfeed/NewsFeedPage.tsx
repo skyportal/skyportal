@@ -92,11 +92,7 @@ const NewsFeedPage = () => {
     });
   const firstPage = data?.pages[0];
   const pages = data?.pages;
-  const totalItems = useMemo(
-    () => (pages ?? []).reduce((sum, page) => sum + page.items.length, 0),
-    [pages],
-  );
-  const { markSeen } = useFeedImpressions(feedRef, true, totalItems);
+  const { markSeen } = useFeedImpressions(feedRef, !briefingActive);
 
   const briefingSlides = useMemo<BriefingSlide[]>(() => {
     if (!pages?.length) return [];
@@ -123,7 +119,7 @@ const NewsFeedPage = () => {
   const handleFocusSlide = useCallback(
     (key: string) => {
       setActiveSlideKey(key);
-      markSeen(key, 4000);
+      markSeen(key);
       const root = feedRef.current;
       if (!root) return;
       const nodes = root.querySelectorAll<HTMLElement>("[data-impression-key]");

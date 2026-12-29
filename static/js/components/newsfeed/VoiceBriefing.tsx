@@ -1,4 +1,4 @@
-import { MouseEvent, useEffect, useState } from "react";
+import { MouseEvent, useEffect, useRef, useState } from "react";
 
 import Box from "@mui/material/Box";
 import Divider from "@mui/material/Divider";
@@ -88,6 +88,12 @@ const VoiceBriefing = ({
   const currentKey = current?.key;
   const narration = current?.narration;
 
+  // A ref, so that loading more slides does not restart the current one.
+  const slideCountRef = useRef(slides.length);
+  useEffect(() => {
+    slideCountRef.current = slides.length;
+  }, [slides.length]);
+
   useEffect(() => {
     if (!active || paused || !currentKey) return undefined;
     onFocusSlide(currentKey);
@@ -96,7 +102,7 @@ const VoiceBriefing = ({
     let cancelled = false;
     const advance = () => {
       if (cancelled) return;
-      if (safeIndex + 1 >= slides.length) {
+      if (safeIndex + 1 >= slideCountRef.current) {
         setIndex(0);
         onStop();
       } else {
@@ -120,7 +126,6 @@ const VoiceBriefing = ({
     currentKey,
     narration,
     safeIndex,
-    slides.length,
     voiceName,
     rate,
     onFocusSlide,
