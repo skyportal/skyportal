@@ -49,21 +49,6 @@ from matplotlib import animation, dates
 from pydantic import Field
 from simsurvey.models import AngularTimeSeriesSource
 from simsurvey.utils import model_tools
-from skyportal_py_models.observation_plans import (
-    MAX_OBSERVATION_PLAN_REQUESTS,
-    DefaultObservationPlanPostBody,
-    DefaultObservationPlanPostResponse,
-    ObservationPlanCreateObservingRunPostBody,
-    ObservationPlanFieldsDeleteBody,
-    ObservationPlanManualPostBody,
-    ObservationPlanManualPostResponse,
-    ObservationPlanNameGetQuery,
-    ObservationPlanPlotGetQuery,
-    ObservationPlanRequestGetQuery,
-    ObservationPlanRequestPostBody,
-    ObservationPlanRequestPostResponse,
-    ObservationPlanSimSurveyGetQuery,
-)
 from sncosmo import get_bandpass
 from sqlalchemy import func
 from sqlalchemy.orm import (
@@ -87,6 +72,21 @@ from skyportal.utils.calculations import get_rise_set_time, get_target
 from skyportal.utils.observation_plan import (
     convert_plan_to_rubin_format,
     generate_observation_plan_statistics,
+)
+from skyportal_py_models.observation_plans import (
+    MAX_OBSERVATION_PLAN_REQUESTS,
+    DefaultObservationPlanPostBody,
+    DefaultObservationPlanPostResponse,
+    ObservationPlanCreateObservingRunPostBody,
+    ObservationPlanFieldsDeleteBody,
+    ObservationPlanManualPostBody,
+    ObservationPlanManualPostResponse,
+    ObservationPlanNameGetQuery,
+    ObservationPlanPlotGetQuery,
+    ObservationPlanRequestGetQuery,
+    ObservationPlanRequestPostBody,
+    ObservationPlanRequestPostResponse,
+    ObservationPlanSimSurveyGetQuery,
 )
 
 from ...models import (
@@ -567,17 +567,6 @@ async def post_survey_efficiency_analysis(
         payload["optionalInjectionParameters"] = parsed_opts
 
     if survey_sim_service is not None:
-        payload["backend"] = "survey-sim"
-        sea_row = SurveyEfficiencyForObservationPlan(
-            requester_id=user_id,
-            observation_plan_id=observation_plans[0].id,
-            payload=payload,
-            groups=observation_plan_request.target_groups,
-            status="running",
-        )
-        session.add(sea_row)
-        await session.commit()
-
         event = await session.scalar(
             sa.select(GcnEvent).where(
                 GcnEvent.id == observation_plan_request.gcnevent_id
@@ -585,11 +574,24 @@ async def post_survey_efficiency_analysis(
         )
         author = await session.get(User, user_id)
         if event is not None and author is not None:
+            payload["backend"] = "survey-sim"
             inline_obs = normalize_inline_observations(
                 observation_plans[0].planned_observations, instrument=instrument
             )
             nside = int(parsed_opts.get("skymap_nside") or DEFAULT_INLINE_SKYMAP_NSIDE)
-            inline_skymap = serialize_inline_skymap(localization, nside=nside)
+            inline_skymap = await session.run_sync(
+                lambda _: serialize_inline_skymap(localization, nside=nside)
+            )
+            sea_row = SurveyEfficiencyForObservationPlan(
+                requester_id=user_id,
+                observation_plan_id=observation_plans[0].id,
+                payload=payload,
+                groups=observation_plan_request.target_groups,
+                status="running",
+            )
+            session.add(sea_row)
+            await session.commit()
+
             analysis_params = build_survey_sim_parameters(
                 model_name=payload["modelName"],
                 number_of_injections=payload["numberInjections"],
@@ -3751,16 +3753,6 @@ class ObservationPlanSimSurveyHandler(BaseHandler):
 
             if survey_sim_service is not None:
                 payload["backend"] = "survey-sim"
-                survey_efficiency_analysis = SurveyEfficiencyForObservationPlan(
-                    requester_id=self.associated_user_object.id,
-                    observation_plan_id=observation_plans[0].id,
-                    payload=payload,
-                    groups=groups,
-                    status="running",
-                )
-                session.add(survey_efficiency_analysis)
-                await session.commit()
-
                 event = await session.scalar(
                     GcnEvent.select(self.current_user).where(
                         GcnEvent.id == observation_plan_request.gcnevent_id
@@ -3776,7 +3768,19 @@ class ObservationPlanSimSurveyHandler(BaseHandler):
                     optional_injection_parameters.get("skymap_nside")
                     or DEFAULT_INLINE_SKYMAP_NSIDE
                 )
-                inline_skymap = serialize_inline_skymap(localization, nside=nside)
+                inline_skymap = await session.run_sync(
+                    lambda _: serialize_inline_skymap(localization, nside=nside)
+                )
+                survey_efficiency_analysis = SurveyEfficiencyForObservationPlan(
+                    requester_id=self.associated_user_object.id,
+                    observation_plan_id=observation_plans[0].id,
+                    payload=payload,
+                    groups=groups,
+                    status="running",
+                )
+                session.add(survey_efficiency_analysis)
+                await session.commit()
+
                 analysis_params = build_survey_sim_parameters(
                     model_name=model_name,
                     number_of_injections=number_of_injections,

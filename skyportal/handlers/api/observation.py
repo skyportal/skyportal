@@ -19,6 +19,18 @@ from astropy.time import Time, TimeDelta
 from marshmallow.exceptions import ValidationError
 from pydantic import BaseModel, ConfigDict, Field
 from regions import Regions
+from sqlalchemy.orm import (
+    joinedload,
+    selectinload,
+    undefer,
+)
+from tornado.ioloop import IOLoop
+
+from baselayer.app.access import auth_or_token, permissions
+from baselayer.app.custom_exceptions import AccessError
+from baselayer.app.env import load_env
+from baselayer.app.flow import Flow
+from baselayer.log import make_log
 from skyportal_py_models.observations import (
     MAX_OBSERVATIONS,
     ObservationAirmassPostBody,
@@ -34,18 +46,6 @@ from skyportal_py_models.observations import (
     ObservationTreasureMapPostBody,
     ObservationTreasureMapPostQuery,
 )
-from sqlalchemy.orm import (
-    joinedload,
-    selectinload,
-    undefer,
-)
-from tornado.ioloop import IOLoop
-
-from baselayer.app.access import auth_or_token, permissions
-from baselayer.app.custom_exceptions import AccessError
-from baselayer.app.env import load_env
-from baselayer.app.flow import Flow
-from baselayer.log import make_log
 
 from ...models import (
     Allocation,
@@ -62,6 +62,7 @@ from ...models import (
     SurveyEfficiencyForObservationPlan,
     SurveyEfficiencyForObservations,
     Telescope,
+    User,
     new_session,
 )
 from ...models.schema import ObservationExternalAPIHandlerPost
@@ -2154,6 +2155,7 @@ class ObservationSimSurveyHandler(BaseHandler):
         from ...utils.survey_sim import (
             ALL_EFFICIENCY_MODEL_NAMES,
             DEFAULT_INLINE_SKYMAP_NSIDE,
+            DEFAULT_MAX_INLINE_OBSERVATIONS,
             LEGACY_SIMSURVEY_MODELS,
             build_survey_sim_parameters,
             dispatch_survey_sim_analysis,
@@ -2264,6 +2266,31 @@ class ObservationSimSurveyHandler(BaseHandler):
             }
             if survey_sim_service is not None:
                 payload["backend"] = "survey-sim"
+                obs_data = await get_observations(
+                    session,
+                    start_date,
+                    end_date,
+                    telescope_name=instrument.telescope.name,
+                    instrument_name=instrument.name,
+                    localization_dateobs=localization.dateobs,
+                    localization_name=localization.localization_name,
+                    localization_cumprob=localization_cumprob,
+                    n_per_page=DEFAULT_MAX_INLINE_OBSERVATIONS,
+                )
+                inline_obs = normalize_inline_observations(
+                    obs_data.get("observations") or [], instrument=instrument
+                )
+                if not inline_obs:
+                    return self.error(
+                        "Need at least one observation to evaluate efficiency"
+                    )
+                nside = int(
+                    optional_injection_parameters.get("skymap_nside")
+                    or DEFAULT_INLINE_SKYMAP_NSIDE
+                )
+                inline_skymap = await session.run_sync(
+                    lambda _: serialize_inline_skymap(localization, nside=nside)
+                )
 
             survey_efficiency_analysis = SurveyEfficiencyForObservations(
                 requester_id=self.associated_user_object.id,
@@ -2281,32 +2308,6 @@ class ObservationSimSurveyHandler(BaseHandler):
             sea_id = survey_efficiency_analysis.id
 
             if survey_sim_service is not None:
-                obs_data = await get_observations(
-                    session,
-                    start_date,
-                    end_date,
-                    telescope_name=instrument.telescope.name,
-                    instrument_name=instrument.name,
-                    localization_dateobs=localization.dateobs,
-                    localization_name=localization.localization_name,
-                    localization_cumprob=localization_cumprob,
-                )
-                inline_obs = normalize_inline_observations(
-                    obs_data.get("observations") or [], instrument=instrument
-                )
-                if not inline_obs:
-                    survey_efficiency_analysis.status = (
-                        "failed: no matching observations found"
-                    )
-                    await session.commit()
-                    return self.error(
-                        "Need at least one observation to evaluate efficiency"
-                    )
-                nside = int(
-                    optional_injection_parameters.get("skymap_nside")
-                    or DEFAULT_INLINE_SKYMAP_NSIDE
-                )
-                inline_skymap = serialize_inline_skymap(localization, nside=nside)
                 author = await session.get(User, self.associated_user_object.id)
                 analysis_params = build_survey_sim_parameters(
                     model_name=model_name,

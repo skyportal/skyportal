@@ -1,18 +1,19 @@
 from typing import Annotated
 
 from pydantic import Field
-from skyportal_py_models.analysis import AnalysisWebhookPostBody
 from sqlalchemy.orm import selectinload
 
 from baselayer.app import models as baselayer_models
 from baselayer.app.env import load_env
 from baselayer.app.flow import Flow
 from baselayer.log import make_log
+from skyportal_py_models.analysis import AnalysisWebhookPostBody
 
 from ...models import Annotation, Classification, Group, ObjAnalysis, Source, Taxonomy
 from ...utils.embedding_store import delete_embedding, upsert_embedding
 from ...utils.embedding_store_config import summary_embeddings_enabled
 from ...utils.naive_datetime import utcnow_naive
+from ...utils.survey_sim import sync_survey_sim_results
 from ..base import BaseHandler
 from .analysis import start_request_timeout_message
 from .candidate.candidate import (
@@ -95,6 +96,10 @@ class AnalysisWebhookHandler(BaseHandler):
                     analysis.duration = (
                         analysis.last_activity - last_active
                     ).total_seconds()
+                    if analysis_resource_type.lower() == "gcn_event":
+                        await session.run_sync(
+                            sync_survey_sim_results, analysis, None, succeeded=False
+                        )
                     await session.commit()
                     return self.error("Token has expired", status=400)
 
@@ -138,10 +143,8 @@ class AnalysisWebhookHandler(BaseHandler):
                     session, analysis, results
                 )
             elif analysis_resource_type.lower() == "gcn_event":
-                from ...utils.survey_sim import sync_survey_sim_webhook_results
-
-                extra_notifications = await sync_survey_sim_webhook_results(
-                    session,
+                extra_notifications = await session.run_sync(
+                    sync_survey_sim_results,
                     analysis,
                     results,
                     succeeded=(body.status or "error") == "success",

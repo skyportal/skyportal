@@ -359,13 +359,14 @@ def serialize_inline_skymap(
     return out
 
 
-async def fetch_inline_observations_for_plan(
+def fetch_inline_observations_for_plan(
     session,
     observation_plan_request_id: int,
+    user,
     *,
     default_depth: float = DEFAULT_OBSERVATION_DEPTH,
 ) -> tuple[list[dict[str, Any]], str | None]:
-    """Load and normalize planned observations for an ObservationPlanRequest."""
+    """Load and normalize the planned observations of a request ``user`` can read."""
     from ..models import (
         Allocation,
         EventObservationPlan,
@@ -373,8 +374,8 @@ async def fetch_inline_observations_for_plan(
         PlannedObservation,
     )
 
-    req = await session.scalar(
-        sa.select(ObservationPlanRequest)
+    req = session.scalar(
+        ObservationPlanRequest.select(user)
         .where(ObservationPlanRequest.id == int(observation_plan_request_id))
         .options(
             selectinload(ObservationPlanRequest.observation_plans)
@@ -386,7 +387,9 @@ async def fetch_inline_observations_for_plan(
         )
     )
     if req is None:
-        return [], None
+        raise ValueError(
+            f"Could not find observation plan request {observation_plan_request_id}"
+        )
     instrument = req.allocation.instrument if req.allocation is not None else None
     planned = [
         obs
@@ -401,7 +404,7 @@ async def fetch_inline_observations_for_plan(
     )
 
 
-async def fetch_inline_executed_observations(
+def fetch_inline_executed_observations(
     session,
     *,
     instrument_id: int | None = None,
@@ -417,18 +420,17 @@ async def fetch_inline_executed_observations(
     from ..models import (
         ExecutedObservation,
         Instrument,
-        InstrumentField,
         InstrumentFieldTile,
         LocalizationTile,
     )
 
     instrument = None
     if instrument_id is not None:
-        instrument = await session.scalar(
+        instrument = session.scalar(
             sa.select(Instrument).where(Instrument.id == int(instrument_id))
         )
     elif instrument_name:
-        instrument = await session.scalar(
+        instrument = session.scalar(
             sa.select(Instrument).where(
                 sa.func.lower(Instrument.name) == str(instrument_name).strip().lower()
             )
@@ -450,37 +452,41 @@ async def fetch_inline_executed_observations(
     # Filter to fields overlapping the requested localization credible region
     # when localization tiles are populated.
     if localization is not None and localization_cumprob is not None:
-        tile_ids_subq = (
-            sa.select(
-                LocalizationTile.id,
-                sa.func.sum(LocalizationTile.probdensity * LocalizationTile.area)
-                .over(order_by=LocalizationTile.probdensity.desc())
-                .label("cumprob"),
-            )
-            .where(LocalizationTile.localization_id == localization.id)
-            .subquery()
-        )
-        matching_fields = (
-            sa.select(InstrumentFieldTile.instrument_field_id)
-            .join(
-                tile_ids_subq,
-                InstrumentFieldTile.localizationtile_id == tile_ids_subq.c.id,
-            )
-            .where(tile_ids_subq.c.cumprob <= float(localization_cumprob))
-            .distinct()
-        )
-        has_tiles = await session.scalar(
-            sa.select(LocalizationTile.id)
-            .where(LocalizationTile.localization_id == localization.id)
-            .limit(1)
+        in_localization = LocalizationTile.localization_id == localization.id
+        has_tiles = session.scalar(
+            sa.select(LocalizationTile.localization_id).where(in_localization).limit(1)
         )
         if has_tiles is not None:
-            stmt = stmt.join(
-                InstrumentField,
-                ExecutedObservation.instrument_field_id == InstrumentField.id,
-            ).where(InstrumentField.id.in_(matching_fields))
+            tiles = (
+                sa.select(
+                    LocalizationTile.probdensity,
+                    sa.func.sum(
+                        LocalizationTile.probdensity * LocalizationTile.healpix.area
+                    )
+                    .over(order_by=LocalizationTile.probdensity.desc())
+                    .label("cumprob"),
+                )
+                .where(in_localization)
+                .subquery()
+            )
+            min_probdensity = (
+                sa.select(sa.func.min(tiles.c.probdensity))
+                .where(tiles.c.cumprob <= float(localization_cumprob))
+                .scalar_subquery()
+            )
+            field_ids = session.scalars(
+                sa.select(InstrumentFieldTile.instrument_field_id)
+                .where(
+                    in_localization,
+                    LocalizationTile.probdensity >= min_probdensity,
+                    InstrumentFieldTile.instrument_id == instrument.id,
+                    InstrumentFieldTile.healpix.overlaps(LocalizationTile.healpix),
+                )
+                .distinct()
+            ).all()
+            stmt = stmt.where(ExecutedObservation.instrument_field_id.in_(field_ids))
 
-    rows = (await session.scalars(stmt.limit(int(max_observations)))).unique().all()
+    rows = session.scalars(stmt.limit(int(max_observations))).unique().all()
     return (
         normalize_inline_observations(
             rows, instrument=instrument, default_depth=default_depth
@@ -489,10 +495,11 @@ async def fetch_inline_executed_observations(
     )
 
 
-async def populate_inline_survey_sim_inputs(
+def populate_inline_survey_sim_inputs(
     session,
     inputs: dict[str, Any],
     *,
+    user,
     event,
     localization,
     analysis_parameters: dict[str, Any],
@@ -522,9 +529,10 @@ async def populate_inline_survey_sim_inputs(
         obs: list[dict[str, Any]] = []
         inst_name: str | None = None
         if outbound.get("observation_plan_id"):
-            obs, inst_name = await fetch_inline_observations_for_plan(
+            obs, inst_name = fetch_inline_observations_for_plan(
                 session,
                 int(outbound["observation_plan_id"]),
+                user,
                 default_depth=default_depth,
             )
         elif outbound.get("instrument_name") or outbound.get("instrument"):
@@ -543,7 +551,7 @@ async def populate_inline_survey_sim_inputs(
                 end_dt = datetime.datetime.fromisoformat(
                     str(outbound["end_date"]).replace("Z", "+00:00")
                 ).replace(tzinfo=None)
-            obs, inst_name = await fetch_inline_executed_observations(
+            obs, inst_name = fetch_inline_executed_observations(
                 session,
                 instrument_name=str(inst_query),
                 start_date=start_dt,
@@ -554,119 +562,6 @@ async def populate_inline_survey_sim_inputs(
                 ),
                 default_depth=default_depth,
             )
-        if obs:
-            outbound["observations"] = obs
-            if inst_name and not outbound.get("instrument_name"):
-                outbound["instrument_name"] = inst_name
-
-    if outbound.get("skymap") and outbound.get("observations"):
-        outbound["stage_from_skyportal"] = False
-        gcn_payload = inputs.get("gcn_event")
-        if isinstance(gcn_payload, dict):
-            gcn_payload.pop("skymap_url", None)
-        outbound.pop("skymap_url", None)
-
-    inputs["analysis_parameters"] = outbound
-
-
-def populate_inline_survey_sim_inputs_sync(
-    session,
-    inputs: dict[str, Any],
-    *,
-    event,
-    localization,
-    analysis_parameters: dict[str, Any],
-) -> None:
-    """Sync counterpart of ``populate_inline_survey_sim_inputs`` for sync callers."""
-    from ..models import (
-        Allocation,
-        EventObservationPlan,
-        ExecutedObservation,
-        Instrument,
-        ObservationPlanRequest,
-        PlannedObservation,
-    )
-
-    outbound = dict(analysis_parameters or {})
-    mode = str(outbound.get("mode") or "auto").strip().lower()
-    if mode == "population_sim" or outbound.get("survey"):
-        return
-
-    nside = int(outbound.get("skymap_nside") or DEFAULT_INLINE_SKYMAP_NSIDE)
-    default_depth = float(outbound.get("default_depth") or DEFAULT_OBSERVATION_DEPTH)
-
-    if not outbound.get("skymap") and localization is not None:
-        try:
-            skymap = serialize_inline_skymap(localization, nside=nside)
-            if skymap is not None:
-                outbound["skymap"] = skymap
-        except Exception as exc:  # noqa: BLE001
-            log(f"Could not inline skymap for survey-sim: {exc}")
-
-    if not outbound.get("observations"):
-        obs: list[dict[str, Any]] = []
-        inst_name: str | None = None
-        if outbound.get("observation_plan_id"):
-            req = session.scalars(
-                sa.select(ObservationPlanRequest)
-                .where(
-                    ObservationPlanRequest.id == int(outbound["observation_plan_id"])
-                )
-                .options(
-                    selectinload(ObservationPlanRequest.observation_plans)
-                    .selectinload(EventObservationPlan.planned_observations)
-                    .joinedload(PlannedObservation.field),
-                    selectinload(ObservationPlanRequest.allocation).selectinload(
-                        Allocation.instrument
-                    ),
-                )
-            ).first()
-            if req is not None:
-                instrument = (
-                    req.allocation.instrument if req.allocation is not None else None
-                )
-                planned = [
-                    row
-                    for plan in (req.observation_plans or [])
-                    for row in (plan.planned_observations or [])
-                ]
-                obs = normalize_inline_observations(
-                    planned, instrument=instrument, default_depth=default_depth
-                )
-                inst_name = instrument.name if instrument is not None else None
-        elif outbound.get("instrument_name") or outbound.get("instrument"):
-            inst_query = outbound.get("instrument_name") or outbound.get("instrument")
-            instrument = session.scalars(
-                sa.select(Instrument).where(
-                    sa.func.lower(Instrument.name) == str(inst_query).strip().lower()
-                )
-            ).first()
-            if instrument is not None:
-                start_offset = float(outbound.get("start_offset_days") or 0.0)
-                window_days = float(
-                    outbound.get("window_days") or DEFAULT_OBSERVATION_WINDOW_DAYS
-                )
-                start_dt = event.dateobs + datetime.timedelta(days=start_offset)
-                end_dt = start_dt + datetime.timedelta(days=window_days)
-                rows = (
-                    session.scalars(
-                        sa.select(ExecutedObservation)
-                        .where(
-                            ExecutedObservation.instrument_id == instrument.id,
-                            ExecutedObservation.obstime >= start_dt,
-                            ExecutedObservation.obstime <= end_dt,
-                        )
-                        .options(joinedload(ExecutedObservation.field))
-                        .order_by(ExecutedObservation.obstime.asc())
-                        .limit(DEFAULT_MAX_INLINE_OBSERVATIONS)
-                    )
-                    .unique()
-                    .all()
-                )
-                obs = normalize_inline_observations(
-                    rows, instrument=instrument, default_depth=default_depth
-                )
-                inst_name = instrument.name
         if obs:
             outbound["observations"] = obs
             if inst_name and not outbound.get("instrument_name"):
@@ -896,6 +791,7 @@ async def dispatch_survey_sim_analysis(
     SkyPortal or holding a SkyPortal API token.
     """
     from ..handlers.api.analysis import (
+        _analysis_executor,
         _localization_payload,
         _record_service_response,
         call_external_analysis_service,
@@ -967,8 +863,6 @@ async def dispatch_survey_sim_analysis(
     )
 
     if background:
-        from tornado.ioloop import IOLoop
-
         done_cb = functools.partial(
             _record_service_response,
             new_session,
@@ -976,8 +870,8 @@ async def dispatch_survey_sim_analysis(
             analysis_service_id=service_id,
             analysis_resource_type="gcn_event",
         )
-        fut = IOLoop.current().run_in_executor(None, runner)
-        fut.add_done_callback(done_cb)
+        # On the event loop it could block on a row the request still holds.
+        _analysis_executor.submit(runner).add_done_callback(done_cb)
     else:
         status_text = "pending"
         message = ""
@@ -994,18 +888,22 @@ async def dispatch_survey_sim_analysis(
             status_text = "failure"
             message = f"Failed to contact survey-sim service: {exc}"
 
-        row = await session.get(GcnEventAnalysis, analysis_id)
+        row = await session.get(GcnEventAnalysis, analysis_id, populate_existing=True)
         if row is not None and row.status == "queued":
             row.status = status_text
             if message:
                 row.status_message = message
             row.last_activity = utcnow_naive()
+            if status_text == "failure":
+                await session.run_sync(
+                    sync_survey_sim_results, row, None, succeeded=False
+                )
             await session.commit()
 
     return analysis_id
 
 
-async def sync_survey_sim_webhook_results(
+def sync_survey_sim_results(
     session,
     analysis,
     results: dict[str, Any] | None,
@@ -1066,7 +964,7 @@ async def sync_survey_sim_webhook_results(
             else None
         )
         if model_cls is not None:
-            eff_row = await session.get(model_cls, int(eff_id))
+            eff_row = session.get(model_cls, int(eff_id))
             if eff_row is not None:
                 if succeeded:
                     eff_row.lightcurves = json.dumps(summary)
@@ -1090,7 +988,7 @@ async def sync_survey_sim_webhook_results(
                         )
 
     if step_id and step_stage:
-        step = await session.scalar(
+        step = session.scalar(
             sa.select(CampaignStep)
             .where(CampaignStep.id == int(step_id))
             .options(selectinload(CampaignStep.campaign))

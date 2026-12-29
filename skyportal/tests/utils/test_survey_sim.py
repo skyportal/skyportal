@@ -27,7 +27,7 @@ from skyportal.utils.survey_sim import (
     map_model_to_survey_sim,
     normalize_inline_observations,
     serialize_inline_skymap,
-    sync_survey_sim_webhook_results,
+    sync_survey_sim_results,
 )
 
 
@@ -185,7 +185,7 @@ def test_dispatch_survey_sim_inlines_without_persisting_arrays(monkeypatch):
         async def commit(self):
             return None
 
-        async def get(self, model_cls, obj_id):
+        async def get(self, model_cls, obj_id, **kwargs):
             return added[0] if added else None
 
     from skyportal.models import AnalysisService, User
@@ -315,7 +315,7 @@ def test_extract_survey_sim_summary_wrapped_and_model_properties():
     assert plot_res["data"].startswith(b"\x89PNG")
 
 
-def test_sync_survey_sim_webhook_results_updates_eff_and_step():
+def test_sync_survey_sim_results_updates_eff_and_step():
     eff_row = SimpleNamespace(id=7, lightcurves=None, status="running")
     step_row = SimpleNamespace(
         id=99,
@@ -323,8 +323,8 @@ def test_sync_survey_sim_webhook_results_updates_eff_and_step():
         campaign=SimpleNamespace(id=3),
     )
 
-    class FakeAsyncSession:
-        async def get(self, model_cls, obj_id):
+    class FakeSession:
+        def get(self, model_cls, obj_id):
             if (
                 model_cls.__name__ == "SurveyEfficiencyForObservationPlan"
                 and obj_id == 7
@@ -332,7 +332,7 @@ def test_sync_survey_sim_webhook_results_updates_eff_and_step():
                 return eff_row
             return None
 
-        async def scalar(self, stmt):
+        def scalar(self, stmt):
             return step_row
 
     analysis = SimpleNamespace(
@@ -363,10 +363,8 @@ def test_sync_survey_sim_webhook_results_updates_eff_and_step():
         }
     }
 
-    notifs = asyncio.run(
-        sync_survey_sim_webhook_results(
-            FakeAsyncSession(), analysis, webhook_results, succeeded=True
-        )
+    notifs = sync_survey_sim_results(
+        FakeSession(), analysis, webhook_results, succeeded=True
     )
     assert eff_row.status == "complete"
     parsed = json.loads(eff_row.lightcurves)

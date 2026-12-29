@@ -22,6 +22,7 @@ from ..models import (
     GcnEventObj,
     GcnNotice,
     Group,
+    Instrument,
     InstrumentField,
     Localization,
     Obj,
@@ -1510,7 +1511,7 @@ async def run_campaign_survey_sim(campaign_id, row_id, spec):
                 selectinload(CampaignStep.request)
                 .selectinload(ObservationPlanRequest.allocation)
                 .selectinload(Allocation.instrument)
-                .selectinload(models.Instrument.telescope),
+                .selectinload(Instrument.telescope),
             )
         )
         service = await session.get(AnalysisService, spec["service_id"])
@@ -1543,15 +1544,17 @@ async def run_campaign_survey_sim(campaign_id, row_id, spec):
                 .where(Allocation.id == spec["allocation_id"])
                 .options(
                     selectinload(Allocation.instrument).selectinload(
-                        models.Instrument.telescope
+                        Instrument.telescope
                     )
                 )
             )
             if alloc is not None:
                 instrument = alloc.instrument
 
-        inline_skymap = serialize_inline_skymap(
-            localization, nside=DEFAULT_INLINE_SKYMAP_NSIDE
+        inline_skymap = await session.run_sync(
+            lambda _: serialize_inline_skymap(
+                localization, nside=DEFAULT_INLINE_SKYMAP_NSIDE
+            )
         )
         inline_obs = []
         if stage == "planned" and step.request is not None:
@@ -1563,8 +1566,8 @@ async def run_campaign_survey_sim(campaign_id, row_id, spec):
             inline_obs = normalize_inline_observations(planned, instrument=instrument)
         elif stage == "observed" and instrument is not None:
             window_days = float(sim_cfg.get("window_days", 3.0))
-            inline_obs, _ = await fetch_inline_executed_observations(
-                session,
+            inline_obs, _ = await session.run_sync(
+                fetch_inline_executed_observations,
                 instrument_id=instrument.id,
                 start_date=campaign.event.dateobs,
                 end_date=campaign.event.dateobs + timedelta(days=window_days),
@@ -1686,16 +1689,16 @@ async def run_campaign_survey_sim(campaign_id, row_id, spec):
                 "survey_sim_analysis_id": analysis_id,
             }
 
+        # The service may have answered already.
+        await session.refresh(step, ["context"], with_for_update=True)
         ctx = dict(step.context or {})
         sim_ctx = dict(ctx.get("survey_sim") or {})
         entry = dict(sim_ctx.get(stage) or {})
-        entry["analysis_id"] = analysis_id
+        if entry.get("analysis_id") != analysis_id:
+            entry["analysis_id"] = analysis_id
+            entry["status"] = "pending"
         if eff_id is not None:
             entry["survey_efficiency_id"] = eff_id
-        analysis_row = await session.get(models.GcnEventAnalysis, analysis_id)
-        entry["status"] = analysis_row.status if analysis_row is not None else "pending"
-        if analysis_row is not None and analysis_row.status_message:
-            entry["message"] = analysis_row.status_message
         sim_ctx[stage] = entry
         ctx["survey_sim"] = sim_ctx
         step.context = ctx
@@ -1880,7 +1883,7 @@ def run_campaigns(runner):
                                 run_campaign_survey_sim(
                                     campaign_id, row_id, request_id
                                 ),
-                                45,
+                                90,
                             )
                         )
                     except Exception as exc:  # noqa: BLE001
