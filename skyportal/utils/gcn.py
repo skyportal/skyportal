@@ -152,7 +152,7 @@ def get_far_tags(far):
 def get_igwn_gwalert_tags(payload):
     """Tags for an IGWN/LVK gwalert JSON alert, matching the vocabulary the
     VOEvent LVC path (get_tags) produced."""
-    tags = ["GW"]
+    tags = ["LVC", "GW"]
     if str(payload.get("alert_type", "")).upper() == "RETRACTION":
         tags.append("retracted")
         return tags
@@ -171,6 +171,8 @@ def get_igwn_gwalert_tags(payload):
         tags.append(event["pipeline"])
     if "significant" in event:
         tags.append("Significant" if event["significant"] else "Subthreshold")
+    if event.get("far") is not None:
+        tags += get_far_tags(event["far"])
     return tags
 
 

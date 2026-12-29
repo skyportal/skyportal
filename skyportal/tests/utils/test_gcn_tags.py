@@ -57,8 +57,9 @@ def test_get_json_tags_igwn_gwalert():
         assert expected in tags
     assert "Significant" in tags
 
-    # a retraction is just GW + retracted
+    # a retraction is just LVC + GW + retracted
     assert get_json_tags({"superevent_id": "S260101a", "alert_type": "RETRACTION"}) == [
+        "LVC",
         "GW",
         "retracted",
     ]
