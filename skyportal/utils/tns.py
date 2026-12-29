@@ -20,7 +20,7 @@ from .cache import Cache, cache_folder
 from .calculations import great_circle_distance
 from .parse import is_null
 from .spectrum_pointing import pointing_offset
-from .survey import OBJECT_ID_PATTERNS
+from .survey import OBJECT_ID_PATTERNS, ROMAN_TRANSIENT_ID_PATTERN
 
 env, cfg = load_env()
 
@@ -62,6 +62,7 @@ TNS_INSTRUMENT_IDS = {
     "lsstcomcam": 289,  # Rubin - LSSTComCam (commissioning camera)
     "ngps": 285,
     "ps1": [155, 257],
+    "roman": 312,
     "sedm": 149,
     "sprat": 156,
     "tspec": 109,
@@ -286,6 +287,14 @@ SNCOSMO_TO_TNSFILTER = {
     "lssti": 163,
     "lsstz": 164,
     "lssty": 165,
+    "f062": 180,
+    "f087": 181,
+    "f106": 182,
+    "f129": 183,
+    "f158": 184,
+    "f184": 185,
+    "f213": 186,
+    "f146": 187,
 }
 
 WFST_SNCOSMO_TO_TNSFILTER = {
@@ -307,6 +316,10 @@ SURVEYS = {
     "ZTF": {"discovery_data_source_id": 48, "regex": OBJECT_ID_PATTERNS["ZTF"]},
     "DECAM": {"discovery_data_source_id": 88, "regex": OBJECT_ID_PATTERNS["DECAM"]},
     "LSST": {"discovery_data_source_id": 165, "regex": OBJECT_ID_PATTERNS["LSST"]},
+    "ROMAN": {
+        "discovery_data_source_id": 228,
+        "regex": f"{OBJECT_ID_PATTERNS['ROMAN']}|{ROMAN_TRANSIENT_ID_PATTERN}",
+    },
 }
 
 
@@ -336,6 +349,8 @@ def get_tns_object_id_and_data_source_id(obj_id, photometry):
         survey = SURVEYS["ZTF"]
     elif re.match(SURVEYS["DECAM"]["regex"], obj_id):
         survey = SURVEYS["DECAM"]
+    elif re.match(SURVEYS["ROMAN"]["regex"], obj_id):
+        survey = SURVEYS["ROMAN"]
     else:  # Accept various input formats for Rubin/LSST object IDs and normalize to the TNS-friendly format
         survey = SURVEYS["LSST"]
 

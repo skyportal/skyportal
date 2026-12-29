@@ -19,6 +19,10 @@ def test_the_mapping_names_the_palomar_spectrographs():
     assert tns_instrument_id(_instrument("TSPEC")) == 109
 
 
+def test_the_mapping_names_roman():
+    assert tns_instrument_id(_instrument("ROMAN")) == 312
+
+
 def test_an_instruments_own_id_wins_over_the_mapping():
     """An instance can name an instrument TNS knows but the mapping does not."""
     assert tns_instrument_id(_instrument("SEDM", tns_id=777)) == 777
