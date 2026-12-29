@@ -482,6 +482,8 @@ def expand_tns_name_variants(names: list[str] | tuple[str, ...]) -> set[str]:
 def _clean_text(node: Any) -> str:
     if node is None:
         return ""
+    for br in node.iter("br"):
+        br.tail = " " + (br.tail or "")
     return re.sub(r"\s+", " ", node.text_content() or "").strip()
 
 
