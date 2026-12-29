@@ -138,6 +138,17 @@ ICECUBE_PIPELINE_TO_NOTICE_TYPE = {
 }
 
 
+def get_far_tags(far):
+    """Tags for the false alarm rate of a GW event, in Hz."""
+    per_year = far * 365 * 86400
+    tags = []
+    if per_year <= 1:
+        tags.append("< 1 per year")
+    if per_year <= 1 / 100:
+        tags.append("< 1 per 100 years")
+    return tags
+
+
 def get_igwn_gwalert_tags(payload):
     """Tags for an IGWN/LVK gwalert JSON alert, matching the vocabulary the
     VOEvent LVC path (get_tags) produced."""
@@ -775,13 +786,7 @@ def get_properties(root):
 
     tags_list = []
     if "FAR" in property_dict:
-        thresholds = [1, 100]
-        for threshold in thresholds:
-            if property_dict["FAR"] * (365 * 86400) <= threshold:
-                if threshold == 1:
-                    tags_list.append("< 1 per year")
-                else:
-                    tags_list.append(f"< 1 per {threshold} years")
+        tags_list += get_far_tags(property_dict["FAR"])
 
     # Get instruments if present.
     try:
