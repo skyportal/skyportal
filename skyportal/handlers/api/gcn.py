@@ -902,13 +902,7 @@ async def post_gcnevent_from_xml(
 
 
 async def post_skymap_from_notice(
-    dateobs,
-    notice_id,
-    user_id,
-    session,
-    asynchronous=True,
-    notify=True,
-    skip_planned=False,
+    dateobs, notice_id, user_id, session, asynchronous=True, notify=True
 ):
     """Post skymap to database from gcn notice."""
     user = await session.get(User, user_id)
@@ -984,7 +978,6 @@ async def post_skymap_from_notice(
                 notify=notify,
                 properties=properties,
                 tags=tags,
-                skip_planned=skip_planned,
             ),
         )
 
@@ -3614,9 +3607,7 @@ def default_plan_window(telescope, *, now=None, night_offset=0):
     return start_str, end_str, extended_to_next_night
 
 
-def add_observation_plans(
-    localization_id, user_id, parent_session=None, skip_planned=False
-):
+def add_observation_plans(localization_id, user_id, parent_session=None):
     session = new_session() if parent_session is None else parent_session
 
     try:
@@ -3676,25 +3667,8 @@ def add_observation_plans(
         default_observation_plans = (
             session.scalars(DefaultObservationPlanRequest.select(user)).unique().all()
         )
-        planned_ids = set()
-        if skip_planned:
-            planned_ids = set(
-                session.scalars(
-                    sa.select(ObservationPlanRequest.payload["default"].as_integer())
-                    .join(ObservationPlanRequest.localization)
-                    .where(
-                        ObservationPlanRequest.gcnevent_id == event.id,
-                        Localization.notice_id == notice.id,
-                    )
-                )
-            )
         gcn_observation_plans = []
         for plan in default_observation_plans:
-            if plan.id in planned_ids:
-                log(
-                    f"Skipping default observation plan {plan.id}: already made for notice {notice.id}"
-                )
-                continue
             gcn_observation_plan = {
                 "allocation_id": plan.allocation_id,
                 "filters": plan.filters,
@@ -3953,7 +3927,6 @@ def add_tiles_properties_contour_and_obsplan(
     notify=True,
     properties=None,
     tags=None,
-    skip_planned=False,
 ):
     session = new_session() if parent_session is None else parent_session
 
@@ -3967,9 +3940,7 @@ def add_tiles_properties_contour_and_obsplan(
             properties=properties,
             tags=tags,
         )
-        add_observation_plans(
-            localization_id, user_id, session, skip_planned=skip_planned
-        )
+        add_observation_plans(localization_id, user_id, session)
     except Exception as e:
         traceback.print_exc()
         log(

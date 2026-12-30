@@ -38,12 +38,7 @@ async def retry_all():
         try:
             async with models.async_plain_session_factory() as session:
                 await post_skymap_from_notice(
-                    dateobs,
-                    notice_id,
-                    sent_by_id,
-                    session,
-                    notify=False,
-                    skip_planned=True,
+                    dateobs, notice_id, sent_by_id, session, notify=False
                 )
         except Exception as e:
             log(f"No skymap yet for notice {notice_id} of event {dateobs}: {e}")
