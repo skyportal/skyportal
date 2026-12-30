@@ -105,6 +105,15 @@ def sanitize_obj_id(obj_id):
     return "".join(c if c.isalnum() else "X" for c in obj_id)
 
 
+def get_obj_magnitude(obj):
+    """
+    Get the last detected magnitude, or the TNS discovery one without detection
+    """
+    if obj.photstats and obj.photstats[0].last_detected_mag:
+        return obj.photstats[0].last_detected_mag
+    return (obj.tns_info or {}).get("discoverymag")
+
+
 def check_obj_for_mmt(obj):
     """
     Check the validity of the required object fields for an MMT request
@@ -115,8 +124,10 @@ def check_obj_for_mmt(obj):
         raise ValueError("Missing the 'ra' value on the object")
     if not obj.dec:
         raise ValueError("Missing the 'dec' value on the object")
-    if not obj.photstats or not obj.photstats[0].last_detected_mag:
-        raise ValueError("Missing the 'magnitude' value on the object")
+    if not get_obj_magnitude(obj):
+        raise ValueError(
+            "MMT needs a magnitude, but this source has no detection and no TNS discovery magnitude"
+        )
 
 
 def get_mmt_json_payload(obj, altdata, payload):
@@ -133,7 +144,7 @@ def get_mmt_json_payload(obj, altdata, payload):
         "objectid": sanitize_obj_id(obj.id),
         "ra": deg2hms(obj.ra),
         "dec": deg2dms(obj.dec),
-        "magnitude": obj.photstats[0].last_detected_mag,
+        "magnitude": get_obj_magnitude(obj),
         "epoch": 2000.0,
         "pa": payload.get("pa"),
         "pm_ra": payload.get("pm_ra"),
