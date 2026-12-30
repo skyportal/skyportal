@@ -66,7 +66,7 @@ def apply_existing_tns_report_rules(
         If None, uses submission_request.obj_id.
     """
     # if the sharing service is set up to only report objects to TNS if they are not already there,
-    # we check if an object is already on TNS (by name, or also by position for Roman)
+    # we check if an object is already on TNS (by name, or also by position for Roman and JWST)
     # and if it is, we skip the submission
     # otherwise, we submit as long as there are no reports with the same internal source name
     # (i.e. the same obj_id from the same survey)
@@ -748,10 +748,12 @@ def submit_to_tns(
             tns_internal_name, tns_data_source_id = (
                 get_tns_object_id_and_data_source_id(obj_id, photometry)
             )
-            if tns_internal_name is None or tns_data_source_id is None:
+            if tns_internal_name is None:
                 raise ValueError(
                     f"Object ID {obj_id} does not match the expected naming convention for any of the supported Surveys {SURVEYS.keys()}."
                 )
+            if tns_data_source_id is None:
+                tns_data_source_id = sharing_service.tns_reporting_group_id
 
             apply_existing_tns_report_rules(
                 sharing_service, submission_request, internal_name=tns_internal_name

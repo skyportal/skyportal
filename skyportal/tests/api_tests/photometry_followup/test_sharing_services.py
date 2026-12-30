@@ -693,19 +693,27 @@ def test_submissions_without_a_service_list_across_services(
             )
 
 
-@pytest.fixture()
-def roman_report(
-    public_group, super_admin_token, super_admin_user, upload_data_token, monkeypatch
+@pytest.fixture(
+    params=[("Roman-J173623.87+730118.9", "ROMAN", ["f087", "f106", "f184"])]
+)
+def space_report(
+    request,
+    public_group,
+    super_admin_token,
+    super_admin_user,
+    upload_data_token,
+    monkeypatch,
 ):
-    """Build the TNS report on a Roman source holding the given photometry."""
+    """Build the TNS report on a source holding the given photometry, of Roman
+    unless parametrized."""
 
     def no_network(*args, **kwargs):
         raise AssertionError("nothing may be sent to TNS")
 
     monkeypatch.setattr("requests.post", no_network)
-    obj_id = "Roman-J173623.87+730118.9"
+    obj_id, instrument_name, filters = request.param
     group_id, user_id = public_group.id, super_admin_user.id
-    instrument = InstrumentFactory(name="ROMAN", filters=["f087", "f106", "f184"])
+    instrument = InstrumentFactory(name=instrument_name, filters=filters)
     instrument_id = instrument.id
     service_id = _post_tns_sharing_service(group_id, instrument_id, super_admin_token)
     status, data = api(
@@ -783,7 +791,7 @@ ROMAN_CHANGES = {
 }
 
 
-def test_roman_source_reports_to_tns(roman_report):
+def test_roman_source_reports_to_tns(space_report):
     """A Roman report carries TNS's own ids, and the last limit before the rise."""
     limits = {
         "mjd": [61320.1, 61327.3],
@@ -792,7 +800,7 @@ def test_roman_source_reports_to_tns(roman_report):
         "magerr": [None, None],
         "limiting_mag": [26.1, 25.6],
     }
-    status, report = roman_report([limits, ROMAN_CHANGES])
+    status, report = space_report([limits, ROMAN_CHANGES])
     assert status == "Testing mode, not submitted"
     assert report["internal_name"] == "Roman-J173623.87+730118.9"
     assert report["discovery_data_source_id"] == 228
@@ -812,13 +820,13 @@ def test_roman_source_reports_to_tns(roman_report):
     assert (limit["instrument_value"], limit["filter_value"]) == (312, 182)
 
 
-def test_roman_changes_alone_need_an_archival_report(roman_report):
+def test_roman_changes_alone_need_an_archival_report(space_report):
     """Measured fluxes below five sigma, negative ones included, are not limits."""
-    status, report = roman_report([ROMAN_CHANGES])
+    status, report = space_report([ROMAN_CHANGES])
     assert "at least one non-detection" in status
     assert report is None
 
-    status, report = roman_report(
+    status, report = space_report(
         [], archival=True, archival_comment="No change in earlier Roman images"
     )
     assert status == "Testing mode, not submitted"
@@ -829,6 +837,32 @@ def test_roman_changes_alone_need_an_archival_report(roman_report):
     first, last = report["photometry"]["photometry_group"].values()
     assert first["obsdate"] == pytest.approx(2461343.12, abs=1e-4)
     assert last["obsdate"] == pytest.approx(2461381.35, abs=1e-4)
+
+
+@pytest.mark.parametrize(
+    "space_report",
+    [("JWST-J100027.62+022038.1", "JWST_NIRCAM", ["f090w", "f150w"])],
+    indirect=True,
+)
+def test_jwst_source_reports_to_tns(space_report):
+    """The reporting group is the data source, and a filter that TNS lacks is Other."""
+    photometry = {
+        "mjd": [60303.52, 60303.61],
+        "filter": ["f150w", "f090w"],
+        "flux": [0.2252, 0.1215],
+        "fluxerr": [0.0051, 0.0051],
+        "zp": 23.9,
+    }
+    status, report = space_report(
+        [photometry], archival=True, archival_comment="Absent in earlier JWST images"
+    )
+    assert status == "Testing mode, not submitted"
+    assert report["internal_name"] == "JWST-J100027.62+022038.1"
+    assert report["discovery_data_source_id"] == report["reporting_group_id"] == 200
+    first, last = report["photometry"]["photometry_group"].values()
+    assert first["flux"] == pytest.approx(25.519, abs=1e-3)
+    assert (first["instrument_value"], first["filter_value"]) == (185, 103)
+    assert (last["instrument_value"], last["filter_value"]) == (185, 0)
 
 
 def _update_spectra(obj_id, data, token):

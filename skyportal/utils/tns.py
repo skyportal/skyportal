@@ -20,7 +20,11 @@ from .cache import Cache, cache_folder
 from .calculations import great_circle_distance
 from .parse import is_null
 from .spectrum_pointing import pointing_offset
-from .survey import OBJECT_ID_PATTERNS, ROMAN_TRANSIENT_ID_PATTERN
+from .survey import (
+    JWST_TRANSIENT_ID_PATTERN,
+    OBJECT_ID_PATTERNS,
+    ROMAN_TRANSIENT_ID_PATTERN,
+)
 
 env, cfg = load_env()
 
@@ -57,6 +61,7 @@ TNS_INSTRUMENT_IDS = {
     "goodman": 127,
     "goto": [218, 264],
     "goto-s": [265, 266],
+    "jwst_nircam": 185,
     "kast": 10,
     "lsst": 287,
     "lsstcomcam": 289,  # Rubin - LSSTComCam (commissioning camera)
@@ -253,6 +258,8 @@ def tns_spectrum_type_id(spectrum_type):
     )
 
 
+TNS_OTHER_FILTER_ID = 0
+
 SNCOSMO_TO_TNSFILTER = {
     "atlasc": 71,
     "atlaso": 72,
@@ -295,6 +302,18 @@ SNCOSMO_TO_TNSFILTER = {
     "f184": 185,
     "f213": 186,
     "f146": 187,
+    "f070w": TNS_OTHER_FILTER_ID,  # TNS lists neither this one nor the next
+    "f090w": TNS_OTHER_FILTER_ID,
+    "f115w": 102,
+    "f150w": 103,
+    "f182m": 108,
+    "f200w": 100,
+    "f210m": 109,
+    "f277w": 104,
+    "f335m": 106,
+    "f356w": 105,
+    "f410m": 107,
+    "f444w": 101,
 }
 
 WFST_SNCOSMO_TO_TNSFILTER = {
@@ -310,6 +329,7 @@ TNSFILTER_TO_SNCOSMO = {
     tns_id: [name for name, i in filters.items() if i == tns_id]
     for filters in (SNCOSMO_TO_TNSFILTER, WFST_SNCOSMO_TO_TNSFILTER)
     for tns_id in filters.values()
+    if tns_id != TNS_OTHER_FILTER_ID
 }
 
 SURVEYS = {
@@ -320,6 +340,8 @@ SURVEYS = {
         "discovery_data_source_id": 228,
         "regex": f"{OBJECT_ID_PATTERNS['ROMAN']}|{ROMAN_TRANSIENT_ID_PATTERN}",
     },
+    # TNS has no data source for JWST: its transients go under the reporting group.
+    "JWST": {"discovery_data_source_id": None, "regex": JWST_TRANSIENT_ID_PATTERN},
 }
 
 
@@ -344,6 +366,7 @@ def get_tns_object_id_and_data_source_id(obj_id, photometry):
     -------
     tuple
         A tuple containing the normalized object ID and the discovery data source ID, or (None, None) if the input format is unrecognized.
+        Only the data source ID is None for surveys without one on TNS.
     """
     if re.match(SURVEYS["ZTF"]["regex"], obj_id):
         survey = SURVEYS["ZTF"]
@@ -351,6 +374,8 @@ def get_tns_object_id_and_data_source_id(obj_id, photometry):
         survey = SURVEYS["DECAM"]
     elif re.match(SURVEYS["ROMAN"]["regex"], obj_id):
         survey = SURVEYS["ROMAN"]
+    elif re.match(SURVEYS["JWST"]["regex"], obj_id):
+        survey = SURVEYS["JWST"]
     else:  # Accept various input formats for Rubin/LSST object IDs and normalize to the TNS-friendly format
         survey = SURVEYS["LSST"]
 
@@ -489,7 +514,11 @@ def get_tns_values(refresh_cache=False):
     tns_values_cache["values"] = json.dumps(values).encode()
 
     hardcoded = {
-        "groups": [s["discovery_data_source_id"] for s in SURVEYS.values()],
+        "groups": [
+            s["discovery_data_source_id"]
+            for s in SURVEYS.values()
+            if s["discovery_data_source_id"] is not None
+        ],
         "instruments": [
             i
             for ids in TNS_INSTRUMENT_IDS.values()
