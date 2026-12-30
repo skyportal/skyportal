@@ -116,7 +116,7 @@ const ScanningPageCandidateAnnotations = ({
         sx={{ maxHeight: "24rem", overflowY: "auto" }}
       >
         {filteredAnnotations.map(({ origin, obj_id, data }) => {
-          const isOpen = Boolean(query) || openedOrigins[origin];
+          const isOpen = Boolean(query) || (openedOrigins[origin] ?? true);
           return (
             <div key={origin}>
               <Divider />
@@ -130,7 +130,7 @@ const ScanningPageCandidateAnnotations = ({
                 onClick={() =>
                   setOpenedOrigins((opened) => ({
                     ...opened,
-                    [origin]: !opened[origin],
+                    [origin]: !(opened[origin] ?? true),
                   }))
                 }
               >

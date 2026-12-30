@@ -19,7 +19,7 @@ import FilterAltOutlinedIcon from "@mui/icons-material/FilterAltOutlined";
 import HelpOutlineIcon from "@mui/icons-material/HelpOutlineOutlined";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import SortIcon from "@mui/icons-material/Sort";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { ViewportList } from "react-viewport-list";
 
 import { showNotification } from "baselayer/components/Notifications";
@@ -63,7 +63,7 @@ import ErrorBoundary from "../ErrorBoundary";
 import Button from "../Button";
 import SegmentedControl from "../SegmentedControl";
 import SaveCandidateButton from "./SaveCandidateButton";
-import FilterCandidateList from "./FilterCandidateList";
+import FilterCandidateList, { hasUrlScanParams } from "./FilterCandidateList";
 import ScanningPageCandidateAnnotations from "./ScanningPageCandidateAnnotations";
 import AddClassificationsScanningPage from "./AddClassificationsScanningPage";
 import CandidatePlugins from "./CandidatePlugins";
@@ -71,7 +71,7 @@ import CandidatesSkymap from "./CandidatesSkymap";
 import MovingObjectCandidate from "./MovingObjectCandidate";
 import { surveyOf } from "./candidateSurvey";
 import GenerateReportForm from "./scan_reports/GenerateReportForm";
-import { scanViewOptions } from "./scanFormFields";
+import { gcnNumberFields, scanViewOptions } from "./scanFormFields";
 import type { ScanView } from "./scanFormFields";
 
 const CommentThread = lazy(() => import("../comment/CommentThread"));
@@ -264,9 +264,47 @@ const CandidateTabs = ({ candidate, filterGroups }: CandidateTabsProps) => {
   );
 };
 
+const activeSearchFilterLabels = (
+  searchParams: Record<string, any> | null,
+  scanMode: ScanView,
+) => {
+  if (!searchParams) return [];
+  const labels: string[] = [];
+  if (scanMode === "moving") labels.push("moving objects view");
+  if (searchParams["filterIDs"]?.length > 0) labels.push("specific filters");
+  if (searchParams["savedStatus"] && searchParams["savedStatus"] !== "all")
+    labels.push("saved status");
+  if (searchParams["listNameReject"]) labels.push("hidden rejected candidates");
+  if (searchParams["classifications"]?.length > 0)
+    labels.push("classifications");
+  if (searchParams["classificationsReject"]?.length > 0)
+    labels.push("excluded classifications");
+  if (
+    (searchParams["minRedshift"] !== "" &&
+      searchParams["minRedshift"] != null) ||
+    (searchParams["maxRedshift"] !== "" && searchParams["maxRedshift"] != null)
+  )
+    labels.push("redshift range");
+  if (searchParams["localizationDateobs"]) labels.push("GCN skymap");
+  if (
+    gcnNumberFields.some(
+      ({ name }) => searchParams[name] !== "" && searchParams[name] != null,
+    )
+  )
+    labels.push("GCN crossmatch cuts");
+  if (searchParams["annotationFilterList"]) labels.push("annotation filter");
+  return labels;
+};
+
 const filterLink = (credit: FoundByEntry) =>
   credit.filter_id != null
-    ? { component: Link, to: `/filter/${credit.filter_id}`, clickable: true }
+    ? {
+        component: Link,
+        to: `/filter/${credit.filter_id}`,
+        target: "_blank",
+        rel: "noopener noreferrer",
+        clickable: true,
+      }
     : {};
 
 type CreditGroup = [FoundByEntry, ...FoundByEntry[]];
@@ -289,7 +327,13 @@ const BrokerCredit = ({ matches }: { matches: CreditGroup }) => {
     title = `Passed "${single.filter}" on ${broker}`;
     action = filterLink(single);
   } else if (broker_id != null) {
-    action = { component: Link, to: `/brokers/${broker_id}`, clickable: true };
+    action = {
+      component: Link,
+      to: `/brokers/${broker_id}`,
+      target: "_blank",
+      rel: "noopener noreferrer",
+      clickable: true,
+    };
   }
 
   return (
@@ -690,7 +734,11 @@ const Candidate = ({
           overflowWrap: "break-word",
         }}
       >
-        <CandidateTabs candidate={candidate} filterGroups={filterGroups} />
+        <CandidateTabs
+          key={candidate.id}
+          candidate={candidate}
+          filterGroups={filterGroups}
+        />
       </Box>
     </Paper>
   );
@@ -706,7 +754,13 @@ const CandidateList = ({
   embedded = false,
 }: CandidateListProps = {}) => {
   const dispatch = useAppDispatch();
-  const [scanMode, setScanMode] = useState<ScanView>("objects");
+  const [urlSearchParams, setUrlSearchParams] = useSearchParams();
+  const hasInitialUrlScan = !embedded && hasUrlScanParams(urlSearchParams);
+  const [scanMode, setScanMode] = useState<ScanView>(() =>
+    !embedded && urlSearchParams.get("scanMode") === "moving"
+      ? "moving"
+      : "objects",
+  );
   const [filterGroups, setFilterGroups] = useState<Group[]>([]);
   const [reportDialogOpen, setReportDialogOpen] = useState(false);
   const [selectedTracks, setSelectedTracks] = useState<
@@ -720,7 +774,8 @@ const CandidateList = ({
     (state) => state.candidates.selectedAnnotationSortOptions,
   );
   const sortOrder = sortOptions?.order ?? null;
-  const preferences = useGetProfileQuery().data?.preferences as any;
+  const { data: userProfile } = useGetProfileQuery();
+  const preferences = userProfile?.preferences as any;
   const defaultScanningProfile = preferences?.scanningProfiles?.find(
     (profile: any) => profile.default,
   );
@@ -749,9 +804,12 @@ const CandidateList = ({
   });
 
   const hasDefaultGroups = Boolean(defaultGroupIDs?.length);
+  const hydratedDefaultSort = useRef(hasDefaultGroups || hasInitialUrlScan);
 
   useEffect(() => {
-    if (hasDefaultGroups || !defaultScanningProfile?.sortingOrder) return;
+    if (hydratedDefaultSort.current || !userProfile) return;
+    hydratedDefaultSort.current = true;
+    if (!defaultScanningProfile?.sortingOrder) return;
     dispatch(
       setCandidatesAnnotationSortOptions({
         origin: defaultScanningProfile.sortingOrigin,
@@ -759,7 +817,7 @@ const CandidateList = ({
         order: defaultScanningProfile.sortingOrder,
       }),
     );
-  }, [dispatch, hasDefaultGroups, defaultScanningProfile]);
+  }, [dispatch, userProfile, defaultScanningProfile]);
 
   useEffect(() => {
     dispatch(photometryMinimalApi.util.invalidateTags(["Photometry"]));
@@ -771,16 +829,43 @@ const CandidateList = ({
       results.scrollIntoView();
   }, [searchParams]);
 
+  const updateUrlParams = (updater: (next: URLSearchParams) => void) => {
+    if (embedded) return;
+    setUrlSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        updater(next);
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
+  const syncUrlParams = (next: URLSearchParams) => {
+    if (embedded) return;
+    setUrlSearchParams(next, { replace: true });
+  };
+
   const changeScanMode = (mode: ScanView) => {
     if (mode === scanMode) return;
     setScanMode(mode);
-    if (searchParams)
+    if (searchParams) {
       setSearchParams({ ...searchParams, pageNumber: 1, queryID: undefined });
+      updateUrlParams((next) => {
+        if (mode === "moving") next.set("scanMode", "moving");
+        else next.delete("scanMode");
+        next.delete("pageNumber");
+      });
+    }
   };
 
   const goToPage = (page: number) => {
     dispatch(showNotification("Loading more candidates..."));
     setSearchParams({ ...searchParams, pageNumber: page, numPerPage, queryID });
+    updateUrlParams((next) => {
+      if (page > 1) next.set("pageNumber", String(page));
+      else next.delete("pageNumber");
+    });
   };
 
   const sort = () => {
@@ -795,7 +880,21 @@ const CandidateList = ({
       sortByAnnotationKey: order ? sortOptions.key : null,
       sortByAnnotationOrder: order,
     });
+    updateUrlParams((next) => {
+      if (order) {
+        next.set("sortingOrigin", sortOptions.origin);
+        next.set("sortingKey", sortOptions.key);
+        next.set("sortingOrder", order);
+      } else {
+        next.delete("sortingOrigin");
+        next.delete("sortingKey");
+        next.delete("sortingOrder");
+      }
+      next.delete("pageNumber");
+    });
   };
+
+  const activeFilters = activeSearchFilterLabels(searchParams, scanMode);
 
   const fullPageParams = new URLSearchParams();
   const activeGroupIDs = searchParams?.["groupIDs"]?.length
@@ -875,8 +974,11 @@ const CandidateList = ({
           setFilterGroups={setFilterGroups}
           numPerPage={numPerPage}
           setSearchParams={setSearchParams}
-          setScanView={changeScanMode}
+          scanView={scanMode}
+          setScanView={setScanMode}
+          syncUrlParams={syncUrlParams}
           defaultGroupIDs={defaultGroupIDs}
+          embedded={embedded}
         />
         {searchParams ? (
           <Box ref={resultsRef} sx={{ mt: 1.5, scrollMarginTop: appBarHeight }}>
@@ -1013,14 +1115,16 @@ const CandidateList = ({
                   Next
                   <ArrowForwardIcon />
                 </Button>
-                <Button
-                  primary
-                  size="small"
-                  onClick={() => window.scrollTo({ top: 0 })}
-                  sx={{ display: { xs: "none", sm: "inline-flex" } }}
-                >
-                  Back to top <ArrowUpward />
-                </Button>
+                {candidates.length > 0 && (
+                  <Button
+                    primary
+                    size="small"
+                    onClick={() => window.scrollTo({ top: 0 })}
+                    sx={{ display: { xs: "none", sm: "inline-flex" } }}
+                  >
+                    Back to top <ArrowUpward />
+                  </Button>
+                )}
               </Box>
             </Paper>
             {searchParams["localizationDateobs"] &&
@@ -1033,6 +1137,28 @@ const CandidateList = ({
               )}
             {isFetching ? (
               <Spinner />
+            ) : candidates.length === 0 ? (
+              <Paper
+                variant="outlined"
+                sx={{
+                  p: 4,
+                  textAlign: "center",
+                  bgcolor: (theme) =>
+                    theme.palette.mode === "light"
+                      ? "common.white"
+                      : "background.paper",
+                }}
+              >
+                <Typography variant="subtitle1" gutterBottom>
+                  No {scanMode === "moving" ? "moving objects" : "candidates"}{" "}
+                  matched your search.
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  {activeFilters.length > 0
+                    ? `Active filters (${activeFilters.join(", ")}) or the selected date range may be hiding results. Open "More filters" to review or reset them.`
+                    : "Try expanding the date range or selecting additional groups."}
+                </Typography>
+              </Paper>
             ) : scanMode === "moving" ? (
               <ViewportList items={candidates}>
                 {(candidate: any, index: number) => {

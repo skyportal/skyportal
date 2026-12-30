@@ -203,7 +203,7 @@ const BrokerAlertCard = ({
                 <Select
                   labelId={`alert-${objectId}`}
                   label="Alert"
-                  value={candid}
+                  value={selected?.candid ?? ""}
                   onChange={(e) => setCandid(e.target.value as string | number)}
                 >
                   {sorted.map((a) => (
@@ -310,7 +310,7 @@ const BrokerAlertCard = ({
             <BoomAlertMetadata
               alerts={sorted}
               survey={survey}
-              selectedCandid={candid}
+              selectedCandid={selected?.candid}
               onSelect={setCandid}
             />
           </>

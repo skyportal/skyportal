@@ -78,7 +78,7 @@ const Broker = () => {
     isFetching: trackFetching,
   } = useGetMovingObjectTrackQuery(
     queriedTrack
-      ? { trackId: queriedTrack, brokerId, survey: "ZTF" }
+      ? { trackId: queriedTrack, brokerId, survey: queriedSurvey || "ZTF" }
       : skipToken,
   );
 
@@ -119,6 +119,7 @@ const Broker = () => {
       query.mode === "designation" ? query.designation.trim() : "";
     const cone = query.mode === "position";
     if (isTrackId(designation)) {
+      setQueriedSurvey(survey);
       setQueriedTrack(designation);
       return;
     }
@@ -315,6 +316,7 @@ const Broker = () => {
                   <TrackCandidateSummary
                     trackId={track.id}
                     brokerId={brokerId}
+                    survey={queriedSurvey || "ZTF"}
                     showId={false}
                   />
                 </Paper>

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Dialog from "@mui/material/Dialog";
 import DialogTitle from "@mui/material/DialogTitle";
@@ -63,6 +63,19 @@ const GenerateReportForm = ({
     useGetGcnEventsQuery({ numPerPage: 100 }).data?.events ?? [];
   const [generateScanReport, { isLoading }] = useGenerateScanReportMutation();
   const [saveOptions, setSaveOptions] = useState(defaultOptions);
+  const prevOpenRef = useRef(dialogOpen);
+
+  useEffect(() => {
+    if (dialogOpen && !prevOpenRef.current) {
+      const fresh = defaultOptions();
+      setSaveOptions((current) => ({
+        ...current,
+        passed_filters_range: fresh.passed_filters_range,
+        saved_candidates_range: fresh.saved_candidates_range,
+      }));
+    }
+    prevOpenRef.current = dialogOpen;
+  }, [dialogOpen]);
 
   const generateReport = async () => {
     if ((await generateScanReport(saveOptions)).error) return;
