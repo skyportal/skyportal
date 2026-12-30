@@ -12,8 +12,8 @@ _, cfg = load_env()
 
 METRIC_ORIGIN = "skyportal-anomaly-review"
 REVIEW_LABELS = frozenset({"interesting", "routine", "skip"})
-# Above any light-curve score, so that flagged sources are reviewed first.
-FLAG_BONUS = 2.0
+# Above any other score, so that flagged sources are reviewed first.
+FLAG_BONUS = 3.0
 # As much as a light curve matching an interesting one.
 LOOK_ALIKE_BONUS = 0.5
 # One shared neighbour is weak evidence: most are ordinary sources.
