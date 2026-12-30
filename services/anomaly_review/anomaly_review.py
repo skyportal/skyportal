@@ -160,24 +160,40 @@ def rank_queue(session, queue, now):
         recent.subquery().select(),
         sa.select(Obj.id.label("obj_id")).where(Obj.id.in_(flagged)),
     ).cte("cohort")
-    photometry = session.execute(
+    # OFFSET 0 makes Postgres read one source at a time, not the whole table.
+    detections = (
         sa.select(
-            Photometry.obj_id,
+            Photometry.id,
             Photometry.filter,
             Photometry.mjd,
             Photometry.flux,
             Photometry.fluxerr,
         )
-        .join(cohort, cohort.c.obj_id == Photometry.obj_id)
-        .join(GroupPhotometry, GroupPhotometry.photometr_id == Photometry.id)
         .where(
-            GroupPhotometry.group_id == queue.group_id,
+            Photometry.obj_id == cohort.c.obj_id,
             Photometry.instrument_id == queue.instrument_id,
             Photometry.filter.in_(queue.bands),
             Photometry.mjd.between(Time(since).mjd, Time(now).mjd),
             Photometry.origin.is_distinct_from(REDUCED_IMAGE_ORIGIN),
+            sa.exists().where(
+                GroupPhotometry.photometr_id == Photometry.id,
+                GroupPhotometry.group_id == queue.group_id,
+            ),
         )
-        .order_by(Photometry.obj_id, Photometry.id)
+        .offset(0)
+        .lateral()
+    )
+    photometry = session.execute(
+        sa.select(
+            cohort.c.obj_id,
+            detections.c.filter,
+            detections.c.mjd,
+            detections.c.flux,
+            detections.c.fluxerr,
+        )
+        .select_from(cohort)
+        .join(detections, sa.true())
+        .order_by(cohort.c.obj_id, detections.c.id)
     )
     points = defaultdict(dict)
     for obj_id, band, mjd, flux, error in photometry:
