@@ -380,7 +380,9 @@ def test_look_alikes_of_interesting_sources_are_suggested(
         service.score_queue(queue["id"])
         (listed,) = _call("GET", public_group, token=view_only_token)
         assert listed["last_error"] is None
-        return {item["obj_id"]: item["similar_to"] for item in listed["look_alikes"]}
+        return {
+            item["obj_id"]: set(item["similar_to"]) for item in listed["look_alikes"]
+        }
 
     def review(obj_id, verdict):
         _call(
@@ -397,14 +399,17 @@ def test_look_alikes_of_interesting_sources_are_suggested(
 
     # Only what the group has saved can be suggested.
     neighbors[variable] = [variable, public_source.id, public_source_group2.id]
+    neighbors[steady] = [public_source.id, public_source_group2.id, middle]
     review(variable, "interesting")
-    assert suggested() == {public_source.id: [variable]}
-    ranking = _ranking(queue["metric_id"], view_only_token)
-    assert set(ranking) == {steady, public_source.id}
+    assert suggested() == {}
+    review(steady, "interesting")
+    matched = {public_source.id: {variable, steady}}
+    assert suggested() == matched
+    assert _ranking(queue["metric_id"], view_only_token) == [public_source.id]
 
     # An outage keeps the last answer.
     neighbors[variable] = RuntimeError("broker down")
-    assert suggested() == {public_source.id: [variable]}
+    assert suggested() == matched
 
     neighbors[variable] = None
     assert suggested() == {}

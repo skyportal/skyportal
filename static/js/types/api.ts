@@ -56211,7 +56211,7 @@ export interface components {
             flags?: components["schemas"]["AnomalyCommentFlag"][];
             /**
              * Look Alikes
-             * @description Sources that a broker finds similar to ones marked interesting.
+             * @description Sources that a broker finds similar to at least two marked interesting.
              */
             look_alikes?: components["schemas"]["AnomalyLookAlike"][];
             /** Active */

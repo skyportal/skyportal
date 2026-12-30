@@ -66,7 +66,7 @@ def test_admin_turns_on_a_queue_and_reviews_a_source(
     expect(section.get_by_role("link", name="Review")).to_be_hidden()
 
 
-def test_followed_comment_is_confirmed_and_its_look_alike_suggested(
+def test_followed_comments_are_confirmed_and_a_look_alike_suggested(
     page,
     group_admin_user,
     user,
@@ -76,8 +76,8 @@ def test_followed_comment_is_confirmed_and_its_look_alike_suggested(
     service,  # noqa: F811
     neighbors,  # noqa: F811
 ):
-    steady, middle, _ = light_curves
-    neighbors[steady] = [middle]
+    steady, middle, variable = light_curves
+    neighbors[steady] = neighbors[variable] = [middle]
     with new_session() as session:
         queue = AnomalyQueue(
             group_id=public_group.id,
@@ -91,6 +91,7 @@ def test_followed_comment_is_confirmed_and_its_look_alike_suggested(
         session.commit()
         queue_id = queue.id
     add_comment(steady, "wiggly LC, a second peak?", user, public_group)
+    add_comment(variable, "wiggles again", user, public_group)
 
     page.goto(f"/become_user/{group_admin_user.id}")
     page.goto(f"/group/{public_group.id}?tab=settings")
@@ -112,6 +113,8 @@ def test_followed_comment_is_confirmed_and_its_look_alike_suggested(
     expect(quote).to_be_visible(timeout=30000)
     page.get_by_role("button", name=f"Mark {steady} as interesting").click()
     expect(quote).to_be_hidden(timeout=30000)
+    page.get_by_role("button", name=f"Mark {variable} as interesting").click()
+    expect(page.get_by_text("wiggles again")).to_be_hidden(timeout=30000)
 
     page.get_by_label("Scored only").uncheck()
     expect(page.locator(f'//*[@data-id="{steady}"]//*[@role="combobox"]')).to_have_text(
@@ -120,5 +123,6 @@ def test_followed_comment_is_confirmed_and_its_look_alike_suggested(
 
     service.score_queue(queue_id)
     look_alike = page.locator(f'//*[@data-id="{middle}"]')
-    expect(look_alike.get_by_text(f"Similar to {steady}")).to_be_visible(timeout=30000)
+    similar = look_alike.get_by_text(re.compile(r"Similar to .+ and 1 more"))
+    expect(similar).to_be_visible(timeout=30000)
     expect(look_alike.get_by_role("combobox")).to_have_text("Interesting?")

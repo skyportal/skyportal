@@ -16,6 +16,8 @@ REVIEW_LABELS = frozenset({"interesting", "routine", "skip"})
 FLAG_BONUS = 2.0
 # As much as a light curve matching an interesting one.
 LOOK_ALIKE_BONUS = 0.5
+# One shared neighbour is weak evidence: most are ordinary sources.
+MIN_MATCHED_EXAMPLES = 2
 
 
 def metric_name(queue_id):
@@ -86,12 +88,16 @@ def add_flags(scores, flagged, reviews):
 
 
 def matched_examples(look_alikes):
-    """The interesting sources that each look-alike resembles."""
+    """The interesting sources each look-alike resembles, if there are enough."""
     matches = {}
     for example, obj_ids in look_alikes.items():
         for obj_id in obj_ids:
             matches.setdefault(obj_id, []).append(example)
-    return matches
+    return {
+        obj_id: examples
+        for obj_id, examples in matches.items()
+        if len(examples) >= MIN_MATCHED_EXAMPLES
+    }
 
 
 def add_look_alikes(scores, obj_ids, reviews):

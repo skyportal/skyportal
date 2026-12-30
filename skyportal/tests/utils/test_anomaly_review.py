@@ -86,9 +86,13 @@ def test_flagged_sources_come_first_unless_reviewed():
 
 
 def test_look_alikes_rise_but_stay_below_flagged_sources():
-    look_alikes = {"example": ["low", "sparse", "done"], "other": ["low"]}
+    look_alikes = {
+        "example": ["low", "sparse", "done", "once"],
+        "other": ["low", "sparse", "done"],
+    }
     matches = matched_examples(look_alikes)
     assert matches["low"] == ["example", "other"]
+    assert "once" not in matches
     scores = add_look_alikes({"low": 0.4, "plain": 0.6}, matches, {"done"})
     add_flags(scores, ["flagged"], {"done"})
     assert sorted(scores, key=scores.get) == ["sparse", "plain", "low", "flagged"]

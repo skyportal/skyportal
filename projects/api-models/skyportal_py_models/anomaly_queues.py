@@ -122,7 +122,7 @@ class AnomalyQueueResponse(BaseModel):
     )
     look_alikes: list[AnomalyLookAlike] = Field(
         default_factory=list,
-        description="Sources that a broker finds similar to ones marked interesting.",
+        description="Sources that a broker finds similar to at least two marked interesting.",
     )
     active: bool
     metric_id: int | None = None
