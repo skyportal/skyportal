@@ -27,6 +27,7 @@ from skyportal.utils.survey import (
 from skyportal.utils.tns import (
     SNCOSMO_TO_TNSFILTER,
     SURVEYS,
+    TNS_OTHER_FILTER_ID,
     TNS_URL,
     auto_report_blocker,
     get_IAUname,
@@ -174,6 +175,13 @@ def build_tns_report(
             return tns_ids[phot["instrument_id"]]
         return tns_instrument_id_for_name(phot["instrument_name"])
 
+    def filter_fields(phot):
+        value = SNCOSMO_TO_TNSFILTER[phot["filter"]]
+        if value != TNS_OTHER_FILTER_ID:
+            return {"filter_value": value}
+        # TNS asks for the name of an "Other" filter in the comments
+        return {"filter_value": value, "comments": f"filter={phot['filter'].upper()}"}
+
     # non detections are those with mag=None
     detections, non_detections = [], []
 
@@ -197,7 +205,7 @@ def build_tns_report(
         "flux": first["mag"],
         "flux_error": first["magerr"],
         "flux_units": "1",
-        "filter_value": SNCOSMO_TO_TNSFILTER[first["filter"]],
+        **filter_fields(first),
         "instrument_value": instrument_value(first),
     }
     phot_last = None
@@ -208,7 +216,7 @@ def build_tns_report(
             "flux": last["mag"],
             "flux_error": last["magerr"],
             "flux_units": "1",
-            "filter_value": SNCOSMO_TO_TNSFILTER[last["filter"]],
+            **filter_fields(last),
             "instrument_value": instrument_value(last),
         }
 
@@ -245,7 +253,7 @@ def build_tns_report(
             "obsdate": Time(last_nd["mjd"], format="mjd").jd,
             "limiting_flux": last_nd["limiting_mag"],
             "flux_units": "1",
-            "filter_value": SNCOSMO_TO_TNSFILTER[last_nd["filter"]],
+            **filter_fields(last_nd),
             "instrument_value": instrument_value(last_nd),
         }
 

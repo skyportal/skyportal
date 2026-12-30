@@ -845,7 +845,8 @@ def test_roman_changes_alone_need_an_archival_report(space_report):
     indirect=True,
 )
 def test_jwst_source_reports_to_tns(space_report):
-    """The reporting group is the data source, and a filter that TNS lacks is Other."""
+    """The reporting group is the data source, and a filter that TNS lacks is Other,
+    with its name in the comments."""
     photometry = {
         "mjd": [60303.52, 60303.61],
         "filter": ["f150w", "f090w"],
@@ -863,6 +864,8 @@ def test_jwst_source_reports_to_tns(space_report):
     assert first["flux"] == pytest.approx(25.519, abs=1e-3)
     assert (first["instrument_value"], first["filter_value"]) == (185, 103)
     assert (last["instrument_value"], last["filter_value"]) == (185, 0)
+    assert last["comments"] == "filter=F090W"
+    assert "comments" not in first
 
 
 def _update_spectra(obj_id, data, token):

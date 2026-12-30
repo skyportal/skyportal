@@ -302,8 +302,22 @@ SNCOSMO_TO_TNSFILTER = {
     "f184": 185,
     "f213": 186,
     "f146": 187,
-    "f070w": TNS_OTHER_FILTER_ID,  # TNS lists neither this one nor the next
-    "f090w": TNS_OTHER_FILTER_ID,
+    # NIRCam filters that TNS does not list
+    **dict.fromkeys(
+        (
+            "f070w",
+            "f090w",
+            "f140m",
+            "f162m",
+            "f250m",
+            "f300m",
+            "f360m",
+            "f430m",
+            "f460m",
+            "f480m",
+        ),
+        TNS_OTHER_FILTER_ID,
+    ),
     "f115w": 102,
     "f150w": 103,
     "f182m": 108,
