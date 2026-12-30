@@ -3,6 +3,8 @@ import { type Ref, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import PrintIcon from "@mui/icons-material/Print";
+import Alert from "@mui/material/Alert";
+import Box from "@mui/material/Box";
 import Card from "@mui/material/Card";
 import CardContent from "@mui/material/CardContent";
 import CircularProgress from "@mui/material/CircularProgress";
@@ -126,6 +128,8 @@ const FindingChart = () => {
 
   const [image, setImage] = useState<any>(null);
   const [publicUrl, setPublicUrl] = useState<any>(null);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
 
   const componentRef = useRef<any>(null);
 
@@ -144,6 +148,11 @@ const FindingChart = () => {
   }, [selectedFacility, facilityDefaults, setValue]);
 
   useEffect(() => {
+    let cancelled = false;
+    setImage(null);
+    setPublicUrl(null);
+    setFetchError(null);
+
     const fetchImage = async () => {
       if (!id) return;
       const formData: Record<string, string> = {
@@ -168,20 +177,31 @@ const FindingChart = () => {
           id,
           params: formData,
         }).unwrap();
+        if (cancelled) return;
         const img_data = data?.finding_chart;
         const url = data?.public_url;
         if (!img_data) {
           console.error("No image data returned from server");
+          setFetchError("No finding chart image was returned by the server.");
           return;
         }
         setImage(`data:image/png;base64,${img_data}`);
         setPublicUrl(url);
-      } catch (err) {
+      } catch (err: any) {
+        if (cancelled) return;
         console.error("Error fetching image:", err);
+        setFetchError(
+          err?.data?.message ||
+            err?.message ||
+            "Failed to generate finding chart.",
+        );
       }
     };
     fetchImage();
-  }, [params]);
+    return () => {
+      cancelled = true;
+    };
+  }, [id, params, retryCount, getSourceFinderChart]);
 
   const onSubmit = () => {
     setImage(null);
@@ -231,6 +251,24 @@ const FindingChart = () => {
                       classes={classes}
                       componentRef={componentRef}
                     />
+                  ) : fetchError ? (
+                    <Box
+                      sx={{
+                        display: "flex",
+                        flexDirection: "column",
+                        alignItems: "center",
+                        gap: 2,
+                        py: 4,
+                      }}
+                    >
+                      <Alert severity="error">{fetchError}</Alert>
+                      <Button
+                        secondary
+                        onClick={() => setRetryCount((count) => count + 1)}
+                      >
+                        Retry
+                      </Button>
+                    </Box>
                   ) : (
                     <PlaceHolder />
                   )}
