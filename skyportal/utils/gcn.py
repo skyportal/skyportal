@@ -578,11 +578,10 @@ def get_skymap_url(root, notice_type, timeout=10):
     if url is not None:
         if url.startswith(("http://", "https://")):
             # we have a URL, but is it available? We don't want to download the file here,
-            # so we'll just check the HTTP status code.
+            # so we'll just check the HTTP status code. GraceDB refuses HEAD requests.
             try:
-                response = requests.head(url, timeout=timeout, allow_redirects=True)
-                if response.status_code == 200:
-                    available = True
+                with requests.get(url, timeout=timeout, stream=True) as response:
+                    available = response.status_code == 200
             except requests.exceptions.RequestException:
                 pass
         else:
