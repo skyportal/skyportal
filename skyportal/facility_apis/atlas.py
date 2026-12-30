@@ -153,9 +153,10 @@ def _parse_forced_photometry(content, request_id):
             .replace([np.inf, -np.inf], np.nan)
         )
 
-    # A poor PSF fit (chi/N > 10) says nothing reliable about the flux, whatever
-    # its sign. Faint or negative fluxes are real measurements.
-    measured = df["flux"].notna() & (df["fluxerr"] > 0) & ~(df["chi"] > 10)
+    # chi/N grows as S/N squared even on good PSF fits. Faint or negative fluxes
+    # are real measurements.
+    max_chi = ((df["flux"] / df["fluxerr"] / 10) ** 2).clip(lower=10)
+    measured = df["flux"].notna() & (df["fluxerr"] > 0) & ~(df["chi"] > max_chi)
     # Frames without a zero point come back about 25 mag too bright.
     calibrated = ~(df["limiting_mag"] <= 0)
     df = df[calibrated & (measured | df["limiting_mag"].notna())].copy()

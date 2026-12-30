@@ -24,7 +24,7 @@ def test_signed_and_faint_fluxes_are_kept(monkeypatch):
         "\n".join(
             [
                 HEADER,
-                row(60000.1, -2000, 20),
+                row(60000.1, -2000, 20, chi=50),
                 row(60000.2, 10, 20),
                 row(60000.3, 1000, 20, filt="c"),
             ]
@@ -44,7 +44,14 @@ def test_signed_and_faint_fluxes_are_kept(monkeypatch):
 
 @pytest.mark.parametrize(
     "flux, error, chi",
-    [(-2000, 20, 10.1), (2000, 20, 10.1), (2000, 0, 1), ("nan", 20, 1), (5, "nan", 1)],
+    [
+        (-2000, 20, 101),
+        (2000, 20, 101),
+        (200, 20, 10.1),
+        (2000, 0, 1),
+        ("nan", 20, 1),
+        (5, "nan", 1),
+    ],
 )
 def test_bad_points_are_limits_without_a_flux(flux, error, chi):
     payload = _parse_forced_photometry(
