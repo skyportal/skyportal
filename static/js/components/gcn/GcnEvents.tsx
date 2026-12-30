@@ -117,6 +117,7 @@ const GcnEventsToolbar = ({
       <Tooltip title="Filter Table">
         <IconButton
           size="small"
+          aria-label="Filter Table"
           data-testid="Filter Table-iconButton"
           onClick={() => onOpen("filter")}
         >
@@ -127,23 +128,42 @@ const GcnEventsToolbar = ({
         variant="standard"
         size="small"
         placeholder="Search"
+        slotProps={{ htmlInput: { "aria-label": "Search GCN events" } }}
         value={search}
         onChange={(event) => onSearchChange(event.target.value)}
       />
       {!isReadOnly && (
-        <IconButton name="new_gcnevent" onClick={() => onOpen("new")}>
-          <AddIcon />
-        </IconButton>
+        <Tooltip title="New GCN event">
+          <IconButton
+            size="small"
+            name="new_gcnevent"
+            aria-label="New GCN event"
+            onClick={() => onOpen("new")}
+          >
+            <AddIcon />
+          </IconButton>
+        </Tooltip>
       )}
-      <IconButton
-        name="crossmatch_gcnevents"
-        onClick={() => onOpen("crossmatch")}
-      >
-        <JoinInnerIcon />
-      </IconButton>
-      <IconButton name="default_gcn_tags" onClick={() => onOpen("defaultTag")}>
-        <LocalOfferIcon />
-      </IconButton>
+      <Tooltip title="Crossmatch GCN events">
+        <IconButton
+          size="small"
+          name="crossmatch_gcnevents"
+          aria-label="Crossmatch GCN events"
+          onClick={() => onOpen("crossmatch")}
+        >
+          <JoinInnerIcon />
+        </IconButton>
+      </Tooltip>
+      <Tooltip title="Default GCN tags">
+        <IconButton
+          size="small"
+          name="default_gcn_tags"
+          aria-label="Default GCN tags"
+          onClick={() => onOpen("defaultTag")}
+        >
+          <LocalOfferIcon />
+        </IconButton>
+      </Tooltip>
     </DataGridToolbar>
   );
 };
@@ -210,6 +230,16 @@ const GcnEvents = () => {
       headerName: "Aliases",
       minWidth: 120,
       valueGetter: (value: string[] | undefined) => value?.join(", "),
+      renderCell: ({ row, value }: any) =>
+        value ? (
+          <Link
+            component={RouterLink}
+            to={`/gcn_events/${row.dateobs}`}
+            underline="hover"
+          >
+            {value}
+          </Link>
+        ) : null,
     },
     {
       field: "gcn_tags",

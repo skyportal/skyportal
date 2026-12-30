@@ -55,8 +55,9 @@ const useStyles = makeStyles()((theme) => ({
       duration: theme.transitions.duration.enteringScreen,
     }),
     marginTop: "2.5em", // top bar height
+    "&::after": { content: '""', display: "block", height: "4.5rem" },
     [theme.breakpoints.down("sm")]: {
-      "&::after": { content: '""', display: "block", height: "7rem" },
+      "&::after": { height: "7rem" },
     },
   },
 }));
