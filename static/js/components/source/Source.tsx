@@ -1048,7 +1048,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   obj_id={source.id}
                   dm={source.dm}
                   annotations={source?.annotations || []}
-                  spectra={spectra || []}
+                  spectra={plottedSpectra}
                   gcn_events={source.gcn_crossmatch || []}
                   duplicates={source.duplicates || []}
                   associated_objs={source.associated_objs || []}
@@ -1057,7 +1057,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                     height: rightPanelVisible ? "65vh" : "75vh",
                   }}
                   mode={downMd ? "mobile" : "desktop"}
-                  t0={source.t0}
+                  t0={source.t0 ?? annotatedT0}
                   axes={plotAxes}
                   showExtinctionCorrection={
                     showExtinctionCorrection && !isSolarSystem
@@ -2089,7 +2089,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
           onClose={closePhotometryTable}
           magsys={magsys}
           setMagsys={setMagsys}
-          t0={source.t0}
+          t0={source.t0 ?? annotatedT0}
         />
       </Grid>
     </Grid>
@@ -2124,7 +2124,7 @@ const Source = ({ route }: SourceProps) => {
   // eslint-disable-next-line react-hooks/immutability
   document.title = source.id;
 
-  return <SourceContent source={source} />;
+  return <SourceContent key={source.id} source={source} />;
 };
 
 export default withRouter(Source);
