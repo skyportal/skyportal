@@ -110,6 +110,7 @@ def find_look_alikes(session, queue, now):
     ).all()
     permissions = survey_permissions(session.get(Group, queue.group_id).streams)
     # The searches can be slow, so they must not hold a transaction open.
+    session.expunge(broker)
     session.commit()
     with ThreadPoolExecutor(SEARCH_THREADS) as pool:
         results = pool.map(
