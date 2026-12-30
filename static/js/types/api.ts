@@ -14722,9 +14722,7 @@ export interface paths {
                     "application/json": {
                         mode?: string;
                         force?: boolean;
-                        items?: {
-                            [key: string]: unknown;
-                        }[];
+                        items?: Record<string, never>[];
                     };
                 };
             };
