@@ -1,7 +1,7 @@
 __all__ = ["AnomalyQueue"]
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import relationship
 
 from baselayer.app.models import Base
@@ -59,6 +59,28 @@ class AnomalyQueue(Base):
         sa.Integer,
         nullable=False,
         doc="How many days back to look for saved sources and photometry.",
+    )
+    commenter_ids = sa.Column(
+        ARRAY(sa.Integer),
+        nullable=False,
+        default=list,
+        server_default="{}",
+        doc="IDs of the Users whose comments can flag a source as unusual.",
+    )
+    comment_terms = sa.Column(
+        ARRAY(sa.String),
+        nullable=False,
+        default=list,
+        server_default="{}",
+        doc="Words that flag a source when one of those Users comments with them.",
+    )
+    look_alikes = sa.Column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default="{}",
+        doc="The group's sources that a broker finds similar to each source "
+        "marked interesting, keyed by the latter's ID.",
     )
     active = sa.Column(
         sa.Boolean,

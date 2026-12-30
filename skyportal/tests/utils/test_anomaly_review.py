@@ -2,7 +2,10 @@ import numpy as np
 import pytest
 
 from skyportal.utils.anomaly_review import (
+    add_flags,
+    add_look_alikes,
     light_curve_features,
+    matched_examples,
     multiband_light_curve_features,
     rank_anomalies,
 )
@@ -75,3 +78,21 @@ def test_group_feedback_reranks_pending_sources():
 def test_empty_and_fully_reviewed_queues():
     assert rank_anomalies({}, {}) == {}
     assert rank_anomalies({"source": (0, 0, 0)}, {"source": "skip"}) == {}
+
+
+def test_flagged_sources_come_first_unless_reviewed():
+    scores = add_flags({"high": 1.4, "low": -0.4}, ["low", "sparse", "done"], {"done"})
+    assert sorted(scores, key=scores.get) == ["high", "low", "sparse"]
+
+
+def test_look_alikes_rise_but_stay_below_flagged_sources():
+    look_alikes = {
+        "example": ["low", "sparse", "done", "once"],
+        "other": ["low", "sparse", "done"],
+    }
+    matches = matched_examples(look_alikes)
+    assert matches["low"] == ["example", "other"]
+    assert "once" not in matches
+    scores = add_look_alikes({"low": 0.4, "plain": 0.6}, matches, {"done"})
+    add_flags(scores, ["flagged"], {"done"})
+    assert sorted(scores, key=scores.get) == ["sparse", "plain", "low", "flagged"]

@@ -1,9 +1,12 @@
 import uuid
 
 import pytest
+import sqlalchemy as sa
 from astropy.time import Time
 
 from baselayer.app.models import init_db, new_session
+from skyportal.broker_apis.interface import survey_permissions
+from skyportal.models import Broker, Comment, DBSession, Group, User
 from skyportal.tests import api, cfg
 
 
@@ -73,6 +76,27 @@ def _ranking(metric_id, token):
     return [source["id"] for source in data["data"]["sources"]]
 
 
+def add_comment(obj_id, text, author, group, **kwargs):
+    """Comments posted with a token count as bot posts, so write to the database."""
+    comment = Comment(
+        obj_id=obj_id,
+        text=text,
+        author=DBSession().get(User, author.id),
+        groups=[DBSession().get(Group, group.id)],
+        **kwargs,
+    )
+    DBSession().add(comment)
+    DBSession().commit()
+    return comment.id
+
+
+@pytest.fixture()
+def sitewide_group():
+    return DBSession().scalar(
+        sa.select(Group).where(Group.name == cfg["misc"]["public_group_name"])
+    )
+
+
 @pytest.fixture()
 def service():
     """The service's import-time init_db() rebinds the session; undo it."""
@@ -80,6 +104,29 @@ def service():
 
     init_db(**cfg["database"])
     return anomaly_review
+
+
+@pytest.fixture()
+def neighbors(service, public_group, public_stream, monkeypatch):
+    """What an active broker answers to a similarity search, by object ID."""
+    broker = Broker(name=uuid.uuid4().hex, broker_classname="BOOMBROKER", active=True)
+    DBSession().add(broker)
+    DBSession().commit()
+    answers = {}
+
+    def similar_objects(_broker, obj_id, _session, top_k=10, permissions=None):
+        assert permissions == survey_permissions([public_stream])
+        found = answers[obj_id]
+        if isinstance(found, Exception):
+            raise found
+        return found and [{"object_id": i, "score": 0.9} for i in found]
+
+    monkeypatch.setattr(
+        broker.broker_class, "similar_objects", staticmethod(similar_objects)
+    )
+    yield answers
+    DBSession().delete(broker)
+    DBSession().commit()
 
 
 def is_due(service, queue_id):
@@ -232,3 +279,137 @@ def test_review_requires_a_source_of_the_group(
         expect=404,
         data={"verdict": "skip"},
     )
+
+
+def test_flagging_comments_put_a_source_first_until_reviewed(
+    service,
+    light_curves,
+    queue,
+    public_source,
+    public_group,
+    public_group2,
+    sitewide_group,
+    user,
+    group_admin_user,
+    group_admin_token,
+    annotation_token,
+    view_only_token,
+):
+    steady, middle, variable = light_curves
+    path = f"/{queue['id']}"
+    assert (queue["commenter_ids"], queue["flags"]) == ([], [])
+    assert "wiggl" in queue["comment_terms"]
+    # Without words, following someone would find nothing.
+    edited = _call(
+        "PATCH",
+        public_group,
+        path,
+        group_admin_token,
+        data={"commenter_ids": [user.id], "comment_terms": []},
+    )
+    assert edited["comment_terms"] == queue["comment_terms"]
+    settings = {"commenter_ids": [user.id], "comment_terms": [" Wiggl ", "d rise"]}
+    edited = _call("PATCH", public_group, path, group_admin_token, data=settings)
+    assert edited["comment_terms"] == ["d rise", "wiggl"]
+
+    add_comment(steady, "wiggly LC", user, public_group)
+    latest = add_comment(steady, "a 50d rise", user, public_group)
+    add_comment(steady, "SNIa", user, public_group)
+    # Too few detections to be scored on its light curve.
+    add_comment(public_source.id, "Wiggles?", user, sitewide_group)
+    for text, author, group, extra in (
+        ("wiggly", group_admin_user, public_group, {}),
+        ("wiggly", user, public_group2, {}),
+        ("wiggly", user, public_group, {"bot": True}),
+        ("red rise, unwiggly", user, public_group, {}),
+    ):
+        add_comment(middle, text, author, group, **extra)
+
+    (listed,) = _call("GET", public_group, token=view_only_token)
+    flags = {flag["obj_id"]: flag for flag in listed["flags"]}
+    assert set(flags) == {steady, public_source.id}
+    assert flags[steady]["comment_id"] == latest
+    assert flags[steady]["text"] == "a 50d rise"
+
+    service.score_queue(queue["id"])
+    ranking = _ranking(queue["metric_id"], view_only_token)
+    assert set(ranking[:2]) == {steady, public_source.id}
+    assert set(ranking[2:]) == {middle, variable}
+
+    _call(
+        "PUT",
+        public_group,
+        f"{path}/reviews/{steady}",
+        annotation_token,
+        data={"verdict": "interesting"},
+    )
+    service.score_queue(queue["id"])
+    ranking = _ranking(queue["metric_id"], view_only_token)
+    assert ranking[0] == public_source.id
+    assert steady not in ranking
+
+
+def test_only_group_members_can_be_followed(
+    queue, public_group, user_group2, group_admin_token
+):
+    _call(
+        "PATCH",
+        public_group,
+        f"/{queue['id']}",
+        group_admin_token,
+        expect=400,
+        data={"commenter_ids": [user_group2.id]},
+    )
+
+
+def test_look_alikes_of_interesting_sources_are_suggested(
+    service,
+    neighbors,
+    light_curves,
+    queue,
+    public_source,
+    public_source_group2,
+    public_group,
+    annotation_token,
+    view_only_token,
+):
+    steady, middle, variable = light_curves
+    path = f"/{queue['id']}"
+
+    def suggested():
+        service.score_queue(queue["id"])
+        (listed,) = _call("GET", public_group, token=view_only_token)
+        assert listed["last_error"] is None
+        return {
+            item["obj_id"]: set(item["similar_to"]) for item in listed["look_alikes"]
+        }
+
+    def review(obj_id, verdict):
+        _call(
+            "PUT",
+            public_group,
+            f"{path}/reviews/{obj_id}",
+            annotation_token,
+            data={"verdict": verdict},
+        )
+
+    review(middle, "routine")
+    assert suggested() == {}
+    assert public_source.id not in _ranking(queue["metric_id"], view_only_token)
+
+    # Only what the group has saved can be suggested.
+    neighbors[variable] = [variable, public_source.id, public_source_group2.id]
+    neighbors[steady] = [public_source.id, public_source_group2.id, middle]
+    review(variable, "interesting")
+    assert suggested() == {}
+    review(steady, "interesting")
+    matched = {public_source.id: {variable, steady}}
+    assert suggested() == matched
+    assert _ranking(queue["metric_id"], view_only_token) == [public_source.id]
+
+    # An outage keeps the last answer.
+    neighbors[variable] = RuntimeError("broker down")
+    assert suggested() == matched
+
+    neighbors[variable] = None
+    assert suggested() == {}

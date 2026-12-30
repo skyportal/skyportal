@@ -378,7 +378,7 @@ are, and learns from the group's reviews. Group admins manage the queues under
 window, then use the switch to turn the queue on or off. Each queue shows when it
 last ran, how many sources it scored, and a link to its ranking in the Source List.
 
-A queue considers up to 500 sources saved to the group within its window, and
+A queue considers up to 5000 sources saved to the group within its window, and
 photometry shared directly with the group over the same period. A source needs
 detections at five distinct epochs across the selected bands, and a band needs
 two epochs to contribute. Each band's median magnitude is subtracted before the
@@ -391,6 +391,21 @@ source in the **Anomaly review** column. **Interesting** raises sources with
 similar light curves, **Routine** lowers them, and **Skip** only removes the
 source. A reviewed source leaves the ranking at once. Untick **Scored only** to
 see reviewed sources again and change a verdict.
+
+A queue can also follow the comments of chosen group members. When one of them
+comments on a source of the group with one of the queue's words, such as "wiggly"
+or "rebrightening", the source moves to the top of the ranking and the **Anomaly
+review** column quotes the comment, with a button to confirm it as
+**Interesting**. A word matches wherever a word starts with it. Only comments made
+within the window and visible to the whole group count. Nothing is recorded until
+someone confirms, and because verdicts teach the queue about light curves, words
+about spectra are best left out.
+
+When a broker with similarity search is active (BOOM, for ZTF objects), the queue
+also raises sources of the group that resemble at least two marked as
+**Interesting**, and the column says which. Only sources saved within the window
+and among the ten closest matches of each count. This raises them as much as a matching
+light curve would, so commented sources still come first.
 
 The `anomaly_review` service rescores each queue every hour, and within seconds
 of a new verdict. Turning a queue off withdraws its scores and keeps the verdicts

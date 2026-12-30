@@ -11,6 +11,8 @@ export interface AnomalyQueueSettings {
   instrument_id: number;
   bands: string[];
   days: number;
+  commenter_ids: number[];
+  comment_terms?: string[];
 }
 
 const url = (groupId: number, queueId?: number) =>

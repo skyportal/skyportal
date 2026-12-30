@@ -1006,7 +1006,7 @@ const SourceTable = ({
             {
               field: "anomaly_review",
               headerName: "Anomaly review",
-              minWidth: 145,
+              minWidth: 200,
               sortable: false,
               filterable: false,
               renderCell: ({ row, tabIndex }: any) =>
