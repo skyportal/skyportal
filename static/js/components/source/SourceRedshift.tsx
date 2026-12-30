@@ -23,6 +23,11 @@ const TYPE_LABELS: Record<string, string> = {
 };
 
 const useStyles = makeStyles()((theme) => ({
+  typeLabel: {
+    fontSize: "0.75rem",
+    color: theme.palette.text.secondary,
+    marginBottom: "0.35rem",
+  },
   typeChoice: {
     display: "flex",
     gap: "0.5rem",
@@ -94,13 +99,20 @@ interface SourceRedshiftProps {
     redshift_origin?: string | null;
     redshift_type?: string | null;
     redshift_history?: RedshiftHistoryItem[] | null;
+    host?: {
+      name?: string | null;
+      redshift?: number | null;
+      redshift_error?: number | null;
+    } | null;
     [key: string]: any;
   };
   readOnly?: boolean;
 }
 
 const zDigits = (zErr?: number | null) =>
-  zErr ? Math.ceil(Math.abs(Math.log10(zErr))) : 4;
+  zErr && zErr > 0
+    ? Math.min(6, Math.max(1, Math.ceil(Math.abs(Math.log10(zErr)))))
+    : 4;
 
 const formatZ = (z: number | string, zErr?: number | string | null) => {
   const err = zErr ? Number(zErr) : null;
@@ -130,8 +142,14 @@ const SourceRedshift = ({ source, readOnly = false }: SourceRedshiftProps) => {
 
   const history = [...(source.redshift_history ?? [])].reverse();
   const hasRedshift = source.redshift != null;
+  const hostRedshift = source.host?.redshift ?? null;
   const zValue = state.redshift.trim();
-  const invalid = !zValue || isNaN(Number(zValue));
+  const zErrValue = state.redshift_error.trim();
+  const zInvalid = !zValue || !Number.isFinite(Number(zValue));
+  const zErrInvalid =
+    Boolean(zErrValue) &&
+    (!Number.isFinite(Number(zErrValue)) || Number(zErrValue) < 0);
+  const invalid = zInvalid || zErrInvalid;
 
   if (readOnly && !hasRedshift && !history.length) {
     return (
@@ -231,10 +249,30 @@ const SourceRedshift = ({ source, readOnly = false }: SourceRedshiftProps) => {
               name="redshift"
               value={state.redshift}
               onChange={setField}
-              error={Boolean(zValue) && invalid}
+              error={Boolean(zValue) && zInvalid}
               autoFocus
               fullWidth
             />
+            {hostRedshift != null && (
+              <Button
+                size="small"
+                sx={{ alignSelf: "flex-start", mt: -1 }}
+                onClick={() =>
+                  setState((prev) => ({
+                    ...prev,
+                    redshift: String(hostRedshift),
+                    redshift_error:
+                      source.host?.redshift_error != null
+                        ? String(source.host.redshift_error)
+                        : "",
+                    redshift_origin: source.host?.name ?? prev.redshift_origin,
+                  }))
+                }
+                data-testid="useHostRedshiftButton"
+              >
+                Use host redshift
+              </Button>
+            )}
             <TextField
               data-testid="updateRedshiftErrorTextfield"
               size="small"
@@ -242,6 +280,10 @@ const SourceRedshift = ({ source, readOnly = false }: SourceRedshiftProps) => {
               name="redshift_error"
               value={state.redshift_error}
               onChange={setField}
+              error={zErrInvalid}
+              {...(zErrInvalid
+                ? { helperText: "Must be a non-negative number" }
+                : {})}
               fullWidth
             />
             <TextField
@@ -253,21 +295,30 @@ const SourceRedshift = ({ source, readOnly = false }: SourceRedshiftProps) => {
               onChange={setField}
               fullWidth
             />
-            <div className={classes.typeChoice}>
-              {REDSHIFT_TYPES.map(({ value, label }) => (
-                <button
-                  key={value}
-                  type="button"
-                  data-testid={`redshiftType_${value}`}
-                  className={cx(
-                    classes.typeOption,
-                    state.redshift_type === value && classes.typeSelected,
-                  )}
-                  onClick={() => setState({ ...state, redshift_type: value })}
-                >
-                  {label}
-                </button>
-              ))}
+            <div>
+              <div className={classes.typeLabel}>
+                {state.redshift_type
+                  ? "Redshift type"
+                  : "Redshift type (required to save)"}
+              </div>
+              <div className={classes.typeChoice}>
+                {REDSHIFT_TYPES.map(({ value, label }) => (
+                  <button
+                    key={value}
+                    type="button"
+                    data-testid={`redshiftType_${value}`}
+                    className={cx(
+                      classes.typeOption,
+                      state.redshift_type === value && classes.typeSelected,
+                    )}
+                    onClick={() =>
+                      setState((prev) => ({ ...prev, redshift_type: value }))
+                    }
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
           </>
         )}

@@ -41,8 +41,8 @@ const suggestionButtonSx = {
 const menuSectionSx = { lineHeight: "2rem", top: "3.25rem" } as const;
 
 interface CommentComposerProps {
-  addComment?: ((...a: any[]) => void) | null;
-  editComment?: ((...a: any[]) => void) | null;
+  addComment?: ((...a: any[]) => any) | null;
+  editComment?: ((...a: any[]) => any) | null;
   commentText?: string;
   attachmentName?: string;
   onClose?: (() => void) | null;
@@ -85,6 +85,7 @@ const CommentForm = ({
   const [groupAnchor, setGroupAnchor] = useState<HTMLElement | null>(null);
   const [groupFilter, setGroupFilter] = useState("");
   const [selectedGroups, setSelectedGroups] = useState<number[]>([]);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [textInputCursorIndex, setTextInputCursorIndex] = useState(0);
   const [autosuggestVisible, setAutosuggestVisible] = useState(false);
   const [textRequired, setTextRequired] = useState(false);
@@ -155,29 +156,25 @@ const CommentForm = ({
   useEffect(() => {
     if (isEdit && commentText) {
       setTextValue(commentText);
+      setValue("text", commentText);
     }
-  }, [isEdit, commentText]);
+  }, [isEdit, commentText, setValue]);
 
-  useEffect(() => {
-    reset({
-      group_ids: Array(groups.length).fill(false),
-    });
-  }, [reset, groups]);
-
-  const toggleGroup = (idx: number) => {
-    const selected = selectedGroups.includes(idx);
-    setValue(`group_ids[${idx}]`, !selected);
-    setSelectedGroups(
-      selected
-        ? selectedGroups.filter((i) => i !== idx)
-        : [...selectedGroups, idx],
+  const toggleGroup = (groupId: number) => {
+    setSelectedGroups((prev) =>
+      prev.includes(groupId)
+        ? prev.filter((id) => id !== groupId)
+        : [...prev, groupId],
     );
   };
 
-  const onSubmit = (data: any) => {
-    const groupIDs = groups?.map((g) => g.id);
-    const selectedGroupIDs = groupIDs?.filter(
-      (_ID: any, idx: number) => data.group_ids[idx],
+  const onSubmit = async (data: any) => {
+    if (isSubmitting) {
+      return;
+    }
+    const availableGroupIDs = new Set(groups.map((g) => g.id));
+    const selectedGroupIDs = selectedGroups.filter((id) =>
+      availableGroupIDs.has(id),
     );
     data.group_ids = selectedGroupIDs;
     if (selectedStreams.length) {
@@ -186,37 +183,56 @@ const CommentForm = ({
         data.public_text = publicText;
       }
     }
-    if (addComment) {
-      addComment(data);
-    } else if (editComment) {
-      editComment(data);
+    setIsSubmitting(true);
+    try {
+      let result: any;
+      if (addComment) {
+        result = await addComment(data);
+      } else if (editComment) {
+        result = await editComment(data);
+      }
+      if (
+        result &&
+        typeof result === "object" &&
+        (("error" in result && result.error) || result.status === "error")
+      ) {
+        return;
+      }
+      reset();
+      setTextValue("");
+      setFileName("");
+      setSelectedGroups([]);
+      setSelectedStreams([]);
+      setPublicText("");
+      setShowPublic(false);
+      setGroupFilter("");
+      setAutosuggestVisible(false);
+      setUsernamePrefixMatches({});
+      setInstrumentPrefixMatches({});
+      onClose?.();
+    } catch {
+      // Preserve draft comment text if submission fails
+    } finally {
+      setIsSubmitting(false);
     }
-    reset();
-    setTextValue("");
-    setFileName("");
-    setSelectedGroups([]);
-    setSelectedStreams([]);
-    setPublicText("");
-    setShowPublic(false);
-    setGroupFilter("");
-    setAutosuggestVisible(false);
-    setUsernamePrefixMatches({});
-    onClose?.();
   };
 
   const handleTextInputChange = (event: any) => {
     const text = event.target.value;
     const cursorIdx = event.target.selectionStart;
-    const currentWord = text.slice(0, cursorIdx).split(" ").pop();
+    const currentWord = text.slice(0, cursorIdx).split(/\s+/).pop() ?? "";
     if (currentWord.startsWith("@")) {
       const matches = usernameTrie.findAllStartingWith(
         currentWord.slice(1),
         10,
       );
       setUsernamePrefixMatches(matches);
+      setInstrumentPrefixMatches({});
       if (Object.keys(matches).length > 0) {
         setTextInputCursorIndex(cursorIdx);
         setAutosuggestVisible(true);
+      } else {
+        setAutosuggestVisible(false);
       }
     } else if (currentWord.startsWith("#")) {
       const matches = instrumentTrie.findAllStartingWith(
@@ -224,12 +240,17 @@ const CommentForm = ({
         10,
       );
       setInstrumentPrefixMatches(matches);
+      setUsernamePrefixMatches({});
       if (Object.keys(matches).length > 0) {
         setTextInputCursorIndex(cursorIdx);
         setAutosuggestVisible(true);
+      } else {
+        setAutosuggestVisible(false);
       }
     } else {
       setAutosuggestVisible(false);
+      setUsernamePrefixMatches({});
+      setInstrumentPrefixMatches({});
     }
     setTextValue(text);
     // RHF-specific state
@@ -260,11 +281,8 @@ const CommentForm = ({
   };
 
   const handleClickSuggestedUsername = (username: string) => {
-    const currentWord = textValue
-      .slice(0, textInputCursorIndex)
-      .trim()
-      .split(" ")
-      .pop() as string;
+    const currentWord =
+      textValue.slice(0, textInputCursorIndex).trim().split(/\s+/).pop() ?? "";
 
     const newTextValue = `${textValue.slice(
       0,
@@ -279,11 +297,8 @@ const CommentForm = ({
   };
 
   const handleClickSuggestedInstrument = (instrument: string) => {
-    const currentWord = textValue
-      .slice(0, textInputCursorIndex)
-      .trim()
-      .split(" ")
-      .pop() as string;
+    const currentWord =
+      textValue.slice(0, textInputCursorIndex).trim().split(/\s+/).pop() ?? "";
 
     const newTextValue = `${textValue.slice(
       0,
@@ -297,11 +312,15 @@ const CommentForm = ({
     textAreaRef.current.focus();
   };
 
+  const hasMatches =
+    Object.keys(usernamePrefixMatches).length > 0 ||
+    Object.keys(instrumentPrefixMatches).length > 0;
+
   const suggestions = (
     <Box
       sx={[
         {
-          display: autosuggestVisible ? "block" : "none",
+          display: autosuggestVisible && hasMatches ? "block" : "none",
           padding: "0.25rem",
           "& li": { listStyle: "none" },
         },
@@ -564,17 +583,20 @@ const CommentForm = ({
             <ListSubheader sx={menuSectionSx}>Groups</ListSubheader>
           )}
           {groups
-            .map((group, idx) => ({ group, idx }))
             .filter(
-              ({ group }) =>
+              (group) =>
                 group.id !== publicGroup?.id &&
                 group.name.toLowerCase().includes(groupFilter.toLowerCase()),
             )
-            .map(({ group, idx }) => (
-              <MenuItem key={group.id} dense onClick={() => toggleGroup(idx)}>
+            .map((group) => (
+              <MenuItem
+                key={group.id}
+                dense
+                onClick={() => toggleGroup(group.id)}
+              >
                 <Checkbox
                   size="small"
-                  checked={selectedGroups.includes(idx)}
+                  checked={selectedGroups.includes(group.id)}
                   data-testid={`commentGroupCheckBox${group.id}`}
                 />
                 <ListItemText primary={group.name} />
@@ -584,7 +606,7 @@ const CommentForm = ({
         <IconButton
           type="submit"
           size="small"
-          disabled={isAdd && !textValue.trim()}
+          disabled={isSubmitting || (isAdd && !textValue.trim())}
           name={isEdit ? "editCommentSubmitButton" : "submitCommentButton"}
           data-testid={
             isEdit ? "editCommentSubmitButton" : "submitCommentButton"

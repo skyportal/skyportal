@@ -79,7 +79,7 @@ const CustomProbabilityWidget = ({
         step: "0.0001",
       },
     }}
-    value={value || ""}
+    value={value ?? ""}
     onChange={(event) => onChange(event.target.value)}
   />
 );
@@ -125,7 +125,7 @@ const CustomClassificationWidget = ({
   options,
 }: CustomClassificationWidgetProps) => {
   const filteringOptions = createFilterOptions<any>({
-    matchFrom: "start",
+    matchFrom: "any",
     stringify: (option) => option,
   });
   return (
@@ -183,7 +183,9 @@ const ClassificationForm = ({
     useState(false);
 
   const latestTaxonomyList = taxonomyList?.filter((t) => t.isLatest);
-  const [selectedFormData, setSelectedFormData] = useState<any>({});
+  const [selectedFormData, setSelectedFormData] = useState<any>({
+    probability: 1,
+  });
 
   const handleSubmit = async ({ formData }: { formData: any }) => {
     setSubmissionRequestInProcess(true);
@@ -193,15 +195,18 @@ const ClassificationForm = ({
       taxonomy_id: parseInt(formData.taxonomy, 10),
       obj_id,
       classification,
-      probability: formData.probability,
       ml: formData.ml || false,
     };
+    if (formData.probability !== undefined && formData.probability !== "") {
+      data.probability = formData.probability;
+    }
     if (formData.groupIDs) {
       data.group_ids = formData.groupIDs?.map((id: any) => parseInt(id, 10));
     }
     try {
       await addClassification(data).unwrap();
       dispatch(showNotification("Classification saved"));
+      setSelectedFormData({ probability: 1 });
       onSuccess?.();
     } catch {
       // error notification handled by the baseQuery
@@ -217,7 +222,7 @@ const ClassificationForm = ({
 
   const formSchema: any = {
     type: "object",
-    required: ["taxonomy", "classification", "probability"],
+    required: ["taxonomy", "classification"],
     properties: {
       groupIDs: {
         type: "array",
@@ -261,6 +266,7 @@ const ClassificationForm = ({
           type: "number",
           name: "probability",
           title: "Probability",
+          default: 1,
         },
         ml: {
           type: "boolean",
@@ -298,7 +304,11 @@ const ClassificationForm = ({
     if (formData.classification === "" || !formData.classification) {
       errors.classification.addError("Classification cannot be blank");
     }
-    if (formData.probability < 0 || formData.probability > 1) {
+    if (
+      formData.probability !== undefined &&
+      formData.probability !== "" &&
+      (formData.probability < 0 || formData.probability > 1)
+    ) {
       errors.probability.addError(
         "Probability must be between 0 and 1, or blank",
       );

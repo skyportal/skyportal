@@ -106,7 +106,7 @@ const SourceHost = ({
           />
         )}
         {!assigned && broker && (
-          <HostChip host={{ ...broker, primary: true }} />
+          <HostChip host={{ ...broker, suggested: true }} />
         )}
         {otherBroker && (
           <Group label={brokerName}>

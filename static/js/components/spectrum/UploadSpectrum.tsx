@@ -50,6 +50,21 @@ import { useGetProfileQuery, useIsReadOnly } from "../../ducks/profile";
 
 dayjs.extend(utc);
 
+const parseIntParam = (
+  value: string | null,
+  fallback: number | undefined,
+): number | undefined => {
+  if (value == null) return fallback;
+  const parsedInt = parseInt(value, 10);
+  return Number.isNaN(parsedInt) ? fallback : parsedInt;
+};
+
+const parseFloatParam = (value: string | null): number | undefined => {
+  if (value == null) return undefined;
+  const parsedFloat = parseFloat(value);
+  return Number.isNaN(parsedFloat) ? undefined : parsedFloat;
+};
+
 const spectrumPreviewSpec = (data: any): any => ({
   $schema: "https://vega.github.io/schema/vega-lite/v6.2.0.json",
   width: "container",
@@ -93,6 +108,7 @@ const UploadSpectrumForm = ({ route }: UploadSpectrumFormProps) => {
   const dispatch = useAppDispatch();
   const groups = useGetGroupsQuery().data?.all ?? null;
   const [parsed, setParsed] = useState<any>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [parseASCIISpectrum] = useParseASCIISpectrumMutation();
   const [uploadASCIISpectrum] = useUploadASCIISpectrumMutation();
   const { data: usersData } = useGetUsersQuery();
@@ -190,21 +206,32 @@ const UploadSpectrumForm = ({ route }: UploadSpectrumFormProps) => {
       setPersistentFormData({
         file,
         group_ids: getIntList("group_ids") ?? defaultShareGroupIds,
-        mjd: parseFloat(searchParams.get("mjd") as any) || undefined,
-        wave_column: parseInt(searchParams.get("wave_column") as any, 10) || 0,
-        flux_column: parseInt(searchParams.get("flux_column") as any, 10) || 1,
-        fluxerr_column:
-          parseInt(searchParams.get("fluxerr_column") as any, 10) || undefined,
+        mjd: parseFloatParam(searchParams.get("mjd")),
+        wave_column: parseIntParam(searchParams.get("wave_column"), 0),
+        flux_column: parseIntParam(searchParams.get("flux_column"), 1),
+        fluxerr_column: parseIntParam(
+          searchParams.get("fluxerr_column"),
+          undefined,
+        ),
         has_fluxerr: searchParams.get("has_fluxerr") || "No",
-        instrument_id:
-          parseInt(searchParams.get("instrument_id") as any, 10) || undefined,
-        spectrum_type: searchParams.get("spectrum_type") || "source",
+        instrument_id: parseIntParam(
+          searchParams.get("instrument_id"),
+          undefined,
+        ),
+        spectrum_type:
+          searchParams.get("spectrum_type") || defaultSpectrumType || "source",
         user_label: searchParams.get("user_label") || undefined,
         observed_by: getIntList("observed_by"),
         reduced_by: getIntList("reduced_by"),
       });
     })();
-  }, [source, route.id, searchParams, defaultShareGroupIds]);
+  }, [
+    source,
+    route.id,
+    searchParams,
+    defaultShareGroupIds,
+    defaultSpectrumType,
+  ]);
 
   useEffect(() => {
     if (!parsed) return;
@@ -229,7 +256,7 @@ const UploadSpectrumForm = ({ route }: UploadSpectrumFormProps) => {
       const datum = {
         flux: parsed.fluxes[i],
         wavelength: w,
-        ...(parsed.errors?.[i] && { error: parsed.errors[i] }),
+        ...(parsed.errors?.[i] != null && { error: parsed.errors[i] }),
       };
       newData.push(datum);
     });
@@ -437,9 +464,14 @@ const UploadSpectrumForm = ({ route }: UploadSpectrumFormProps) => {
   };
 
   const uploadSpectrum = async () => {
+    if (isSubmitting) {
+      return;
+    }
     if (!parsed) {
       dispatch(showNotification("No spectrum loaded on frontend.", "error"));
+      return;
     }
+    setIsSubmitting(true);
     const parsed_form = dataUriToBuffer(persistentFormData.file);
     const ascii = new TextDecoder().decode(parsed_form.buffer);
     const filename = persistentFormData.file.split(";")[1].split("name=")[1];
@@ -480,7 +512,7 @@ const UploadSpectrumForm = ({ route }: UploadSpectrumFormProps) => {
         flux_column: 1,
         has_fluxerr: "No",
         instrument_id: undefined,
-        spectrum_type: "source",
+        spectrum_type: defaultSpectrumType || "source",
         user_label: undefined,
         fluxerr_column: undefined,
         observed_by: undefined,
@@ -491,6 +523,8 @@ const UploadSpectrumForm = ({ route }: UploadSpectrumFormProps) => {
       setFormKey(Date.now());
     } catch {
       // error notification handled by the baseQuery
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -563,6 +597,14 @@ const UploadSpectrumForm = ({ route }: UploadSpectrumFormProps) => {
                   setFormKey(Date.now());
                   setParsed(null);
                   setUploadedFromURL(false);
+                } else if (
+                  formData.wave_column !== persistentFormData.wave_column ||
+                  formData.flux_column !== persistentFormData.flux_column ||
+                  formData.fluxerr_column !==
+                    persistentFormData.fluxerr_column ||
+                  formData.has_fluxerr !== persistentFormData.has_fluxerr
+                ) {
+                  setParsed(null);
                 }
                 setPersistentFormData(formData);
               }) as any
@@ -593,7 +635,16 @@ const UploadSpectrumForm = ({ route }: UploadSpectrumFormProps) => {
               sx={{ display: "flex", justifyContent: "space-between", mb: 2 }}
             >
               <Typography variant="h6">Spectrum Preview</Typography>
-              <Button primary onClick={uploadSpectrum}>
+              <Button
+                primary
+                onClick={uploadSpectrum}
+                disabled={isSubmitting}
+                {...(isSubmitting
+                  ? {
+                      endIcon: <CircularProgress size={16} color="inherit" />,
+                    }
+                  : {})}
+              >
                 Upload Spectrum
               </Button>
             </Box>
