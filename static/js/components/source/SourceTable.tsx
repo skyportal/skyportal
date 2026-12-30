@@ -133,6 +133,57 @@ const SERVER_SORT_FIELD: Record<string, string> = {
   priority: "priority",
 };
 
+const NON_CHIP_FILTER_KEYS = new Set([
+  "priorityMetricId",
+  "priorityScoredOnly",
+  "ra",
+  "dec",
+  "radius",
+]);
+
+interface FilterChipItem {
+  key: string;
+  label: string;
+}
+
+const buildFilterChips = (
+  filterData: Record<string, any> | null | undefined,
+  activeToolbarKey?: string,
+  activeToolbarValue?: string,
+): FilterChipItem[] => {
+  if (!filterData) return [];
+  const chips: FilterChipItem[] = [];
+  const hasPosition =
+    filterData["ra"] !== undefined ||
+    filterData["dec"] !== undefined ||
+    filterData["radius"] !== undefined;
+  if (hasPosition) {
+    chips.push({
+      key: "position",
+      label: `position: ${filterData["ra"] ?? ""} (RA), ${filterData["dec"] ?? ""} (Dec), ${filterData["radius"] ?? ""} (Radius)`,
+    });
+  }
+  Object.entries(filterData).forEach(([key, value]) => {
+    if (NON_CHIP_FILTER_KEYS.has(key)) return;
+    if (value === undefined || value === null || value === "") return;
+    if (Array.isArray(value) && value.length === 0) return;
+    if (
+      activeToolbarKey &&
+      key === activeToolbarKey &&
+      activeToolbarValue &&
+      String(value) === activeToolbarValue
+    ) {
+      return;
+    }
+    const formatted = Array.isArray(value) ? value.join(", ") : String(value);
+    chips.push({
+      key,
+      label: `${key}: ${formatted}`,
+    });
+  });
+  return chips;
+};
+
 const RenderShowClassification = React.memo(({ source }: { source: any }) => {
   const dispatch = useAppDispatch();
   const [deleteClassificationsMutation] = useDeleteClassificationsMutation();
@@ -491,9 +542,13 @@ interface SourceTableProps {
   sourceInGcnFilter?: any;
   gcnEventDateobs?: string | null;
   fixedHeader?: boolean;
-  isLoading?: boolean;
-  initialPriorityMetricId?: number | null;
-  onPriorityMetricChange?: (metricId: number | null) => void;
+  isLoading?: boolean | undefined;
+  initialPriorityMetricId?: number | null | undefined;
+  initialPriorityScoredOnly?: boolean | undefined;
+  initialFilterData?: Record<string, any> | null | undefined;
+  initialSortData?:
+    { name: string; direction: "asc" | "desc" } | null | undefined;
+  onPriorityMetricChange?: ((metricId: number | null) => void) | undefined;
   movingObjects?: boolean;
   toolbarLeading?: ReactNode;
 }
@@ -513,8 +568,11 @@ const SourceTable = ({
   sourceInGcnFilter = EMPTY_OBJECT,
   gcnEventDateobs = null,
   fixedHeader = false,
-  isLoading = false,
+  isLoading,
   initialPriorityMetricId = null,
+  initialPriorityScoredOnly = true,
+  initialFilterData = null,
+  initialSortData = null,
   onPriorityMetricChange,
   movingObjects = false,
   toolbarLeading,
@@ -530,26 +588,37 @@ const SourceTable = ({
   const [filterOpen, setFilterOpen] = useState(false);
 
   const [openedRows, setOpenedRows] = useState<any[]>([]);
-  const [sortModel, setSortModel] = useState<any[]>([]);
+  const [sortModel, setSortModel] = useState<any[]>(() =>
+    initialSortData?.name && initialSortData?.direction
+      ? [{ field: initialSortData.name, sort: initialSortData.direction }]
+      : [],
+  );
 
   const [priorityMetricId, setPriorityMetricId] = useState<number | null>(
     initialPriorityMetricId ?? null,
   );
-  const [priorityScoredOnly, setPriorityScoredOnly] = useState<boolean>(true);
+  const [priorityScoredOnly, setPriorityScoredOnly] = useState<boolean>(
+    initialPriorityScoredOnly,
+  );
 
   const [filterFormSubmitted, setFilterFormSubmitted] = useState(false);
-  const [tableFilterList, setTableFilterList] = useState<any[]>([]);
-  const [filterFormData, setFilterFormData] = useState<any>(() =>
-    initialPriorityMetricId != null
-      ? {
-          priorityMetricId: initialPriorityMetricId,
-          priorityScoredOnly: true,
-        }
-      : null,
+  const [filterFormData, setFilterFormData] = useState<Record<string, any>>(
+    () => {
+      const base: Record<string, any> = { ...(initialFilterData ?? {}) };
+      if (initialPriorityMetricId != null) {
+        base["priorityMetricId"] = initialPriorityMetricId;
+        base["priorityScoredOnly"] = initialPriorityScoredOnly;
+      }
+      return base;
+    },
   );
 
   const [rowsPerPage, setRowsPerPage] = useState(numPerPage);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    setRowsPerPage(numPerPage);
+  }, [numPerPage]);
 
   const { data: gcnEvent } = useGetGcnEventQuery(gcnEventDateobs as string, {
     skip: !gcnEventDateobs,
@@ -627,6 +696,12 @@ const SourceTable = ({
     }
   }, [sources]);
 
+  useEffect(() => {
+    if (isLoading === false) {
+      setLoading(false);
+    }
+  }, [isLoading]);
+
   const annotationColumnMeta = useMemo(
     () => buildAnnotationColumnMeta(annotationsInfo),
     [annotationsInfo],
@@ -682,19 +757,29 @@ const SourceTable = ({
     [savedAnnotationColumns, savedAltdataColumns, updateUserPreferences],
   );
 
+  const currentSortOrder = () =>
+    sortModel.length
+      ? {
+          name: SERVER_SORT_FIELD[sortModel[0].field] || sortModel[0].field,
+          direction: sortModel[0].sort,
+        }
+      : {};
+
   useEffect(() => {
-    const data = {
+    const data: Record<string, any> = {
       ...filterFormData,
     };
-    if (data?.sourceID?.length > 0 && searchBy === "comment") {
-      data.commentsFilter = data.sourceID;
-      delete data.sourceID;
-      paginateCallback(1, rowsPerPage, {}, data);
+    if (data["sourceID"]?.length > 0 && searchBy === "comment") {
+      data["commentsFilter"] = data["sourceID"];
+      delete data["sourceID"];
+      if (isLoading === undefined) setLoading(true);
+      paginateCallback(1, rowsPerPage, currentSortOrder(), data);
       setFilterFormData(data);
-    } else if (data?.commentsFilter?.length > 0 && searchBy === "name") {
-      data.sourceID = data.commentsFilter;
-      delete data.commentsFilter;
-      paginateCallback(1, rowsPerPage, {}, data);
+    } else if (data["commentsFilter"]?.length > 0 && searchBy === "name") {
+      data["sourceID"] = data["commentsFilter"];
+      delete data["commentsFilter"];
+      if (isLoading === undefined) setLoading(true);
+      paginateCallback(1, rowsPerPage, currentSortOrder(), data);
       setFilterFormData(data);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -705,16 +790,24 @@ const SourceTable = ({
   useEffect(() => {
     if (debouncedSearchText === appliedSearchText.current) return;
     appliedSearchText.current = debouncedSearchText;
-    const data: any = { ...filterFormData };
+    const data: Record<string, any> = { ...filterFormData };
     if (searchBy === "name") {
-      data.sourceID = debouncedSearchText;
-      delete data.commentsFilter;
+      if (debouncedSearchText) {
+        data["sourceID"] = debouncedSearchText;
+      } else {
+        delete data["sourceID"];
+      }
+      delete data["commentsFilter"];
     } else {
-      data.commentsFilter = debouncedSearchText;
-      delete data.sourceID;
+      if (debouncedSearchText) {
+        data["commentsFilter"] = debouncedSearchText;
+      } else {
+        delete data["commentsFilter"];
+      }
+      delete data["sourceID"];
     }
-    setLoading(true);
-    paginateCallback(1, rowsPerPage, {}, data);
+    if (isLoading === undefined) setLoading(true);
+    paginateCallback(1, rowsPerPage, currentSortOrder(), data);
     setFilterFormData(data);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [debouncedSearchText]);
@@ -738,14 +831,6 @@ const SourceTable = ({
     [priorityMetricId, priorityScoredOnly],
   );
 
-  const currentSortOrder = () =>
-    sortModel.length
-      ? {
-          name: SERVER_SORT_FIELD[sortModel[0].field] || sortModel[0].field,
-          direction: sortModel[0].sort,
-        }
-      : {};
-
   const handlePriorityMetricChange = (nextId: number | null) => {
     setPriorityMetricId(nextId);
     onPriorityMetricChange?.(nextId);
@@ -755,7 +840,7 @@ const SourceTable = ({
       priorityScoredOnly,
     );
     setFilterFormData(nextFilter);
-    setLoading(true);
+    if (isLoading === undefined) setLoading(true);
     if (nextId != null) {
       const metric = priorityMetrics.find(
         (m: PriorityMetric) => m.id === nextId,
@@ -784,7 +869,7 @@ const SourceTable = ({
       checked,
     );
     setFilterFormData(nextFilter);
-    setLoading(true);
+    if (isLoading === undefined) setLoading(true);
     paginateCallback(1, rowsPerPage, currentSortOrder(), nextFilter);
   };
 
@@ -794,7 +879,7 @@ const SourceTable = ({
       return;
     }
     setRowsPerPage(model.pageSize);
-    setLoading(true);
+    if (isLoading === undefined) setLoading(true);
     paginateCallback(
       model.page + 1,
       model.pageSize,
@@ -804,14 +889,17 @@ const SourceTable = ({
   };
 
   const handleSortModelChange = (model: any) => {
+    if (!sortingCallback) {
+      return;
+    }
     setSortModel(model);
-    setLoading(true);
+    if (isLoading === undefined) setLoading(true);
     if (!model.length) {
       paginateCallback(1, rowsPerPage, {}, filterFormData);
       return;
     }
     const { field, sort } = model[0];
-    sortingCallback?.(
+    sortingCallback(
       { name: SERVER_SORT_FIELD[field] || field, direction: sort },
       filterFormData,
     );
@@ -1455,36 +1543,46 @@ const SourceTable = ({
     [pageNumber, rowsPerPage],
   );
 
+  const activeToolbarSearchKey =
+    searchBy === "name" ? "sourceID" : "commentsFilter";
+  const filterChips = buildFilterChips(
+    filterFormData,
+    activeToolbarSearchKey,
+    searchText,
+  );
+
   const handleFilterSubmit = (formData: any) => {
-    setLoading(true);
+    if (isLoading === undefined) setLoading(true);
+    const nextFormData: any = { ...formData };
     if (
-      !formData.position.ra &&
-      !formData.position.dec &&
-      !formData.position.radius
+      !nextFormData.position?.ra &&
+      !nextFormData.position?.dec &&
+      !nextFormData.position?.radius
     ) {
-      delete formData.position;
+      delete nextFormData.position;
     }
 
-    const data: any = filterOutEmptyValues(formData);
+    const data: Record<string, any> = filterOutEmptyValues(nextFormData);
 
-    if (formData.requireDetections === false) {
-      data.requireDetections = false;
+    if (nextFormData.requireDetections === false) {
+      data["requireDetections"] = false;
     }
-
-    setTableFilterList(
-      Object.entries(data).map(([key, value]: [string, any]) => {
-        if (key === "position") {
-          return `position: ${value.ra} (RA), ${value.dec} (Dec), ${value.radius} (Radius)`;
-        }
-        return `${key}: ${value}`;
-      }),
-    );
 
     if ("position" in data) {
-      data.ra = data.position.ra;
-      data.dec = data.position.dec;
-      data.radius = data.position.radius;
-      delete data.position;
+      data["ra"] = data["position"].ra;
+      data["dec"] = data["position"].dec;
+      data["radius"] = data["position"].radius;
+      delete data["position"];
+    }
+
+    if (searchText) {
+      if (!data[activeToolbarSearchKey]) {
+        data[activeToolbarSearchKey] = searchText;
+      } else if (String(data[activeToolbarSearchKey]) !== searchText) {
+        const nextSearch = String(data[activeToolbarSearchKey]);
+        appliedSearchText.current = nextSearch;
+        setSearchText(nextSearch);
+      }
     }
 
     const merged = withPriorityParams(data);
@@ -1494,21 +1592,31 @@ const SourceTable = ({
     setFilterOpen(false);
   };
 
-  const handleFilterChipDelete = (chip: any) => {
-    const remaining = tableFilterList.filter((c) => c !== chip);
-    const data: any = {};
-    remaining.forEach((filterChip) => {
-      const [key, value] = filterChip.split(": ");
-      if (key === "position") {
-        [data.ra, data.dec, data.radius] = value.split(/\s*\(\D*\),*\s*/);
-      } else {
-        data[key] = value;
+  const handleFilterChipDelete = (chipKey: string) => {
+    const next: Record<string, any> = { ...filterFormData };
+    if (chipKey === "position") {
+      delete next["ra"];
+      delete next["dec"];
+      delete next["radius"];
+    } else {
+      delete next[chipKey];
+      if (chipKey === "localizationDateobs") {
+        delete next["localizationName"];
+      } else if (chipKey === "spatialCatalogName") {
+        delete next["spatialCatalogEntryName"];
+      } else if (chipKey === "spatialCatalogEntryName") {
+        delete next["spatialCatalogName"];
       }
-    });
-    const merged = withPriorityParams(data);
-    setTableFilterList(remaining);
+    }
+    if (chipKey === activeToolbarSearchKey) {
+      appliedSearchText.current = "";
+      setSearchText("");
+    } else if (searchText && !next[activeToolbarSearchKey]) {
+      next[activeToolbarSearchKey] = searchText;
+    }
+    const merged = withPriorityParams(next);
     setFilterFormData(merged);
-    setLoading(true);
+    if (isLoading === undefined) setLoading(true);
     paginateCallback(1, rowsPerPage, currentSortOrder(), merged);
   };
 
@@ -1613,14 +1721,14 @@ const SourceTable = ({
           height: fixedHeader ? FULL_PAGE_HEIGHT : "65vh",
         }}
       >
-        {tableFilterList.length > 0 && (
+        {filterChips.length > 0 && (
           <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5, mb: 1 }}>
-            {tableFilterList.map((chip) => (
+            {filterChips.map((chip) => (
               <Chip
-                key={chip}
-                label={chip}
+                key={chip.key}
+                label={chip.label}
                 size="small"
-                onDelete={() => handleFilterChipDelete(chip)}
+                onDelete={() => handleFilterChipDelete(chip.key)}
               />
             ))}
           </Box>
@@ -1628,7 +1736,7 @@ const SourceTable = ({
         <StyledDataGrid
           rows={displayRows}
           columns={columns}
-          loading={loading || isLoading}
+          loading={isLoading ?? loading}
           getRowHeight={() => "auto"}
           columnVisibilityModel={columnVisibilityModel}
           onColumnVisibilityModelChange={handleColumnVisibilityModelChange}
@@ -1656,7 +1764,10 @@ const SourceTable = ({
             </Box>
           ) : (
             <Suspense fallback={<CircularProgress color="secondary" />}>
-              <SourceTableFilterForm handleFilterSubmit={handleFilterSubmit} />
+              <SourceTableFilterForm
+                handleFilterSubmit={handleFilterSubmit}
+                initialValues={filterFormData}
+              />
             </Suspense>
           )}
         </DialogContent>

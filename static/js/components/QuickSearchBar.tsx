@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { makeStyles } from "tss-react/mui";
-import { createFilterOptions } from "@mui/material/Autocomplete";
 import Select from "@mui/material/Select";
 import MenuItem from "@mui/material/MenuItem";
 import Checkbox from "@mui/material/Checkbox";
@@ -61,15 +60,9 @@ const useStyles = makeStyles()((theme) => ({
   },
 }));
 
-// create a filterOptions for the MUI Autocomplete component
-// that ignores cases and spaces when matching
-const filterOptions = createFilterOptions<any>({
-  matchFrom: "any",
-  ignoreCase: true,
-  ignoreAccents: true,
-  trim: true,
-  stringify: (option) => option?.match_name,
-});
+// Results are already filtered on the server, so preserve all backend matches
+// (including mpc_name, secondary GCN aliases, and other server-matched fields).
+const filterOptions = (opts: any[]) => opts;
 
 const QuickSearchBar = () => {
   const { classes } = useStyles();
@@ -169,12 +162,14 @@ const QuickSearchBar = () => {
       return Object.keys(matchingEntries)
         .map((key) => {
           if (searchType === "GCN Events") {
+            const aliases: string[] = matchingEntries[key].aliases || [];
             let name = matchingEntries[key].dateobs;
-            let match_name = matchingEntries[key].dateobs;
-            if ((matchingEntries[key].aliases || []).length > 0) {
-              name = `${name} (${matchingEntries[key].aliases[0]})`;
-              match_name = `${match_name} ${matchingEntries[key].aliases[0]}`;
+            if (aliases.length > 0) {
+              name = `${name} (${aliases.join(", ")})`;
             }
+            const match_name = [matchingEntries[key].dateobs, ...aliases].join(
+              " ",
+            );
             return {
               id: matchingEntries[key].dateobs,
               name,
@@ -182,30 +177,33 @@ const QuickSearchBar = () => {
             };
           }
           if (searchType === "Objects") {
-            let name = matchingEntries[key].id;
-            let match_name = matchingEntries[key].id;
-            if (matchingEntries[key]?.tns_name?.length > 0) {
-              name = `${name} (${matchingEntries[key].tns_name})`;
+            const entry = matchingEntries[key];
+            const extraNames = [entry?.tns_name, entry?.mpc_name].filter(
+              (v: any) => typeof v === "string" && v.length > 0,
+            );
+            const name =
+              extraNames.length > 0
+                ? `${entry.id} (${extraNames.join(", ")})`
+                : entry.id;
+            let match_name = entry.id;
+            if (entry?.mpc_name?.length > 0) {
+              match_name = `${match_name} ${entry.mpc_name} ${entry.mpc_name.replace(/\s/g, "")}`;
+            }
+            if (entry?.tns_name?.length > 0) {
               match_name = `${match_name} ${
-                matchingEntries[key].tns_name
-              } ${matchingEntries[key].tns_name?.replace(/\s/g, "")}`;
+                entry.tns_name
+              } ${entry.tns_name?.replace(/\s/g, "")}`;
               // if the tns_name starts with AT, also add to the match_name the name without SN instead of AT
               // and vice versa. That way if a user searches for an object by AT name but the object
               // has been classified as SN, the search will still match, and vice versa.
-              if (matchingEntries[key].tns_name.startsWith("AT")) {
-                const sn_name = matchingEntries[key].tns_name.replace(
-                  "AT",
-                  "SN",
-                );
+              if (entry.tns_name.startsWith("AT")) {
+                const sn_name = entry.tns_name.replace("AT", "SN");
                 match_name = `${match_name} ${sn_name} ${sn_name.replace(
                   /\s/g,
                   "",
                 )}`;
-              } else if (matchingEntries[key].tns_name.startsWith("SN")) {
-                const sn_name = matchingEntries[key].tns_name.replace(
-                  "SN",
-                  "AT",
-                );
+              } else if (entry.tns_name.startsWith("SN")) {
+                const sn_name = entry.tns_name.replace("SN", "AT");
                 match_name = `${match_name} ${sn_name} ${sn_name.replace(
                   /\s/g,
                   "",
@@ -213,7 +211,7 @@ const QuickSearchBar = () => {
               }
             }
             return {
-              id: matchingEntries[key].id,
+              id: entry.id,
               name,
               match_name,
             };
@@ -352,10 +350,12 @@ const QuickSearchBar = () => {
         onChange={(_event, newValue: any, reason) => {
           if (reason === "selectOption") {
             setInputValue("");
-            setValue("");
+            setValue(null);
+            setOptions([]);
             setOpen(false);
             goToPage(newValue.id, newValue.type);
           } else if (reason === "clear") {
+            setValue(null);
             setOpen(false);
           } else {
             setValue(newValue);

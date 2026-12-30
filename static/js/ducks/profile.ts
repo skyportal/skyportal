@@ -61,9 +61,24 @@ function deepMergePreferences(target: any, source: any) {
   }
 }
 
+const WHOLESALE_PREFERENCE_KEYS = [
+  "classificationShortcuts",
+  "photometryButtons",
+  "spectroscopyButtons",
+  "quickSaveButtons",
+] as const;
+
 function applyPreferences(draft: any, preferences: any) {
+  if (!preferences || typeof preferences !== "object") return;
   if (!draft.preferences) draft.preferences = {};
   deepMergePreferences(draft.preferences, preferences);
+  // Replaced wholesale on the backend (profile.py) so deleted keys disappear
+  // optimistically without waiting for a refetch.
+  for (const key of WHOLESALE_PREFERENCE_KEYS) {
+    if (key in preferences) {
+      draft.preferences[key] = preferences[key];
+    }
+  }
   const properties = preferences?.notifications?.gcn_events?.properties;
   if (properties != null) {
     draft.preferences.notifications.gcn_events.properties = properties;

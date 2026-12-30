@@ -235,6 +235,7 @@ def test_filter_by_classification(
     expect(page.locator(f'//a[@data-testid="{source_id}"]').first).to_be_visible()
 
     page.locator("//button[@data-testid='Filter Table-iconButton']").first.click()
+    page.locator("//button[text()='Reset']").first.click()
     page.locator("//div[@data-testid='classifications-select']").first.click()
     page.locator(f"//li[@data-value='{taxonomy_name}: AGN']").first.click()
     page.keyboard.press("Escape")
@@ -322,6 +323,7 @@ def test_filter_by_spectrum_time(page, user, public_group, upload_data_token, lr
     expect(page.locator(f'//a[@data-testid="{obj_id1}"]').first).to_be_visible()
 
     page.locator("//button[@data-testid='Filter Table-iconButton']").first.click()
+    page.locator("//button[text()='Reset']").first.click()
     page.locator("//div[@data-testid='hasSpectrumAfterTest']").first.click()
     page.locator("//div[@data-testid='hasSpectrumAfterTest']//input").first.fill(
         test_time

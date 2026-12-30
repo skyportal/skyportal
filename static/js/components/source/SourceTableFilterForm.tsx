@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Paper from "@mui/material/Paper";
 import ButtonGroup from "@mui/material/ButtonGroup";
 import Checkbox from "@mui/material/Checkbox";
@@ -8,7 +8,7 @@ import { makeStyles } from "tss-react/mui";
 import Typography from "@mui/material/Typography";
 import Select from "@mui/material/Select";
 import MenuItem from "@mui/material/MenuItem";
-import { Controller, useForm } from "react-hook-form";
+import { Controller, useForm, useWatch } from "react-hook-form";
 
 import { showNotification } from "baselayer/components/Notifications";
 import Button from "../Button";
@@ -106,14 +106,130 @@ const useStyles = makeStyles()((theme) => ({
   },
 }));
 
+const EMPTY_FILTER_VALUES = {
+  sourceID: "",
+  position: { ra: "", dec: "", radius: "" },
+  savedAfter: "",
+  savedBefore: "",
+  startDate: "",
+  endDate: "",
+  simbadClass: "",
+  classifications: [] as string[],
+  classifications_simul: false,
+  nonclassifications: [] as string[],
+  unclassified: false,
+  minRedshift: "",
+  maxRedshift: "",
+  minPeakMagnitude: "",
+  maxPeakMagnitude: "",
+  alias: "",
+  origin: "",
+  commentsFilter: "",
+  annotationsFilter: "",
+  commentsFilterAuthor: "",
+  annotationsFilterOrigin: "",
+  commentsFilterAfter: "",
+  commentsFilterBefore: "",
+  annotationsFilterAfter: "",
+  annotationsFilterBefore: "",
+  minLatestMagnitude: "",
+  maxLatestMagnitude: "",
+  hasTNSname: false,
+  hasSpectrum: false,
+  hasFollowupRequest: false,
+  hasBeenLabelled: false,
+  hasNotBeenLabelled: false,
+  currentUserLabeller: false,
+  hasSpectrumAfter: "",
+  hasSpectrumBefore: "",
+  followupRequestStatus: "",
+  gcneventid: "" as string | number,
+  localizationid: "" as string | number,
+  spatialcatalogid: "" as string | number,
+  spatialcatalogentryid: "" as string | number,
+};
+
+const toStringValue = (v: any): string =>
+  v === undefined || v === null ? "" : String(v);
+
+const toStringArray = (v: any): string[] => {
+  if (Array.isArray(v)) return v.map(String);
+  if (typeof v === "string" && v.length > 0) return [v];
+  return [];
+};
+
+const normalizeSelectionId = (raw: any) =>
+  raw === -1 || raw === "-1" || raw === "" || raw == null ? "" : raw;
+
+const buildInitialFormValues = (initialValues?: Record<string, any> | null) => {
+  if (!initialValues) return EMPTY_FILTER_VALUES;
+  return {
+    ...EMPTY_FILTER_VALUES,
+    sourceID: toStringValue(initialValues["sourceID"]),
+    position: {
+      ra: toStringValue(initialValues["position"]?.ra ?? initialValues["ra"]),
+      dec: toStringValue(
+        initialValues["position"]?.dec ?? initialValues["dec"],
+      ),
+      radius: toStringValue(
+        initialValues["position"]?.radius ?? initialValues["radius"],
+      ),
+    },
+    savedAfter: toStringValue(initialValues["savedAfter"]),
+    savedBefore: toStringValue(initialValues["savedBefore"]),
+    startDate: toStringValue(initialValues["startDate"]),
+    endDate: toStringValue(initialValues["endDate"]),
+    simbadClass: toStringValue(initialValues["simbadClass"]),
+    classifications: toStringArray(initialValues["classifications"]),
+    classifications_simul: Boolean(initialValues["classifications_simul"]),
+    nonclassifications: toStringArray(initialValues["nonclassifications"]),
+    unclassified: Boolean(initialValues["unclassified"]),
+    minRedshift: toStringValue(initialValues["minRedshift"]),
+    maxRedshift: toStringValue(initialValues["maxRedshift"]),
+    minPeakMagnitude: toStringValue(initialValues["minPeakMagnitude"]),
+    maxPeakMagnitude: toStringValue(initialValues["maxPeakMagnitude"]),
+    alias: toStringValue(initialValues["alias"]),
+    origin: toStringValue(initialValues["origin"]),
+    commentsFilter: toStringValue(initialValues["commentsFilter"]),
+    annotationsFilter: toStringValue(initialValues["annotationsFilter"]),
+    commentsFilterAuthor: toStringValue(initialValues["commentsFilterAuthor"]),
+    annotationsFilterOrigin: toStringValue(
+      initialValues["annotationsFilterOrigin"],
+    ),
+    commentsFilterAfter: toStringValue(initialValues["commentsFilterAfter"]),
+    commentsFilterBefore: toStringValue(initialValues["commentsFilterBefore"]),
+    annotationsFilterAfter: toStringValue(
+      initialValues["annotationsFilterAfter"],
+    ),
+    annotationsFilterBefore: toStringValue(
+      initialValues["annotationsFilterBefore"],
+    ),
+    minLatestMagnitude: toStringValue(initialValues["minLatestMagnitude"]),
+    maxLatestMagnitude: toStringValue(initialValues["maxLatestMagnitude"]),
+    hasTNSname: Boolean(initialValues["hasTNSname"]),
+    hasSpectrum: Boolean(initialValues["hasSpectrum"]),
+    hasFollowupRequest: Boolean(initialValues["hasFollowupRequest"]),
+    hasBeenLabelled: Boolean(initialValues["hasBeenLabelled"]),
+    hasNotBeenLabelled: Boolean(initialValues["hasNotBeenLabelled"]),
+    currentUserLabeller: Boolean(initialValues["currentUserLabeller"]),
+    hasSpectrumAfter: toStringValue(initialValues["hasSpectrumAfter"]),
+    hasSpectrumBefore: toStringValue(initialValues["hasSpectrumBefore"]),
+    followupRequestStatus: toStringValue(
+      initialValues["followupRequestStatus"],
+    ),
+  };
+};
+
 interface SourceTableFilterFormProps {
   handleFilterSubmit: (...args: any[]) => void;
   spatialCatalogQuery?: boolean;
+  initialValues?: Record<string, any> | null | undefined;
 }
 
 const SourceTableFilterForm = ({
   handleFilterSubmit,
   spatialCatalogQuery = true,
+  initialValues = null,
 }: SourceTableFilterFormProps) => {
   const { classes }: { classes: any } = useStyles();
   const dispatch = useAppDispatch();
@@ -130,11 +246,6 @@ const SourceTableFilterForm = ({
   });
   classifications = Array.from(new Set(classifications)).sort();
 
-  const [byMe, setByMe] = useState(false);
-  const handleChange = (event: any) => {
-    setByMe(event.target.checked);
-  };
-
   const maxNumDaysUsingLocalization = useGetConfigQuery().data?.[
     "maxNumDaysUsingLocalization"
   ] as number | undefined;
@@ -146,13 +257,93 @@ const SourceTableFilterForm = ({
     useState<any>(null);
   const { data: spatialCatalog } = useGetSpatialCatalogQuery(
     selectedSpatialCatalogId,
-    { skip: !selectedSpatialCatalogId },
+    {
+      skip: !selectedSpatialCatalogId || Number(selectedSpatialCatalogId) <= 0,
+    },
   );
 
-  const { handleSubmit, control, reset, getValues } = useForm();
+  const { handleSubmit, control, reset, getValues, setValue } = useForm({
+    defaultValues: buildInitialFormValues(initialValues),
+  });
+
+  const [hasBeenLabelled, hasNotBeenLabelled] = useWatch({
+    control,
+    name: ["hasBeenLabelled", "hasNotBeenLabelled"],
+  });
+  const canFilterByMe = Boolean(hasBeenLabelled || hasNotBeenLabelled);
+
+  const syncedInitialGcnRef = useRef(false);
+  const syncedInitialCatalogRef = useRef(false);
+  const syncedInitialEntryRef = useRef(false);
+
+  useEffect(() => {
+    if (
+      syncedInitialGcnRef.current ||
+      !initialValues?.["localizationDateobs"] ||
+      !gcnEvents?.events?.length
+    ) {
+      return;
+    }
+    syncedInitialGcnRef.current = true;
+    const matchedEvent = gcnEvents.events.find(
+      (ev: any) => ev.dateobs === initialValues["localizationDateobs"],
+    );
+    if (!matchedEvent) return;
+    setSelectedGcnEventId(matchedEvent.id);
+    setValue("gcneventid", matchedEvent.id);
+    if (initialValues["localizationName"]) {
+      const matchedLoc = matchedEvent.localizations?.find(
+        (loc: any) =>
+          loc.localization_name === initialValues["localizationName"],
+      );
+      if (matchedLoc) {
+        setValue("localizationid", matchedLoc.id);
+      }
+    }
+  }, [gcnEvents, initialValues, setValue]);
+
+  useEffect(() => {
+    if (
+      syncedInitialCatalogRef.current ||
+      !initialValues?.["spatialCatalogName"] ||
+      !spatialCatalogs?.length
+    ) {
+      return;
+    }
+    syncedInitialCatalogRef.current = true;
+    const matchedCatalog = spatialCatalogs.find(
+      (cat: any) => cat.catalog_name === initialValues["spatialCatalogName"],
+    );
+    if (matchedCatalog?.id == null) return;
+    setSelectedSpatialCatalogId(matchedCatalog.id);
+    setValue("spatialcatalogid", matchedCatalog.id);
+  }, [spatialCatalogs, initialValues, setValue]);
+
+  useEffect(() => {
+    if (
+      syncedInitialEntryRef.current ||
+      !initialValues?.["spatialCatalogEntryName"] ||
+      !spatialCatalog?.entries?.length
+    ) {
+      return;
+    }
+    syncedInitialEntryRef.current = true;
+    const matchedEntry = spatialCatalog.entries.find(
+      (entry: any) =>
+        entry.entry_name === initialValues["spatialCatalogEntryName"],
+    );
+    if (matchedEntry?.id != null) {
+      setValue("spatialcatalogentryid", matchedEntry.id);
+    }
+  }, [spatialCatalog, initialValues, setValue]);
 
   const handleClickReset = () => {
-    reset();
+    syncedInitialGcnRef.current = true;
+    syncedInitialCatalogRef.current = true;
+    syncedInitialEntryRef.current = true;
+    setSelectedGcnEventId(null);
+    setSelectedSpatialCatalogId(null);
+    reset(EMPTY_FILTER_VALUES);
   };
 
   const gcnEventsLookUp: Record<string, any> = {};
@@ -189,6 +380,8 @@ const SourceTableFilterForm = ({
 
   const validate = (formData: any) => {
     let valid = true;
+    const gcnEventId = normalizeSelectionId(formData.gcneventid);
+    const localizationId = normalizeSelectionId(formData.localizationid);
     if (
       formData.currentUserLabeller === true &&
       formData.hasBeenLabelled === false &&
@@ -202,7 +395,7 @@ const SourceTableFilterForm = ({
       );
       valid = false;
     }
-    if (formData.gcneventid !== "" || formData.localizationid !== "") {
+    if (gcnEventId !== "" || localizationId !== "") {
       if (formData.startDate === "" || formData.endDate === "") {
         dispatch(
           showNotification(
@@ -240,7 +433,16 @@ const SourceTableFilterForm = ({
     return valid;
   };
 
-  const handleFilterPreSubmit = (formData: any) => {
+  const handleFilterPreSubmit = (rawFormData: any) => {
+    const formData: any = {
+      ...rawFormData,
+      gcneventid: normalizeSelectionId(rawFormData.gcneventid),
+      localizationid: normalizeSelectionId(rawFormData.localizationid),
+      spatialcatalogid: normalizeSelectionId(rawFormData.spatialcatalogid),
+      spatialcatalogentryid: normalizeSelectionId(
+        rawFormData.spatialcatalogentryid,
+      ),
+    };
     if (validate(formData)) {
       if (formData.gcneventid !== "") {
         formData.localizationDateobs =
@@ -468,7 +670,6 @@ const SourceTableFilterForm = ({
             )}
             name="classifications"
             control={control}
-            defaultValue={[]}
           />
           <Typography variant="subtitle2" className={classes.title}>
             Require all classifications?
@@ -487,7 +688,6 @@ const SourceTableFilterForm = ({
                 )}
                 name="classifications_simul"
                 control={control}
-                defaultValue={false}
               />
             }
           />
@@ -499,9 +699,9 @@ const SourceTableFilterForm = ({
           <Controller
             render={({ field: { onChange, value } }) => (
               <SearchableValueSelect
-                id="classifications-select"
+                id="nonclassifications-select"
                 textFieldProps={
-                  { "data-testid": "classifications-select" } as any
+                  { "data-testid": "nonclassifications-select" } as any
                 }
                 multiple
                 options={classifications}
@@ -514,7 +714,6 @@ const SourceTableFilterForm = ({
             )}
             name="nonclassifications"
             control={control}
-            defaultValue={[]}
           />
         </div>
         <div className={classes.formItemRightColumn}>
@@ -535,7 +734,6 @@ const SourceTableFilterForm = ({
                 )}
                 name="unclassified"
                 control={control}
-                defaultValue={false}
               />
             }
           />
@@ -875,7 +1073,6 @@ const SourceTableFilterForm = ({
                   )}
                   name="hasTNSname"
                   control={control}
-                  defaultValue={false}
                 />
               }
             />
@@ -894,7 +1091,6 @@ const SourceTableFilterForm = ({
                   )}
                   name="hasSpectrum"
                   control={control}
-                  defaultValue={false}
                 />
               }
             />
@@ -913,7 +1109,6 @@ const SourceTableFilterForm = ({
                   )}
                   name="hasFollowupRequest"
                   control={control}
-                  defaultValue={false}
                 />
               }
             />
@@ -934,15 +1129,17 @@ const SourceTableFilterForm = ({
                       color="primary"
                       {...({ type: "checkbox" } as any)}
                       onChange={(event) => {
-                        onChange(event.target.checked);
-                        handleChange(event);
+                        const checked = event.target.checked;
+                        onChange(checked);
+                        if (!checked && !getValues("hasNotBeenLabelled")) {
+                          setValue("currentUserLabeller", false);
+                        }
                       }}
                       checked={value}
                     />
                   )}
                   name="hasBeenLabelled"
                   control={control}
-                  defaultValue={false}
                 />
               }
             />
@@ -956,22 +1153,24 @@ const SourceTableFilterForm = ({
                       color="primary"
                       {...({ type: "checkbox" } as any)}
                       onChange={(event) => {
-                        onChange(event.target.checked);
-                        handleChange(event);
+                        const checked = event.target.checked;
+                        onChange(checked);
+                        if (!checked && !getValues("hasBeenLabelled")) {
+                          setValue("currentUserLabeller", false);
+                        }
                       }}
                       checked={value}
                     />
                   )}
                   name="hasNotBeenLabelled"
                   control={control}
-                  defaultValue={false}
                 />
               }
             />
             <FormControlLabel
               label="by me"
               labelPlacement="start"
-              disabled={!byMe}
+              disabled={!canFilterByMe}
               control={
                 <Controller
                   render={({ field: { onChange, value } }) => (
@@ -980,12 +1179,11 @@ const SourceTableFilterForm = ({
                       {...({ type: "checkbox" } as any)}
                       onChange={(event) => onChange(event.target.checked)}
                       checked={value}
-                      disabled={!byMe}
+                      disabled={!canFilterByMe}
                     />
                   )}
                   name="currentUserLabeller"
                   control={control}
-                  defaultValue={false}
                 />
               }
             />
@@ -1057,17 +1255,20 @@ const SourceTableFilterForm = ({
                   labelId="gcnEventSelectLabel"
                   value={value || ""}
                   onChange={(event) => {
+                    syncedInitialGcnRef.current = true;
+                    const nextGcnEventId = normalizeSelectionId(
+                      event.target.value,
+                    );
                     reset({
                       ...getValues(),
-                      gcneventid:
-                        event.target.value === -1 ? "" : event.target.value,
+                      gcneventid: nextGcnEventId,
                       localizationid:
-                        event.target.value === -1
+                        nextGcnEventId === ""
                           ? ""
-                          : gcnEventsLookUp[event.target.value as any]
-                              ?.localizations[0]?.id || "",
+                          : gcnEventsLookUp[nextGcnEventId as any]
+                              ?.localizations?.[0]?.id || "",
                     });
-                    setSelectedGcnEventId(event.target.value);
+                    setSelectedGcnEventId(nextGcnEventId || null);
                   }}
                   className={classes.select}
                 >
@@ -1084,7 +1285,6 @@ const SourceTableFilterForm = ({
               )}
               name="gcneventid"
               control={control}
-              defaultValue=""
             />
             <Controller
               render={({ field: { onChange, value } }) => (
@@ -1093,7 +1293,7 @@ const SourceTableFilterForm = ({
                   labelId="localizationSelectLabel"
                   value={value || ""}
                   onChange={(event) => {
-                    onChange(event.target.value);
+                    onChange(normalizeSelectionId(event.target.value));
                   }}
                   className={classes.select}
                   disabled={!selectedGcnEventId}
@@ -1113,7 +1313,6 @@ const SourceTableFilterForm = ({
               )}
               name="localizationid"
               control={control}
-              defaultValue=""
             />
           </div>
         </div>
@@ -1131,18 +1330,21 @@ const SourceTableFilterForm = ({
                       getOptionLabel={(cat) => `${cat.catalog_name}`}
                       value={value || null}
                       onChange={(catalogId) => {
+                        syncedInitialCatalogRef.current = true;
+                        syncedInitialEntryRef.current = true;
+                        const nextCatalogId = normalizeSelectionId(catalogId);
                         reset({
                           ...getValues(),
-                          spatialcatalogid: catalogId ?? "",
+                          spatialcatalogid: nextCatalogId,
+                          spatialcatalogentryid: "",
                         });
-                        setSelectedSpatialCatalogId(catalogId);
+                        setSelectedSpatialCatalogId(nextCatalogId || null);
                       }}
                       className={classes.select}
                     />
                   )}
                   name="spatialcatalogid"
                   control={control}
-                  defaultValue=""
                 />
                 <Controller
                   render={({ field: { onChange, value } }) => (
@@ -1150,14 +1352,15 @@ const SourceTableFilterForm = ({
                       options={spatialCatalog?.entries ?? []}
                       getOptionLabel={(entry) => `${entry.entry_name}`}
                       value={value || null}
-                      onChange={(entryId) => onChange(entryId ?? "")}
+                      onChange={(entryId) =>
+                        onChange(normalizeSelectionId(entryId))
+                      }
                       className={classes.select}
                       disabled={!selectedSpatialCatalogId}
                     />
                   )}
                   name="spatialcatalogentryid"
                   control={control}
-                  defaultValue=""
                 />
               </div>
             </div>
