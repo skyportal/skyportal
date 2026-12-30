@@ -232,6 +232,8 @@ from .moving_object import (
 from .mpc import ObjMPCHandler
 from .news_feed import (
     NewsFeedActivityHandler,
+    NewsFeedBriefingAudioHandler,
+    NewsFeedBriefingHandler,
     NewsFeedHandler,
     NewsFeedImpressionsHandler,
 )

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import Box from "@mui/material/Box";
@@ -16,15 +16,20 @@ import SearchableSelect from "../SearchableSelect";
 import SegmentedControl from "../SegmentedControl";
 import { ACTIVITY_LABELS, ActivityFeed } from "../user/ProfileActivity";
 import { TeamBadge } from "../widget/WidgetCard";
+import { gcnLabel } from "./ExternalDetails";
 import { HighlightsCard, PredictionsCard, SignalChips } from "./FeedSidebar";
 import PostActions from "./PostActions";
-import { briefingLabel, buildItemNarration, isSpeechSupported } from "./speech";
+import { briefingLabel, buildItemNarration } from "./speech";
 import useFeedImpressions, { feedImpressionKey } from "./useFeedImpressions";
 import useFeedSignals from "./useFeedSignals";
-import VoiceBriefing, { BriefingSlide } from "./VoiceBriefing";
+import VoiceBriefing from "./VoiceBriefing";
+import { userLabel } from "../../utils/format";
 import { useGetGroupsQuery } from "../../ducks/groups";
 import {
+  BriefingBeat,
+  NewsFeedActivity,
   NewsFeedMode,
+  useGenerateFeedBriefingMutation,
   useGetNewsFeedActivityInfiniteQuery,
 } from "../../ducks/newsFeed";
 import { useActiveTeam } from "../../ducks/teams";
@@ -42,6 +47,56 @@ const KIND_LABELS: [ActivityKind, string][] = [
   ["tns_astronotes", "TNS AstroNotes"],
 ];
 
+const buildBriefingPayload = (pages: NewsFeedActivity[] | undefined) => {
+  if (!pages?.length) return { requestItems: [], fallbackBeats: [] };
+  const objs = Object.assign({}, ...pages.map((page) => page.objs));
+  const seen = new Set<string>();
+  const requestItems: Record<string, unknown>[] = [];
+  const fallbackBeats: BriefingBeat[] = [];
+  for (const page of pages) {
+    for (const item of page.items) {
+      const key = feedImpressionKey(item);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      const obj = item.obj_id ? objs[item.obj_id] : undefined;
+      const entry: Record<string, unknown> = {
+        key,
+        kind: item.kind,
+        obj_id: item.obj_id,
+        detail: item.detail,
+        reason: item.reason,
+        author: item.author ? userLabel(item.author) : null,
+      };
+      if (item.astronote) {
+        entry["astronote_id"] = item.astronote.astronote_id;
+        entry["title"] = item.astronote.title;
+        entry["abstract"] = item.astronote.abstract;
+      } else if (item.gcn) {
+        entry["gcn_label"] = gcnLabel(item.gcn);
+        entry["tags"] = item.gcn.tags;
+        entry["summary"] =
+          item.gcn.subject || item.gcn.summary || item.gcn.body;
+      } else if (obj) {
+        entry["classification"] = obj.classification?.name ?? null;
+        entry["redshift"] = obj.redshift ?? null;
+        if (obj.ml_disagreement?.classes?.length) {
+          entry["ml_disagreement"] = obj.ml_disagreement.classes.join(" vs ");
+        }
+      }
+      requestItems.push(entry);
+      fallbackBeats.push({
+        key,
+        headline: briefingLabel(item, obj),
+        spoken: buildItemNarration(item, obj),
+      });
+      if (requestItems.length >= 15) {
+        return { requestItems, fallbackBeats };
+      }
+    }
+  }
+  return { requestItems, fallbackBeats };
+};
+
 const NewsFeedPage = () => {
   const { activeTeam } = useActiveTeam();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -54,8 +109,13 @@ const NewsFeedPage = () => {
   const [disagreementOnly, setDisagreementOnly] = useState(false);
   const [groupIDs, setGroupIDs] = useState<number[]>([]);
   const [briefingActive, setBriefingActive] = useState(false);
+  const [briefingTitle, setBriefingTitle] = useState("Feed tour");
+  const [briefingBeats, setBriefingBeats] = useState<BriefingBeat[]>([]);
+  const [ttsAvailable, setTtsAvailable] = useState(false);
   const [activeSlideKey, setActiveSlideKey] = useState<string | null>(null);
   const feedRef = useRef<HTMLDivElement | null>(null);
+  const [generateBriefing, { isLoading: briefingLoading }] =
+    useGenerateFeedBriefingMutation();
 
   const handleModeChange = (next: NewsFeedMode) => {
     const params = new URLSearchParams(searchParams);
@@ -94,38 +154,43 @@ const NewsFeedPage = () => {
   const pages = data?.pages;
   const { markSeen } = useFeedImpressions(feedRef, !briefingActive);
 
-  const briefingSlides = useMemo<BriefingSlide[]>(() => {
-    if (!pages?.length) return [];
-    const objs = Object.assign({}, ...pages.map((page) => page.objs));
-    const seen = new Set<string>();
-    const slides: BriefingSlide[] = [];
-    for (const page of pages) {
-      for (const item of page.items) {
-        const key = feedImpressionKey(item);
-        if (!key || seen.has(key)) continue;
-        seen.add(key);
-        const obj = item.obj_id ? objs[item.obj_id] : undefined;
-        slides.push({
-          key,
-          label: briefingLabel(item, obj),
-          narration: buildItemNarration(item, obj),
-        });
-        if (slides.length >= 25) return slides;
-      }
-    }
-    return slides;
-  }, [pages]);
+  const hasFeedItems = Boolean(pages?.some((page) => page.items.length > 0));
 
-  const handleFocusSlide = useCallback(
-    (key: string) => {
+  const startBriefing = useCallback(
+    async (force = false) => {
+      const payload = buildBriefingPayload(pages);
+      if (!payload.requestItems.length) return;
+      setBriefingActive(true);
+      setActiveSlideKey(null);
+      try {
+        const res = await generateBriefing({
+          mode,
+          force,
+          items: payload.requestItems,
+        }).unwrap();
+        setBriefingTitle(res.title || "Feed tour");
+        setBriefingBeats(res.beats);
+        setTtsAvailable(Boolean(res.tts_available));
+      } catch {
+        setBriefingTitle("Feed tour");
+        setBriefingBeats(payload.fallbackBeats);
+        setTtsAvailable(false);
+      }
+    },
+    [generateBriefing, mode, pages],
+  );
+
+  const handleFocusBeat = useCallback(
+    (key: string | null) => {
       setActiveSlideKey(key);
+      if (!key) return;
       markSeen(key);
       const root = feedRef.current;
       if (!root) return;
       const nodes = root.querySelectorAll<HTMLElement>("[data-impression-key]");
       for (const node of nodes) {
         if (node.getAttribute("data-impression-key") === key) {
-          node.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          node.scrollIntoView({ behavior: "smooth", block: "center" });
           break;
         }
       }
@@ -137,8 +202,6 @@ const NewsFeedPage = () => {
     setBriefingActive(false);
     setActiveSlideKey(null);
   }, []);
-
-  const speechSupported = isSpeechSupported();
 
   const rows: { key: ActivityKind | null; label: string }[] = [
     { key: null, label: "All" },
@@ -185,7 +248,7 @@ const NewsFeedPage = () => {
           <TeamBadge />
         </Box>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-          {speechSupported && briefingSlides.length > 0 && (
+          {hasFeedItems && (
             <Button
               secondary
               size="small"
@@ -195,11 +258,11 @@ const NewsFeedPage = () => {
                 if (briefingActive) {
                   handleStopBriefing();
                 } else {
-                  setBriefingActive(true);
+                  startBriefing(false);
                 }
               }}
             >
-              {briefingActive ? "Listening" : "Listen"}
+              {briefingActive ? "Stop tour" : "Guided tour"}
             </Button>
           )}
           <SegmentedControl
@@ -338,8 +401,12 @@ const NewsFeedPage = () => {
         <Box ref={feedRef} sx={{ minWidth: 0 }}>
           <VoiceBriefing
             active={briefingActive}
-            slides={briefingSlides}
-            onFocusSlide={handleFocusSlide}
+            loading={briefingLoading}
+            title={briefingTitle}
+            beats={briefingBeats}
+            ttsAvailable={ttsAvailable}
+            onFocusBeat={handleFocusBeat}
+            onRefresh={() => startBriefing(true)}
             onStop={handleStopBriefing}
           />
           <ActivityFeed

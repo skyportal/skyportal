@@ -1,6 +1,9 @@
+import hashlib
+import json
 import math
 import re
-from collections import defaultdict
+import time
+from collections import OrderedDict, defaultdict
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 
@@ -12,6 +15,7 @@ from skyportal_py_models.news_feed import (
 )
 from sqlalchemy import desc, func, or_
 from sqlalchemy.orm import load_only, selectinload
+from tornado.ioloop import IOLoop
 
 from baselayer.app.access import auth_or_token
 
@@ -57,6 +61,12 @@ from ...utils.similarity import detect_ml_disagreements
 from ...utils.source_predictions import (
     prediction_summary_for_objs,
     user_prediction_payoffs,
+)
+from ...utils.summarize import (
+    resolve_llm_settings,
+    summarize,
+    synthesize_speech,
+    tts_configured,
 )
 from ..base import BaseHandler
 from .internal.recent_gcn_extractions import _summarize as summarize_gcn_extraction
@@ -2551,3 +2561,540 @@ class NewsFeedImpressionsHandler(BaseHandler):
             await session.commit()
 
         return self.success(data={"recorded": len(cleaned)})
+
+
+BRIEFING_CACHE_TTL_SECONDS = 600
+BRIEFING_CACHE_MAX_ENTRIES = 128
+TTS_CACHE_MAX_ENTRIES = 64
+_BRIEFING_CACHE: OrderedDict[str, tuple[float, dict]] = OrderedDict()
+_TTS_CACHE: OrderedDict[tuple[str, str, float], bytes] = OrderedDict()
+
+_LONG_ID_RE = re.compile(r"\b\d{8,}\b")
+_ZTF_ID_RE = re.compile(r"\bZTF\d{2}[a-z]{5,}\b", re.IGNORECASE)
+
+_BRIEFING_PROMPT = """You are giving an astronomer a 45 to 90 second spoken morning guided tour of their SkyPortal news feed.
+
+Write a natural, cohesive audio briefing — like a sharp colleague walking them through what actually happened overnight over coffee, NOT a robotic item-by-item metadata readout.
+
+Return STRICT JSON with this exact schema (no markdown fences, no commentary):
+{
+  "title": "Short 3-6 word title for this tour",
+  "beats": [
+    {
+      "key": null or one of the exact "key" strings from the input items,
+      "headline": "Short 3-6 word chapter label shown on screen",
+      "spoken": "1-2 crisp, conversational spoken sentences."
+    }
+  ]
+}
+
+Rules:
+- Start with one opening beat ("key": null) summarizing the big picture across the feed in 1 sentence.
+- Follow with 3 to 7 focused story beats covering the most interesting items (highlighted items, GCN alerts/circulars, TNS AstroNotes, ML disagreements, new spectra/classifications, fast-rising or bright transients, active comments). Skip repetitive or low-signal items rather than narrating every single card.
+- Connect beats with natural transitions ("First up...", "Over on GCN...", "Next, a rising transient...").
+- NEVER read raw numeric catalog/LSST IDs (like 15-19 digit numbers) or long alphanumeric survey IDs aloud. Use the TNS name (e.g. "AT 2026anre" or "supernova 2026abc") when present; otherwise refer to the object naturally by its survey, physics, or context (e.g. "this rising LSST nuclear candidate", "a nearby Type 1a supernova", "the Fermi gamma-ray burst").
+- Spell out awkward abbreviations for speech ("Type 1a supernova", "tidal disruption event", "gamma-ray burst", "gravitational wave").
+- Keep each beat's "spoken" text under 45 words and punchy.
+- Every non-null "key" MUST exactly match one of the input item keys so the UI can scroll to that card."""
+
+_TTS_INSTRUCTIONS = (
+    "Speak like a warm, sharp astrophysicist giving a colleague a quick morning "
+    "briefing over coffee: natural conversational pacing, clear pronunciation of "
+    "astronomy terms, no robotic cadence."
+)
+
+
+def _friendly_obj_phrase(obj_id, tns_name=None, classification=None):
+    """Spoken-friendly reference to an object that never reads raw numeric IDs."""
+    if tns_name:
+        clean = str(tns_name).strip()
+        if clean.upper().startswith(("AT", "SN")):
+            return clean
+        return f"AT {clean}"
+    oid = str(obj_id or "")
+    if re.fullmatch(r"\d{8,}", oid):
+        prefix = "an LSST"
+    elif oid.upper().startswith("ZTF"):
+        prefix = "a ZTF"
+    elif oid.upper().startswith("ROMAN"):
+        prefix = "a Roman"
+    else:
+        prefix = "a"
+    if classification:
+        return f"{prefix} {classification} candidate"
+    return f"{prefix} transient"
+
+
+def _sanitize_spoken_ids(text):
+    """Strip accidental 8+ digit numeric IDs or long ZTF strings from spoken text."""
+    out = _LONG_ID_RE.sub("this LSST source", str(text or ""))
+    out = _ZTF_ID_RE.sub("this ZTF source", out)
+    return re.sub(r"\s+", " ", out).strip()
+
+
+def _photometry_trend_text(points):
+    """Compact plain-English light-curve trend from ``(mjd, mag, band)`` detections."""
+    if not points:
+        return None
+    latest_mjd, latest_mag, latest_band = points[-1]
+    if len(points) == 1:
+        return f"1 detection at {latest_mag:.1f} mag in {latest_band}"
+    recent = [p for p in points if latest_mjd - p[0] <= 14.0] or points
+    same_band = [p for p in recent if p[2] == latest_band]
+    ref_list = same_band if len(same_band) >= 2 else recent
+    first_mjd, first_mag, _ = ref_list[0]
+    span = latest_mjd - first_mjd
+    if span >= 0.25:
+        delta = latest_mag - first_mag
+        if delta <= -0.3:
+            return (
+                f"brightened {abs(delta):.1f} mag over {span:.1f} days, "
+                f"now {latest_mag:.1f} mag in {latest_band} ({len(points)} detections)"
+            )
+        if delta >= 0.3:
+            return (
+                f"faded {delta:.1f} mag over {span:.1f} days, "
+                f"now {latest_mag:.1f} mag in {latest_band} ({len(points)} detections)"
+            )
+    return f"steady around {latest_mag:.1f} mag in {latest_band} ({len(points)} detections)"
+
+
+def _parse_briefing_json(raw_text, valid_keys):
+    """Extract and validate ``{title, beats}`` from an LLM response."""
+    if not raw_text:
+        return None
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start == -1 or end == -1 or end <= start:
+        return None
+    try:
+        parsed = json.loads(cleaned[start : end + 1])
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    raw_beats = parsed.get("beats")
+    if not isinstance(raw_beats, list):
+        return None
+
+    beats = []
+    for beat in raw_beats[:10]:
+        if not isinstance(beat, dict):
+            continue
+        spoken = _sanitize_spoken_ids(beat.get("spoken") or "")
+        if not spoken:
+            continue
+        key = beat.get("key")
+        if key is not None and key not in valid_keys:
+            key = None
+        headline = str(beat.get("headline") or "").strip()[:80]
+        if not headline:
+            headline = "Overview" if key is None else "Highlight"
+        beats.append({"key": key, "headline": headline, "spoken": spoken})
+
+    if not beats:
+        return None
+    title = str(parsed.get("title") or "Feed tour").strip()[:80] or "Feed tour"
+    return {"title": title, "beats": beats}
+
+
+def _fallback_briefing(enriched_items):
+    """Deterministic spoken guided tour when no LLM is configured or available."""
+    n = len(enriched_items)
+    n_an = sum(1 for i in enriched_items if i.get("kind") == "tns_astronotes")
+    n_gcn = sum(1 for i in enriched_items if i.get("kind") in GCN_KINDS)
+    n_src = n - n_an - n_gcn
+    summary_parts = []
+    if n_src:
+        summary_parts.append(f"{n_src} transient update{'s' if n_src != 1 else ''}")
+    if n_an:
+        summary_parts.append(f"{n_an} TNS AstroNote{'s' if n_an != 1 else ''}")
+    if n_gcn:
+        summary_parts.append(f"{n_gcn} GCN alert{'s' if n_gcn != 1 else ''}")
+    overview = (
+        f"Here is a quick tour of your feed: {', '.join(summary_parts)}."
+        if summary_parts
+        else "Here is a quick tour of your news feed."
+    )
+    beats = [{"key": None, "headline": "Feed overview", "spoken": overview}]
+
+    for item in enriched_items[:8]:
+        key = item["key"]
+        kind = item.get("kind")
+        if kind == "tns_astronotes":
+            title = item.get("title") or "a new TNS AstroNote"
+            an_id = item.get("astronote_id") or ""
+            beats.append(
+                {
+                    "key": key,
+                    "headline": f"AstroNote {an_id}".strip() or "TNS AstroNote",
+                    "spoken": _sanitize_spoken_ids(
+                        f"On TNS, a new AstroNote reports {title}."
+                    ),
+                }
+            )
+        elif kind in GCN_KINDS:
+            label = item.get("gcn_label") or "a recent GCN event"
+            detail = item.get("detail") or item.get("summary") or ""
+            spoken = (
+                f"Over on GCN, {label}: {detail}."
+                if detail
+                else f"Over on GCN, there is new activity on {label}."
+            )
+            beats.append(
+                {
+                    "key": key,
+                    "headline": label[:60],
+                    "spoken": _sanitize_spoken_ids(spoken),
+                }
+            )
+        else:
+            ref = _friendly_obj_phrase(
+                item.get("obj_id"),
+                item.get("tns_name"),
+                item.get("classification"),
+            )
+            pieces = [f"Next, {ref}"]
+            if item.get("redshift") is not None:
+                pieces[0] += f" at redshift {item['redshift']:.3f}"
+            if item.get("photometry_trend"):
+                pieces.append(f"It {item['photometry_trend']}.")
+            elif item.get("summary"):
+                first = re.split(r"(?<=[.!?])\s+", str(item["summary"]).strip())[0]
+                pieces.append(first[:160])
+            elif item.get("reason"):
+                pieces.append(f"Surfaced because: {item['reason']}.")
+            headline = item.get("tns_name") or (
+                f"{item['classification']} candidate"
+                if item.get("classification")
+                else "Transient highlight"
+            )
+            beats.append(
+                {
+                    "key": key,
+                    "headline": str(headline)[:60],
+                    "spoken": _sanitize_spoken_ids(". ".join(pieces)),
+                }
+            )
+    return {"title": "Feed tour", "beats": beats}
+
+
+class NewsFeedBriefingHandler(BaseHandler):
+    @auth_or_token
+    async def post(self):
+        """
+        ---
+        summary: Generate a guided audio tour script for the user's current news feed
+        description: >
+            Synthesize a concise, conversational guided tour of the top items in
+            the caller's current news feed using the instance's configured LLM
+            (falling back cleanly to a deterministic summary when unconfigured).
+        tags:
+          - news feed
+        requestBody:
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  mode:
+                    type: string
+                  force:
+                    type: boolean
+                  items:
+                    type: array
+                    items:
+                      type: object
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
+        data = self.get_json() or {}
+        if not isinstance(data, dict):
+            return self.error("Request body must be a JSON object")
+        raw_items = data.get("items")
+        if not isinstance(raw_items, list) or not raw_items:
+            return self.error("`items` must be a non-empty list")
+
+        feed_mode = "for_you" if data.get("mode") == "for_you" else "latest"
+        force = bool(data.get("force", False))
+
+        # Deduplicate and bound the input snapshot.
+        seen_keys = set()
+        items = []
+        for entry in raw_items[:20]:
+            if not isinstance(entry, dict):
+                continue
+            key = entry.get("key")
+            if not isinstance(key, str) or not key or key in seen_keys:
+                continue
+            seen_keys.add(key)
+            items.append(entry)
+            if len(items) >= 15:
+                break
+        if not items:
+            return self.error("No valid feed items provided")
+
+        me = self.associated_user_object
+        cache_sig = hashlib.sha256(
+            json.dumps(
+                [(i.get("key"), i.get("kind"), i.get("detail")) for i in items],
+                sort_keys=True,
+                default=str,
+            ).encode()
+        ).hexdigest()[:16]
+        cache_key = f"{me.id}:{feed_mode}:{cache_sig}"
+        now_mono = time.monotonic()
+
+        if not force and cache_key in _BRIEFING_CACHE:
+            cached_at, cached_payload = _BRIEFING_CACHE[cache_key]
+            if now_mono - cached_at < BRIEFING_CACHE_TTL_SECONDS:
+                _BRIEFING_CACHE.move_to_end(cache_key)
+                return self.success(
+                    data={**cached_payload, "tts_available": tts_configured(me)}
+                )
+            _BRIEFING_CACHE.pop(cache_key, None)
+
+        obj_ids = {
+            str(i["obj_id"])
+            for i in items
+            if i.get("obj_id") and i.get("kind") != "tns_astronotes"
+        }
+        obj_meta = {}
+        phot_trends = {}
+        cls_by_obj = {}
+
+        if obj_ids:
+            async with self.AsyncSession() as session:
+                viewer = session.user_or_token
+                obj_rows = (
+                    await session.execute(
+                        Obj.select(
+                            viewer,
+                            columns=[Obj.id, Obj.tns_name, Obj.redshift, Obj.summary],
+                        ).where(Obj.id.in_(obj_ids))
+                    )
+                ).all()
+                for oid, tns_name, redshift, summary in obj_rows:
+                    obj_meta[oid] = {
+                        "tns_name": tns_name,
+                        "redshift": redshift,
+                        "summary": (summary or "").strip()[:360] or None,
+                    }
+
+                accessible_ids = set(obj_meta)
+                if accessible_ids:
+                    readable_phot = Photometry.select(
+                        viewer, columns=[Photometry.id]
+                    ).where(Photometry.obj_id.in_(accessible_ids))
+                    phot_rows = (
+                        await session.execute(
+                            sa.select(
+                                Photometry.obj_id,
+                                Photometry.mjd,
+                                Photometry.mag,
+                                Photometry.filter,
+                            )
+                            .where(
+                                Photometry.id.in_(readable_phot),
+                                Photometry.mag.isnot(None),
+                            )
+                            .order_by(Photometry.mjd.asc())
+                        )
+                    ).all()
+                    by_obj_phot = defaultdict(list)
+                    for oid, mjd, mag, band in phot_rows:
+                        if mag is not None:
+                            by_obj_phot[oid].append((float(mjd), float(mag), str(band)))
+                    for oid, pts in by_obj_phot.items():
+                        phot_trends[oid] = _photometry_trend_text(pts)
+
+                    cls_rows = (
+                        await session.execute(
+                            Classification.select(
+                                viewer,
+                                columns=[
+                                    Classification.obj_id,
+                                    Classification.classification,
+                                    Classification.ml,
+                                ],
+                            )
+                            .where(
+                                Classification.obj_id.in_(accessible_ids),
+                                sa.or_(
+                                    Classification.probability.is_(None),
+                                    Classification.probability > 0,
+                                ),
+                            )
+                            .order_by(
+                                Classification.ml.asc(),
+                                desc(Classification.probability),
+                                desc(Classification.created_at),
+                            )
+                        )
+                    ).all()
+                    for oid, cls_name, _ml in cls_rows:
+                        cls_by_obj.setdefault(oid, cls_name)
+
+        enriched = []
+        for entry in items:
+            kind = str(entry.get("kind") or "")
+            oid = str(entry["obj_id"]) if entry.get("obj_id") else None
+            meta = obj_meta.get(oid, {}) if oid else {}
+            record = {
+                "key": entry["key"],
+                "kind": kind,
+                "reason": entry.get("reason"),
+                "author": entry.get("author"),
+                "detail": str(entry.get("detail") or "")[:300] or None,
+            }
+            if kind == "tns_astronotes":
+                record["astronote_id"] = entry.get("astronote_id")
+                record["title"] = str(entry.get("title") or "")[:240] or None
+                record["abstract"] = str(entry.get("abstract") or "")[:400] or None
+            elif kind in GCN_KINDS:
+                record["gcn_label"] = entry.get("gcn_label")
+                record["tags"] = (entry.get("tags") or [])[:4]
+                record["summary"] = str(entry.get("summary") or "")[:360] or None
+            elif oid:
+                record["obj_id"] = oid
+                record["tns_name"] = meta.get("tns_name")
+                record["classification"] = cls_by_obj.get(oid) or entry.get(
+                    "classification"
+                )
+                record["redshift"] = (
+                    meta.get("redshift")
+                    if meta.get("redshift") is not None
+                    else entry.get("redshift")
+                )
+                record["photometry_trend"] = phot_trends.get(oid)
+                record["summary"] = meta.get("summary")
+                if entry.get("ml_disagreement"):
+                    record["ml_disagreement"] = entry.get("ml_disagreement")
+            enriched.append({k: v for k, v in record.items() if v is not None})
+
+        valid_keys = {i["key"] for i in enriched}
+        llm_settings = resolve_llm_settings(me)
+        result = None
+        mode_used = "fallback"
+
+        if llm_settings:
+            prompt_settings = {
+                **llm_settings,
+                "max_tokens": max(int(llm_settings.get("max_tokens") or 350), 1600),
+            }
+            context = json.dumps(
+                {"feed_mode": feed_mode, "items": enriched},
+                indent=2,
+                default=str,
+            )
+            raw = await IOLoop.current().run_in_executor(
+                None,
+                lambda: summarize(
+                    _BRIEFING_PROMPT, context, timeout=45, settings=prompt_settings
+                ),
+            )
+            parsed = _parse_briefing_json(raw, valid_keys)
+            if parsed is not None:
+                result = parsed
+                mode_used = "llm"
+
+        if result is None:
+            result = _fallback_briefing(enriched)
+
+        payload = {"mode": mode_used, **result}
+        if mode_used == "llm":
+            _BRIEFING_CACHE[cache_key] = (now_mono, payload)
+            while len(_BRIEFING_CACHE) > BRIEFING_CACHE_MAX_ENTRIES:
+                _BRIEFING_CACHE.popitem(last=False)
+
+        return self.success(data={**payload, "tts_available": tts_configured(me)})
+
+
+class NewsFeedBriefingAudioHandler(BaseHandler):
+    @auth_or_token
+    async def post(self):
+        """
+        ---
+        summary: Synthesize neural speech audio for a news feed briefing beat
+        description: >
+            Convert a short guided-tour beat into MP3 audio using the configured
+            OpenAI-compatible TTS service. Returns 503 when TTS is unavailable
+            so the client can fall back to browser speech synthesis.
+        tags:
+          - news feed
+        requestBody:
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  text:
+                    type: string
+                  voice:
+                    type: string
+                  speed:
+                    type: number
+        responses:
+          200:
+            description: MP3 audio bytes
+          400:
+            content:
+              application/json:
+                schema: Error
+          503:
+            content:
+              application/json:
+                schema: Error
+        """
+        data = self.get_json() or {}
+        text = str(data.get("text") or "").strip() if isinstance(data, dict) else ""
+        if not text:
+            return self.error("`text` is required")
+        text = text[:1200]
+        voice = str(data.get("voice") or "").strip() or None
+        try:
+            speed = round(max(0.75, min(float(data.get("speed", 1.0)), 1.5)), 2)
+        except (TypeError, ValueError):
+            speed = 1.0
+
+        me = self.associated_user_object
+        if not tts_configured(me):
+            return self.error("Text-to-speech is not configured", status=503)
+
+        cache_key = (text, voice or "", speed)
+        audio = _TTS_CACHE.get(cache_key)
+        if audio is not None:
+            _TTS_CACHE.move_to_end(cache_key)
+            content_type = "audio/mpeg"
+        else:
+            audio, content_type = await IOLoop.current().run_in_executor(
+                None,
+                lambda: synthesize_speech(
+                    text,
+                    voice=voice,
+                    speed=speed,
+                    instructions=_TTS_INSTRUCTIONS,
+                    user=me,
+                ),
+            )
+            if not audio:
+                return self.error("Text-to-speech synthesis failed", status=503)
+            _TTS_CACHE[cache_key] = audio
+            while len(_TTS_CACHE) > TTS_CACHE_MAX_ENTRIES:
+                _TTS_CACHE.popitem(last=False)
+
+        self.set_header("Content-Type", content_type or "audio/mpeg")
+        self.set_header("Cache-Control", "private, max-age=600")
+        self.write(audio)
+        self.finish()

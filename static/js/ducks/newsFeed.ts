@@ -71,6 +71,25 @@ export interface NewsFeedSignals {
   muted_origins?: string[];
 }
 
+export interface BriefingBeat {
+  key: string | null;
+  headline: string;
+  spoken: string;
+}
+
+export interface NewsFeedBriefingResponse {
+  mode: "llm" | "fallback";
+  title: string;
+  tts_available: boolean;
+  beats: BriefingBeat[];
+}
+
+export interface NewsFeedBriefingRequest {
+  mode: NewsFeedMode;
+  force?: boolean;
+  items: Record<string, unknown>[];
+}
+
 export interface NewsFeedActivity {
   items: ActivityItem[];
   has_more: boolean;
@@ -290,6 +309,16 @@ export const newsFeedApi = skyportalApi.injectEndpoints({
         body,
       }),
     }),
+    generateFeedBriefing: build.mutation<
+      NewsFeedBriefingResponse,
+      NewsFeedBriefingRequest
+    >({
+      query: (body) => ({
+        url: "api/newsfeed/briefing",
+        method: "POST",
+        body,
+      }),
+    }),
   }),
 });
 
@@ -310,4 +339,5 @@ export const {
   usePlaceSourcePredictionMutation,
   useWithdrawSourcePredictionMutation,
   useRecordFeedImpressionsMutation,
+  useGenerateFeedBriefingMutation,
 } = newsFeedApi;

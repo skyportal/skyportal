@@ -88,11 +88,21 @@ const firstSentences = (text: string, maxChars = 180): string => {
   return stop > 50 ? slice.slice(0, stop + 1) : `${slice.trim()}...`;
 };
 
+export const NEURAL_VOICES = [
+  "coral",
+  "nova",
+  "sage",
+  "alloy",
+  "onyx",
+] as const;
+
 const formatSourceIdForSpeech = (id: string): string => {
+  if (/^\d{8,}$/.test(id)) {
+    return "this LSST transient";
+  }
   const ztf = /^ZTF(\d{2})([a-z]{5,})$/i.exec(id);
   if (ztf) {
-    const tail = ztf[2]!.slice(-4).split("").join(" ");
-    return `Z T F ${ztf[1]}, ending in ${tail}`;
+    return "this ZTF transient";
   }
   const tns = /^(?:AT|SN)?(\d{4})([a-z]{2,5})$/i.exec(id);
   if (tns) {
@@ -106,11 +116,44 @@ const formatSourceIdForSpeech = (id: string): string => {
 };
 
 export const formatForSpeech = (text: string): string => {
-  let out = stripMarkdownAndUrls(text);
+  let out = stripMarkdownAndUrls(text)
+    .replace(/\b\d{8,}\b/g, "this LSST source")
+    .replace(/\bZTF\d{2}[a-z]{5,}\b/gi, "this ZTF source");
   for (const [pattern, replacement] of ASTRO_PRONUNCIATIONS) {
     out = out.replace(pattern, replacement);
   }
   return out.replace(/\s+/g, " ").trim();
+};
+
+export const fetchBriefingAudio = async (
+  text: string,
+  options: {
+    voice?: string | null | undefined;
+    speed?: number;
+    signal?: AbortSignal;
+  } = {},
+): Promise<string | null> => {
+  try {
+    const response = await fetch("/api/newsfeed/briefing/audio", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text,
+        voice: options.voice || undefined,
+        speed: options.speed ?? 1.0,
+      }),
+      signal: options.signal ?? null,
+    });
+    if (!response.ok) return null;
+    const contentType = response.headers.get("content-type") || "";
+    if (!contentType.includes("audio")) return null;
+    const blob = await response.blob();
+    if (!blob.size) return null;
+    return URL.createObjectURL(blob);
+  } catch {
+    return null;
+  }
 };
 
 export const isSpeechSupported = (): boolean =>
