@@ -164,7 +164,7 @@ def test_spectrum_redshift_slider_does_not_crash(
     # The Spectroscopy accordion is expanded by default; the redshift control is
     # the number field beneath the "Redshift" label.
     redshift_input = page.locator(
-        "//*[text()='Redshift']/following::input[@type='number'][1]"
+        "//*[@id='spectroscopy-plot']//*[text()='Redshift']/following::input[@type='number'][1]"
     ).first
     expect(redshift_input).to_be_visible()
 
@@ -259,7 +259,7 @@ def test_spectrum_redshift_syncs_with_source_and_host_redshift(
     page.goto(f"/source/{public_source.id}")
 
     redshift_input = page.locator(
-        "//*[text()='Redshift']/following::input[@type='number'][1]"
+        "//*[@id='spectroscopy-plot']//*[text()='Redshift']/following::input[@type='number'][1]"
     ).first
     expect(redshift_input).to_have_value("0.02")
 
