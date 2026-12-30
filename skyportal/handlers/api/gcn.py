@@ -998,6 +998,9 @@ async def post_skymap_from_notice(
     else:
         localization_id = localization.id
         log(f"Localization {localization_id} already exists.")
+        if not map_pending:
+            gcn_notice.localization_ingested = True
+            await session.commit()
 
     return localization_id
 

@@ -1,0 +1,7 @@
+{% if gcn.client_id and gcn.client_secret %}
+[program:gcn_skymap_retry]
+command=/usr/bin/env python services/gcn_skymap_retry/gcn_skymap_retry.py %(ENV_FLAGS)s
+environment=PYTHONPATH=".",PYTHONUNBUFFERED="1"
+stdout_logfile=log/gcn_skymap_retry.log
+redirect_stderr=true
+{% endif %}
