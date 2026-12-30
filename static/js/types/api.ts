@@ -30980,7 +30980,7 @@ export interface components {
             commenter_ids?: number[];
             /** @description Words that flag a source when one of those Users comments with them. */
             comment_terms?: string[];
-            /** @description The group's sources that a broker finds similar to each source marked interesting, keyed by the latter's ID. */
+            /** @description The group's sources that a broker finds similar to each source marked interesting or flagged by a comment, keyed by the latter's ID. */
             look_alikes?: {
                 [key: string]: unknown;
             };
@@ -31035,7 +31035,7 @@ export interface components {
             commenter_ids?: number[];
             /** @description Words that flag a source when one of those Users comments with them. */
             comment_terms?: string[];
-            /** @description The group's sources that a broker finds similar to each source marked interesting, keyed by the latter's ID. */
+            /** @description The group's sources that a broker finds similar to each source marked interesting or flagged by a comment, keyed by the latter's ID. */
             look_alikes?: {
                 [key: string]: unknown;
             };
@@ -56175,7 +56175,7 @@ export interface components {
         };
         /**
          * AnomalyLookAlike
-         * @description A source resembling some that the group marked interesting.
+         * @description A source resembling some marked interesting or flagged by a comment.
          */
         AnomalyLookAlike: {
             /** Obj Id */
@@ -56211,7 +56211,7 @@ export interface components {
             flags?: components["schemas"]["AnomalyCommentFlag"][];
             /**
              * Look Alikes
-             * @description Sources that a broker finds similar to at least two marked interesting.
+             * @description Sources that a broker finds similar to at least two marked interesting or flagged by a comment.
              */
             look_alikes?: components["schemas"]["AnomalyLookAlike"][];
             /** Active */
