@@ -17,14 +17,13 @@ import tornado.web
 from baselayer.app import models
 from baselayer.app.env import load_env
 from baselayer.app.flow import Flow
-from baselayer.app.models import init_db
+from baselayer.app.models import init_db, new_session
 from baselayer.log import make_log
 from skyportal.handlers.api.photometry import add_external_photometry
 from skyportal.handlers.api.source import post_source_async
 from skyportal.handlers.api.spectrum import post_spectrum
 from skyportal.models import (
     Classification,
-    DBSession,
     Group,
     Obj,
     Source,
@@ -91,7 +90,7 @@ def refresh_obj_on_frontend(obj, user_id="*"):
 
 def claim_retrieval_request():
     """Mark the oldest pending TNSRetrievalRequest as processing and return it as a task."""
-    with DBSession() as session:
+    with new_session() as session:
         request = session.scalar(
             sa.select(TNSRetrievalRequest)
             .where(TNSRetrievalRequest.status == "pending")
@@ -117,7 +116,7 @@ def finish_retrieval_request(task, status, error=None):
     if request_id is None:
         return
     try:
-        with DBSession() as session:
+        with new_session() as session:
             request = session.scalar(
                 sa.select(TNSRetrievalRequest).where(
                     TNSRetrievalRequest.id == request_id
@@ -327,7 +326,7 @@ def process_queue(queue):
     tns_headers = get_tns_headers(bot_id, bot_name)
     last_request_at = 0.0
 
-    with DBSession() as session:
+    with new_session() as session:
         session.execute(
             sa.update(TNSRetrievalRequest)
             .where(TNSRetrievalRequest.status == "processing")
@@ -354,7 +353,7 @@ def process_queue(queue):
         existing_obj = None
         request_status, request_error = "error", None
         try:
-            with DBSession() as session:
+            with new_session() as session:
                 public_group = session.scalar(
                     sa.select(Group).where(Group.name == cfg["misc.public_group_name"])
                 )
@@ -505,7 +504,7 @@ def process_queue(queue):
                         tns_name, tns_source_data, ra, dec, session
                     )
 
-                with DBSession() as session:
+                with new_session() as session:
                     existing_tns_obj = session.scalar(
                         sa.select(Obj).where(Obj.id == tns_source)
                     )
@@ -646,7 +645,7 @@ def tns_name_refresher(queue):
     last_queued = {}
     while True:
         try:
-            with DBSession() as session:
+            with new_session() as session:
                 since = datetime.now() - timedelta(days=name_refresh_look_back_days)
                 tns_names = session.scalars(
                     sa.select(Obj.tns_name)
