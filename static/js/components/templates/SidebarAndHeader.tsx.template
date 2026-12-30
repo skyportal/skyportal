@@ -247,7 +247,6 @@ const SidebarAndHeader = () => {
     <Link
       to={"/brokers/" + alertBroker.id}
       className={classes.link}
-      aria-label="Alerts"
     >
       <ListItem
         {...({ name: "sidebarAlertsButton" } as any)}
@@ -257,12 +256,12 @@ const SidebarAndHeader = () => {
       >
         <Tooltip
           title="Alerts"
+          describeChild
           placement="right"
           disableHoverListener={open || temporaryOpen}
           disableFocusListener={open || temporaryOpen}
         >
           <ListItemButton
-            aria-label="Alerts"
             sx={{"{{
               minHeight: 48,
               pl: 1.75,
@@ -311,9 +310,9 @@ const SidebarAndHeader = () => {
       true) && (
     {% endif %}
     {% if item.url.startswith('http') -%}
-    <a href="{{ item.url }}" className={classes.link} aria-label="{{ item.name }}">
+    <a href="{{ item.url }}" className={classes.link}>
     {% else %}
-    <Link to="{{ item.url }}" onClick={() => hydrateIfDashboardClicked("{{ item.url }}")} className={classes.link} aria-label="{{ item.name }}">
+    <Link to="{{ item.url }}" onClick={() => hydrateIfDashboardClicked("{{ item.url }}")} className={classes.link}>
     {%- endif %}
       <ListItem
         {...({ name: "sidebar{{ item.name }}Button" } as any)}
@@ -337,12 +336,12 @@ const SidebarAndHeader = () => {
       >
         <Tooltip
           title="{{ item.name }}"
+          describeChild
           placement="right"
           disableHoverListener={open || temporaryOpen}
           disableFocusListener={open || temporaryOpen}
         >
           <ListItemButton
-            aria-label="{{ item.name }}"
             sx={{"{{
               minHeight: 48,
               pl: 1.75,
@@ -403,12 +402,12 @@ const SidebarAndHeader = () => {
       >
         <Tooltip
           title="{{ group.name }}"
+          describeChild
           placement="right"
           disableHoverListener={open || temporaryOpen}
           disableFocusListener={open || temporaryOpen}
         >
           <ListItemButton
-            aria-label="{{ group.name }}"
             aria-expanded={ {{ group.name }}Open }
             sx={{"{{
               minHeight: 48,
