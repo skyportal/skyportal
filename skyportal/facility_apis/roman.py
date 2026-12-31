@@ -15,6 +15,7 @@ FILTERS = ("f062", "f087", "f106", "f129", "f146", "f158", "f184", "f213")
 DEFAULT_MAX_VISITS = 6
 RUNNING = ("queued", "pending")
 ALTDATA_KEYS = ("obs_id", "templates", "zp_stars", "zp_offset")
+REFERENCE_KEYS = ("ref_flux", "ref_fluxerr", "ref_zp")
 # The webhook marks an analysis completed before it stores the results.
 RESULTS_DELAY = timedelta(minutes=5)
 
@@ -46,6 +47,11 @@ def photometry_data(points, request):
         **{
             key: [point[key] for point in points]
             for key in ("mjd", "filter", "flux", "fluxerr", "zp")
+        },
+        **{
+            key: [point.get(key) for point in points]
+            for key in REFERENCE_KEYS
+            if any(point.get("ref_flux") is not None for point in points)
         },
         "magsys": "ab",
         "origin": "fp",
