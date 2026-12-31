@@ -383,7 +383,7 @@ def test_profile_multiple_same_provider_logins(page, user):
         expect(gmail_chip).to_be_visible()
         expect(umn_chip).to_be_visible()
 
-        link_another = page.get_by_role("link", name="Link another Google account")
+        link_another = page.get_by_role("link", name="Link another Google")
         expect(link_another).to_be_visible()
         expect(link_another).to_have_attribute(
             "href", "/login/google-oauth2/?next=/profile"

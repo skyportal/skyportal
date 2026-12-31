@@ -63,8 +63,9 @@ const ProfileLogins = () => {
             secondary
             size="small"
             href={`/login/${backend.name}/?next=/profile`}
+            sx={{ py: 0, minHeight: 24, lineHeight: 1.5 }}
           >
-            {alreadyLinked ? `Link another ${name} account` : `Link ${name}`}
+            {alreadyLinked ? `Link another ${name}` : `Link ${name}`}
           </Button>
         );
       })}
