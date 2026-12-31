@@ -4,7 +4,8 @@ from datetime import timedelta
 import pytest
 import sqlalchemy as sa
 
-from skyportal.facility_apis.roman import analysis_parameters, commit_photometry
+from skyportal.facility_apis.analysis_photometry import commit_photometry
+from skyportal.facility_apis.roman import analysis_parameters
 from skyportal.handlers.api.analysis import start_request_timeout_message
 from skyportal.models import (
     AnalysisService,

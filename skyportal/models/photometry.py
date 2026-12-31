@@ -33,6 +33,9 @@ PHOT_SYS = "ab"
 # the position, so it must not be combined with fluxes from difference images.
 REDUCED_IMAGE_ORIGIN = "fp_reduced"
 
+# Forced photometry averaged over several exposures.
+STACKED_ORIGIN = "fp_stacked"
+
 # The minimum signal-to-noise ratio to consider a photometry point as a detection
 PHOT_DETECTION_THRESHOLD = cfg["misc.photometry_detection_threshold_nsigma"]
 

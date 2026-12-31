@@ -20,12 +20,25 @@ from baselayer.app.models import (
     public,
     restricted,
 )
-from skyportal.models.photometry import PHOT_ZP, REDUCED_IMAGE_ORIGIN, Photometry
+from skyportal.models.photometry import (
+    PHOT_ZP,
+    REDUCED_IMAGE_ORIGIN,
+    STACKED_ORIGIN,
+    Photometry,
+)
 
 from ..utils.naive_datetime import utcnow_naive
 
 _, cfg = load_env()
 PHOT_DETECTION_THRESHOLD = cfg["misc.photometry_detection_threshold_nsigma"]
+FORCED_ORIGINS = (
+    "fp",
+    "forced phot",
+    "forced photometry",
+    "forcedphot",
+    "alert_fp",
+    STACKED_ORIGIN,
+)
 
 
 class PhotStat(Base):
@@ -500,7 +513,7 @@ class PhotStat(Base):
                 self.last_detected_mag = mag
                 self.last_detected_filter = filt
 
-            if origin not in ["fp", "forced photometry", "forcedphot", "alert_fp"]:
+            if origin not in FORCED_ORIGINS:
                 if (
                     self.first_detected_no_forced_phot_mjd is None
                     or mjd < self.first_detected_no_forced_phot_mjd
@@ -624,7 +637,7 @@ class PhotStat(Base):
 
             # update the number of detections
             self.num_det_global += 1
-            if origin not in ["fp", "forced photometry", "forcedphot", "alert_fp"]:
+            if origin not in FORCED_ORIGINS:
                 self.num_det_no_forced_phot_global += 1
 
             if filt in self.num_det_per_filter:
@@ -738,10 +751,7 @@ class PhotStat(Base):
             )
             dets.append(is_detected)
 
-            if (
-                origin not in ["fp", "forced phot", "forced photometry", "alert_fp"]
-                and is_detected
-            ):
+            if origin not in FORCED_ORIGINS and is_detected:
                 dets_no_forced_phot.append(True)
             else:
                 dets_no_forced_phot.append(False)
