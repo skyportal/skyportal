@@ -802,7 +802,7 @@ def counterpart_radius_arcsec(survey, other):
 
 
 def _match_scale_survey(obj_id, survey):
-    # RAPID's Roman-J names have no survey of their own but match at Roman's scale.
+    # Roman-J and JWST-J names have no survey of their own but match at Roman's scale.
     if survey is None and any(re.match(p, obj_id) for p in SPACE_BASED_ID_PATTERNS):
         return "ROMAN"
     return survey
