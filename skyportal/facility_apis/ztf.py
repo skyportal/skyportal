@@ -360,6 +360,7 @@ def _parse_forced_photometry(content):
 
 # The most that the ztf_forced_phot analysis service measures in a filter.
 MAX_IMAGES = 300
+MAX_STACK_DAYS = 365
 
 
 async def submit_forced_analysis(request, session, **kwargs):
@@ -367,6 +368,9 @@ async def submit_forced_analysis(request, session, **kwargs):
     target, error = await ZTFRequest()._build_forced_payload(request, session)
     if error:
         raise ValueError(error)
+    stack_days = request.payload.get("stack_days") or 0
+    if not 0 <= stack_days <= MAX_STACK_DAYS:
+        raise ValueError(f"stack_days must be between 0 and {MAX_STACK_DAYS}")
     altdata = request.allocation.altdata
     login = {key: altdata.get(key) for key in ("irsa_username", "irsa_password")}
     await analysis_photometry.submit(
@@ -375,6 +379,7 @@ async def submit_forced_analysis(request, session, **kwargs):
         {
             **analysis_photometry.analysis_dates(request.payload),
             "max_images": MAX_IMAGES,
+            "stack_days": stack_days,
         },
         unstored_inputs={
             "obj": {"id": request.obj_id, "ra": target["ra"], "dec": target["dec"]},
@@ -691,6 +696,10 @@ class ZTFAPI(FollowUpAPI):
         if forced and altdata.get("analysis_service_id") is not None:
             await submit_forced_analysis(request, session, **kwargs)
             return
+        if forced and request.payload.get("stack_days"):
+            raise ValueError(
+                "Stacking needs an allocation with a ztf_forced_phot analysis service"
+            )
 
         if request.payload["request_type"] == "triggered":
             requestgroup = await req._build_triggered_payload(request, session)
@@ -849,6 +858,17 @@ class ZTFAPI(FollowUpAPI):
                 "type": "string",
                 "title": "End Date (UT)",
                 "default": str(utcnow_naive()).replace("T", ""),
+            },
+            "stack_days": {
+                "type": "number",
+                "title": "Days to stack (0 for single images)",
+                "description": (
+                    "Averages the images in windows of this many days. Not for "
+                    "allocations that send requests to IPAC."
+                ),
+                "default": 0,
+                "minimum": 0,
+                "maximum": MAX_STACK_DAYS,
             },
         },
         "required": [

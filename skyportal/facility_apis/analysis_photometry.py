@@ -20,6 +20,10 @@ ALTDATA_KEYS = (
     "zp_offset",
     "programid",
     "released",
+    "exposures",
+    "first_mjd",
+    "last_mjd",
+    "baseline_exposures",
 )
 # The webhook marks an analysis completed before it stores the results.
 RESULTS_DELAY = timedelta(minutes=5)
@@ -37,6 +41,8 @@ def analysis_dates(payload):
 
 def photometry_data(points, request):
     """The measured points as a photometry payload."""
+    from ..models.photometry import STACKED_ORIGIN
+
     allocation = request.allocation
     return {
         "obj_id": request.obj_id,
@@ -49,7 +55,7 @@ def photometry_data(points, request):
             for key in ("mjd", "filter", "flux", "fluxerr", "zp")
         },
         "magsys": "ab",
-        "origin": "fp",
+        "origin": [STACKED_ORIGIN if "exposures" in p else "fp" for p in points],
         "altdata": [
             {key: point[key] for key in ALTDATA_KEYS if key in point}
             for point in points

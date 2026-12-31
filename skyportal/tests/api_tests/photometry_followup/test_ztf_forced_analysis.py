@@ -2,11 +2,15 @@ import json
 import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
 
-from skyportal.facility_apis.analysis_photometry import commit_photometry
+from skyportal.facility_apis.analysis_photometry import (
+    commit_photometry,
+    photometry_data,
+)
 from skyportal.models import (
     DBSession,
     FacilityTransactionRequest,
@@ -15,6 +19,7 @@ from skyportal.models import (
 )
 from skyportal.tests import api
 from skyportal.tests.fixtures import AllocationFactory, InstrumentFactory
+from skyportal.utils.photometry import is_forced_photometry
 
 DATES = {"start_date": "2026-09-10 00:00:00", "end_date": "2026-10-10 00:00:00"}
 LOGIN = {"irsa_username": "someone@x.test", "irsa_password": "not-to-be-stored"}
@@ -110,7 +115,11 @@ def test_an_allocation_with_a_service_measures_with_it(
         "ra": public_source.ra,
         "dec": public_source.dec,
     }
-    assert inputs["analysis_parameters"] == {**DATES, "max_images": 300}
+    assert inputs["analysis_parameters"] == {
+        **DATES,
+        "max_images": 300,
+        "stack_days": 0,
+    }
 
     session = DBSession()
     request = session.get(FollowupRequest, data["data"]["id"])
@@ -146,6 +155,36 @@ def test_an_allocation_with_a_service_measures_with_it(
     assert saved["origin"] == "fp"
     assert saved["altdata"]["programid"] == 2
     assert saved["altdata"]["released"] is False
+
+
+def test_a_stacked_request_asks_for_stacks(
+    allocation, service_requests, public_source, upload_data_token
+):
+    status, data = submit(allocation, public_source, upload_data_token, stack_days=7)
+    assert status == 200, data
+    received, arrived, _ = service_requests
+    assert arrived.wait(20)
+    assert received[0]["inputs"]["analysis_parameters"]["stack_days"] == 7
+
+
+def test_stacks_are_refused_without_a_service(
+    allocation, public_source, upload_data_token
+):
+    allocation._altdata = json.dumps({"ipac_email": "someone@x.test"})
+    DBSession().commit()
+    status, data = submit(allocation, public_source, upload_data_token, stack_days=7)
+    assert status == 400
+    assert "ztf_forced_phot" in data["message"]
+
+
+def test_stacks_are_saved_apart_from_single_images(allocation, public_source):
+    stacked = {key: value for key, value in POINT.items() if key != "obs_id"}
+    stacked.update(exposures=5, first_mjd=61299.0, last_mjd=61305.0)
+    request = SimpleNamespace(allocation=allocation, obj_id=public_source.id)
+    saved = photometry_data([POINT, stacked], request)
+    assert saved["origin"] == ["fp", "fp_stacked"]
+    assert saved["altdata"][1]["exposures"] == 5
+    assert all(is_forced_photometry(origin) for origin in saved["origin"])
 
 
 def test_deleting_a_request_deletes_its_analysis(
