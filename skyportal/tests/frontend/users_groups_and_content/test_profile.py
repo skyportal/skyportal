@@ -2,10 +2,13 @@ import time
 import uuid
 
 import pytest
+import sqlalchemy as sa
 from playwright.sync_api import expect
 from tdtax import __version__, taxonomy
 
+from baselayer.app.psa import TornadoStorage
 from skyportal.model_util import role_acls
+from skyportal.models import DBSession
 from skyportal.tests import api, open_preferences_panel, retry_until
 
 
@@ -345,3 +348,53 @@ def test_photometry_buttons_form_keeps_input_when_save_fails(page, user):
         expect(name_input).to_have_value(photometry_button_name)
     finally:
         page.unroute("**/api/internal/profile", fail_save)
+
+
+def test_profile_multiple_same_provider_logins(page, user):
+    Login = TornadoStorage.user
+    email_gmail = f"user-{uuid.uuid4().hex[:6]}@gmail.com"
+    email_umn = f"user-{uuid.uuid4().hex[:6]}@umn.edu"
+    try:
+        DBSession().add_all(
+            [
+                Login(
+                    user_id=user.id,
+                    provider="google-oauth2",
+                    uid=f"sub-gmail-{uuid.uuid4().hex[:8]}",
+                    extra_data={"email": email_gmail},
+                ),
+                Login(
+                    user_id=user.id,
+                    provider="google-oauth2",
+                    uid=f"sub-umn-{uuid.uuid4().hex[:8]}",
+                    extra_data={"email": email_umn},
+                ),
+            ]
+        )
+        DBSession().commit()
+
+        page.goto(f"/become_user/{user.id}")
+        page.goto("/profile")
+
+        gmail_chip = page.locator(
+            f'.MuiChip-root:has-text("Google · {email_gmail}")'
+        ).first
+        umn_chip = page.locator(f'.MuiChip-root:has-text("Google · {email_umn}")').first
+        expect(gmail_chip).to_be_visible()
+        expect(umn_chip).to_be_visible()
+
+        link_another = page.get_by_role("link", name="Link another Google account")
+        expect(link_another).to_be_visible()
+        expect(link_another).to_have_attribute(
+            "href", "/login/google-oauth2/?next=/profile"
+        )
+
+        # Unlink the second Google account; the first remains without a delete icon.
+        umn_chip.locator(".MuiChip-deleteIcon").click()
+        expect(umn_chip).to_be_hidden()
+        expect(gmail_chip).to_be_visible()
+        expect(gmail_chip.locator(".MuiChip-deleteIcon")).to_have_count(0)
+        expect(link_another).to_be_visible()
+    finally:
+        DBSession().execute(sa.delete(Login).where(Login.user_id == user.id))
+        DBSession().commit()
