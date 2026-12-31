@@ -1708,6 +1708,20 @@ additional_bandpasses:
     transmission: [0, 1, 1, 0]
     description: "ALMA Band 10 tophat, 787-950 GHz"
     color: "#546E7A"
+  # JWST NIRCam double-wide filters: total system throughput, simplified from the
+  # SVO curves.
+  - name: "f150w2"
+    filterset: "nircam"
+    wavelength: [9850, 10220, 12400, 14900, 21500, 23250, 23750]
+    transmission: [0, 0.32, 0.36, 0.42, 0.47, 0.34, 0]
+    description: "JWST NIRCam F150W2, 1.0-2.4 um"
+    color: "#5E35B1"
+  - name: "f322w2"
+    filterset: "nircam"
+    wavelength: [23900, 24500, 30800, 33200, 39500, 40200, 40800]
+    transmission: [0, 0.42, 0.38, 0.45, 0.54, 0.23, 0]
+    description: "JWST NIRCam F322W2, 2.4-4.0 um"
+    color: "#F4511E"
 
 user:
   default_role: "Full user"

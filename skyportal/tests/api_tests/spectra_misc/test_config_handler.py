@@ -52,6 +52,8 @@ def test_config_returns_required_keys(view_only_token):
     assert isinstance(cfg["bandpassesWavelengths"], dict)
     # In Å, including the bands registered from the config.
     for band, wavelength in {
+        "f150w2": 1.710e4,
+        "f322w2": 3.269e4,
         "irac-3.6um": 3.55e4,
         "pacs-70um": 7e5,
         "spire-500um": 5e6,
