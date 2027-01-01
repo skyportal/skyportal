@@ -2065,3 +2065,130 @@ def test_newsfeed_impressions_demote_seen_and_reset_on_new_activity(
             )
         )
         DBSession().commit()
+
+
+def test_newsfeed_guided_tour_briefing_and_audio(
+    public_group,
+    super_admin_token,
+    view_only_token,
+    ztf_camera,
+):
+    """POST /api/newsfeed/briefing builds structured guided-tour beats enriched
+    with photometry trends and never speaks raw 18-digit LSST IDs aloud."""
+    from skyportal.handlers.api.news_feed import (
+        _parse_briefing_json,
+        _photometry_trend_text,
+    )
+
+    lsst_id = f"169984823{uuid.uuid4().int % 10**9:09d}"
+    status, data = api(
+        "POST",
+        "sources",
+        data={
+            "id": lsst_id,
+            "ra": 180.5,
+            "dec": 22.1,
+            "redshift": 0.045,
+            "group_ids": [public_group.id],
+        },
+        token=super_admin_token,
+    )
+    assert status == 200, data
+
+    status, data = api(
+        "POST",
+        "photometry",
+        data={
+            "obj_id": lsst_id,
+            "instrument_id": ztf_camera.id,
+            "mjd": [60500.0, 60503.0],
+            "mag": [19.6, 18.4],
+            "magerr": [0.05, 0.04],
+            "limiting_mag": [20.5, 20.5],
+            "magsys": "ab",
+            "filter": "ztfr",
+            "group_ids": [public_group.id],
+        },
+        token=super_admin_token,
+    )
+    assert status == 200, data
+
+    # Rejects empty items cleanly.
+    status, _ = api(
+        "POST",
+        "newsfeed/briefing",
+        data={"mode": "for_you", "items": []},
+        token=view_only_token,
+    )
+    assert status == 400
+
+    # Generates structured tour beats (fallback when no LLM key in test env).
+    status, data = api(
+        "POST",
+        "newsfeed/briefing",
+        data={
+            "mode": "for_you",
+            "items": [
+                {
+                    "key": f"source:{lsst_id}",
+                    "kind": "sources_saved",
+                    "obj_id": lsst_id,
+                    "reason": "Highlighted by 2 people",
+                },
+                {
+                    "key": "astronote:2026-386",
+                    "kind": "tns_astronotes",
+                    "astronote_id": "2026-386",
+                    "title": "Four blue transients in Roman WFI commissioning images",
+                },
+            ],
+        },
+        token=view_only_token,
+    )
+    assert status == 200, data
+    payload = data["data"]
+    assert payload["mode"] in ("llm", "fallback")
+    assert payload["beats"][0]["key"] is None
+    assert len(payload["beats"]) >= 3
+    src_beat = next(
+        (b for b in payload["beats"] if b["key"] == f"source:{lsst_id}"), None
+    )
+    assert src_beat is not None
+    assert lsst_id not in src_beat["spoken"]
+    assert "brightened" in src_beat["spoken"]
+
+    # Audio endpoint rejects blank text and returns 503 when TTS is unconfigured.
+    status, _ = api(
+        "POST",
+        "newsfeed/briefing/audio",
+        data={"text": ""},
+        token=view_only_token,
+    )
+    assert status == 400
+    status, _ = api(
+        "POST",
+        "newsfeed/briefing/audio",
+        data={"text": "Quick astronomy update."},
+        token=view_only_token,
+    )
+    assert status == 503
+
+    # Unit checks for LLM JSON parsing (code fences, key validation, ID scrubbing).
+    parsed = _parse_briefing_json(
+        f'```json\n{{"title": "Morning tour", "beats": ['
+        f'{{"key": null, "headline": "Overview", "spoken": "Quiet night overall."}}, '
+        f'{{"key": "source:{lsst_id}", "headline": "Rising candidate", '
+        f'"spoken": "Check out {lsst_id} brightening fast."}}, '
+        f'{{"key": "source:not_in_feed", "headline": "Bogus key", "spoken": "Extra note."}}'
+        f"]}}\n```",
+        {f"source:{lsst_id}"},
+    )
+    assert parsed is not None
+    assert parsed["title"] == "Morning tour"
+    assert len(parsed["beats"]) == 3
+    assert lsst_id not in parsed["beats"][1]["spoken"]
+    assert "LSST" in parsed["beats"][1]["spoken"]
+    assert parsed["beats"][2]["key"] is None
+    assert "faded" in _photometry_trend_text(
+        [(60500.0, 18.0, "ztfr"), (60504.0, 19.1, "ztfr")]
+    )
