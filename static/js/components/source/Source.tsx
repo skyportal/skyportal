@@ -488,9 +488,12 @@ const SourceContent = ({ source }: SourceContentProps) => {
   const { data: brokerHosts } = useGetBrokerHostsQuery([source.id], {
     skip: view.hideExtragalacticHeader,
   });
+  const brokerHost = brokerHosts?.[source.id];
   const primaryHostRedshift = source.host
     ? source.host.redshift
-    : brokerHosts?.[source.id]?.z;
+    : brokerHost?.z_type === "spectroscopic"
+      ? brokerHost.z
+      : null;
   const spectraRedshift = source.redshift ?? primaryHostRedshift ?? 0;
   const { data: instrumentList = [] } = useGetInstrumentsQuery();
   const { data: instrumentFormParams = {} } = useGetInstrumentFormsQuery();

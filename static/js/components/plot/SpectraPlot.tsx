@@ -264,10 +264,11 @@ const SpectraPlot = ({
   // SourceRedshift or loaded asynchronously from broker hosts), while keeping
   // manual slider drags intact across unrelated re-renders.
   useEffect(() => {
-    if (prevPropRedshiftRef.current !== propRedshift) {
-      prevPropRedshiftRef.current = propRedshift;
-      setRedshiftInput(propRedshift);
-    }
+    const previous = prevPropRedshiftRef.current;
+    prevPropRedshiftRef.current = propRedshift;
+    setRedshiftInput((current) =>
+      current === previous ? propRedshift : current,
+    );
   }, [propRedshift]);
   const [rawFlux, setRawFlux] = useState(false);
   const [logFlux, setLogFlux] = useState(false);
