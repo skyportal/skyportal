@@ -25,6 +25,7 @@ ALTDATA_KEYS = (
     "last_mjd",
     "baseline_exposures",
 )
+REFERENCE_KEYS = ("ref_flux", "ref_fluxerr", "ref_zp")
 # The webhook marks an analysis completed before it stores the results.
 RESULTS_DELAY = timedelta(minutes=5)
 
@@ -53,6 +54,11 @@ def photometry_data(points, request):
         **{
             key: [point[key] for point in points]
             for key in ("mjd", "filter", "flux", "fluxerr", "zp")
+        },
+        **{
+            key: [point.get(key) for point in points]
+            for key in REFERENCE_KEYS
+            if any(point.get("ref_flux") is not None for point in points)
         },
         "magsys": "ab",
         "origin": [STACKED_ORIGIN if "exposures" in p else "fp" for p in points],
