@@ -49,7 +49,7 @@ class GeminiRequest:
 
     async def _get_guide_star(self, request, session):
         from ..models import Photometry
-        from ..models.photometry import REDUCED_IMAGE_ORIGIN
+        from ..models.photometry import REDUCED_IMAGE_ORIGIN, STACKED_ORIGIN
 
         # Test hook: skip the external finder-chart / guide-star lookup (Gaia +
         # image services) when a canned guide star is configured. Mirrors SEDM's
@@ -71,7 +71,9 @@ class GeminiRequest:
             await session.scalars(
                 Photometry.select(session.user_or_token).where(
                     Photometry.obj_id == request.obj.id,
-                    Photometry.origin.not_in(["alert_fp", "fp", REDUCED_IMAGE_ORIGIN]),
+                    Photometry.origin.not_in(
+                        ["alert_fp", "fp", REDUCED_IMAGE_ORIGIN, STACKED_ORIGIN]
+                    ),
                     Photometry.flux.is_not(None),
                     Photometry.fluxerr.is_not(None),
                     Photometry.ra.is_not(None),

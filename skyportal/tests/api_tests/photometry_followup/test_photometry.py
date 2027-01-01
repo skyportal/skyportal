@@ -65,6 +65,54 @@ def test_token_user_post_get_photometry_data(
     )
 
 
+@pytest.mark.parametrize("flux, total", [(-20.0, 80.0), (-120.0, None)])
+def test_total_flux_of_a_source_that_faded(
+    upload_data_token, public_source, public_group, ztf_camera, flux, total
+):
+    status, data = api(
+        "POST",
+        "photometry",
+        data={
+            "obj_id": str(public_source.id),
+            "mjd": 58003.0,
+            "instrument_id": ztf_camera.id,
+            "flux": flux,
+            "fluxerr": 3.0,
+            "zp": 23.9,
+            "ref_flux": 100.0,
+            "ref_fluxerr": 4.0,
+            "magsys": "ab",
+            "filter": "ztfg",
+            "group_ids": [public_group.id],
+        },
+        token=upload_data_token,
+    )
+    assert_api(status, data)
+    photometry_id = data["data"]["ids"][0]
+
+    status, data = api(
+        "GET", f"photometry/{photometry_id}?format=both", token=upload_data_token
+    )
+    assert_api(status, data)
+    assert data["data"]["mag"] is None
+    if total is None:
+        assert data["data"]["tot_flux"] is None
+        assert data["data"]["magtot"] is None
+    else:
+        assert np.isclose(data["data"]["tot_flux"], total)
+        assert np.isclose(data["data"]["magtot"], -2.5 * np.log10(total) + 23.9)
+        assert np.isclose(data["data"]["e_magtot"], 2.5 / np.log(10) * 5.0 / total)
+
+    in_db = DBSession().execute(
+        sa.select(Photometry.tot_flux, Photometry.magtot, Photometry.e_magtot).where(
+            Photometry.id == photometry_id
+        )
+    )
+    assert in_db.one() == pytest.approx(
+        tuple(data["data"][key] for key in ("tot_flux", "magtot", "e_magtot"))
+    )
+
+
 def test_ref_flux(upload_data_token, public_source, public_group, ztf_camera):
     status, data = api(
         "POST",

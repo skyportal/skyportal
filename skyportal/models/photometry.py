@@ -33,6 +33,9 @@ PHOT_SYS = "ab"
 # the position, so it must not be combined with fluxes from difference images.
 REDUCED_IMAGE_ORIGIN = "fp_reduced"
 
+# Forced photometry averaged over several exposures.
+STACKED_ORIGIN = "fp_stacked"
+
 # The minimum signal-to-noise ratio to consider a photometry point as a detection
 PHOT_DETECTION_THRESHOLD = cfg["misc.photometry_detection_threshold_nsigma"]
 
@@ -334,7 +337,11 @@ class Photometry(conesearch_alchemy.Point, Base):
         as opposed to the regular magnitude which may come
         from subtraction images, etc.
         """
-        if self.ref_flux is not None and self.ref_flux > 0 and self.flux > 0:
+        if (
+            self.ref_flux is not None
+            and self.ref_flux > 0
+            and self.ref_flux + self.flux > 0
+        ):
             return -2.5 * np.log10(self.ref_flux + self.flux) + PHOT_ZP
         else:
             return None
@@ -347,7 +354,7 @@ class Photometry(conesearch_alchemy.Point, Base):
             and self.ref_flux > 0
             and self.ref_fluxerr is not None
             and self.ref_fluxerr > 0
-            and self.flux > 0
+            and self.ref_flux + self.flux > 0
             and self.fluxerr > 0
         ):
             return (
@@ -369,7 +376,7 @@ class Photometry(conesearch_alchemy.Point, Base):
                     cls.ref_flux != _PG_NAN,
                     cls.ref_flux > 0,
                     cls.flux != _PG_NAN,
-                    cls.flux > 0,
+                    cls.ref_flux + cls.flux > 0,
                 ),  # noqa
                 -2.5 * sa.func.log(cls.ref_flux + cls.flux) + PHOT_ZP,
             ),
@@ -388,7 +395,7 @@ class Photometry(conesearch_alchemy.Point, Base):
                     cls.ref_fluxerr > 0,
                     cls.flux is not None,
                     cls.flux != _PG_NAN,
-                    cls.flux > 0,
+                    cls.ref_flux + cls.flux > 0,
                     cls.fluxerr > 0,
                 ),  # noqa: E711
                 2.5
@@ -404,7 +411,11 @@ class Photometry(conesearch_alchemy.Point, Base):
     @hybrid_property
     def tot_flux(self):
         """Total flux, e.g., the combined flux of a variable source."""
-        if self.ref_flux is not None and self.ref_flux > 0 and self.flux > 0:
+        if (
+            self.ref_flux is not None
+            and self.ref_flux > 0
+            and self.ref_flux + self.flux > 0
+        ):
             return self.ref_flux + self.flux
         else:
             return None
@@ -432,7 +443,7 @@ class Photometry(conesearch_alchemy.Point, Base):
                     cls.ref_flux != _PG_NAN,
                     cls.ref_flux > 0,
                     cls.flux != _PG_NAN,
-                    cls.flux > 0,
+                    cls.ref_flux + cls.flux > 0,
                 ),  # noqa
                 cls.ref_flux + cls.flux,
             ),

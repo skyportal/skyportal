@@ -142,7 +142,32 @@ def service():
                     instrument = followup_request.allocation.instrument
                     altdata = followup_request.allocation.altdata
 
-                    if instrument.name == "ATLAS":
+                    if "analysis_id" in (req.data or {}):
+                        from skyportal.facility_apis.analysis_photometry import (
+                            commit_photometry,
+                        )
+
+                        try:
+                            status = commit_photometry(
+                                req.data["analysis_id"], followup_request, session
+                            )
+                        except Exception as e:
+                            session.rollback()
+                            status = f"error: {e}"
+                        if status is None:
+                            status = "submitted"
+                        elif status.startswith("complete"):
+                            req.status = "complete"
+                        else:
+                            req.status = status
+                        record_status(session, req, followup_request, status)
+                        if status != "submitted":
+                            Flow().push(
+                                "*",
+                                "skyportal/REFRESH_SOURCE",
+                                payload={"obj_key": followup_request.obj.internal_key},
+                            )
+                    elif instrument.name == "ATLAS":
                         from skyportal.facility_apis.atlas import (
                             commit_photometry,
                             queue_request_args,
@@ -348,29 +373,6 @@ def service():
                         else:
                             status = "submitted"
                         record_status(session, req, followup_request, status)
-                    elif instrument.name == "ROMAN":
-                        from skyportal.facility_apis.roman import commit_photometry
-
-                        try:
-                            status = commit_photometry(
-                                req.data["analysis_id"], followup_request, session
-                            )
-                        except Exception as e:
-                            session.rollback()
-                            status = f"error: {e}"
-                        if status is None:
-                            status = "submitted"
-                        elif status.startswith("complete"):
-                            req.status = "complete"
-                        else:
-                            req.status = status
-                        record_status(session, req, followup_request, status)
-                        if status != "submitted":
-                            Flow().push(
-                                "*",
-                                "skyportal/REFRESH_SOURCE",
-                                payload={"obj_key": followup_request.obj.internal_key},
-                            )
                     else:
                         log(f"Job {req.id}: API for {instrument.name} unknown")
 

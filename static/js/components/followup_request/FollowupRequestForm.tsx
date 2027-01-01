@@ -49,7 +49,12 @@ dayjs.extend(utc);
 const DAY_MS = 24 * 3600 * 1000;
 
 const utcString = (date: string | number) =>
-  new Date(date).toISOString().replace("T", " ").slice(0, 19);
+  dayjs.utc(date).format("YYYY-MM-DD HH:mm:ss");
+
+const parseUtcDate = (value: string): Date | null => {
+  const parsed = dayjs.utc(value);
+  return parsed.isValid() ? parsed.toDate() : null;
+};
 
 const MuiBaseInputTemplate = MuiTemplates.BaseInputTemplate as any;
 const FollowupBaseInputTemplate = (props: any) => {
@@ -163,7 +168,7 @@ const FollowupRequestForm = ({
   const defaultAllocationId = (useGetProfileQuery().data?.preferences as any)
     ?.followupDefault;
   const [selectedAllocationId, setSelectedAllocationId] =
-    useState(defaultAllocationId);
+    useState<any>(undefined);
   const [selectedGroupIds, setSelectedGroupIds] = useState<any[] | null>(null);
   const [purpose, setPurpose] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -194,8 +199,10 @@ const FollowupRequestForm = ({
       canRequestVla,
     ],
   );
+  const effectiveAllocationId = selectedAllocationId ?? defaultAllocationId;
   const allocation =
-    allocations.find(({ id }) => id === selectedAllocationId) ?? allocations[0];
+    allocations.find(({ id }) => id === effectiveAllocationId) ??
+    allocations[0];
 
   if (!allocation) {
     return (
@@ -332,19 +339,26 @@ const FollowupRequestForm = ({
 
   const validate = (formData: any, errors: any) => {
     const ranges = allocation.validity_ranges;
+    const parsedStart = formData?.start_date
+      ? parseUtcDate(formData.start_date)
+      : null;
+    const parsedEnd = formData?.end_date
+      ? parseUtcDate(formData.end_date)
+      : null;
     if (
-      formData?.start_date &&
-      formData?.end_date &&
-      formData.start_date > formData.end_date
+      (parsedStart && parsedEnd && parsedStart > parsedEnd) ||
+      (!parsedStart &&
+        !parsedEnd &&
+        formData?.start_date &&
+        formData?.end_date &&
+        formData.start_date > formData.end_date)
     ) {
-      errors.start_date.addError("Start Date must come before End Date");
+      errors.start_date?.addError("Start Date must come before End Date");
     }
-    const startDate = formData.start_date
-      ? new Date(formData.start_date)
-      : new Date();
+    const startDate = parsedStart ?? new Date();
     if (!isSomeActiveRangeOrNoRange(ranges, startDate)) {
-      if (formData.start_date) {
-        errors.start_date.addError(
+      if (formData?.start_date) {
+        errors.start_date?.addError(
           "Start Date must be within an active allocation range",
         );
       } else {
@@ -353,11 +367,8 @@ const FollowupRequestForm = ({
         );
       }
     }
-    if (
-      formData.end_date &&
-      !isSomeActiveRangeOrNoRange(ranges, new Date(formData.end_date))
-    ) {
-      errors.end_date.addError(
+    if (parsedEnd && !isSomeActiveRangeOrNoRange(ranges, parsedEnd)) {
+      errors.end_date?.addError(
         "End Date must be within an active allocation range",
       );
     }
@@ -372,7 +383,9 @@ const FollowupRequestForm = ({
       ? [now - 30 * DAY_MS, now]
       : [
           now,
-          now + Date.parse(end_date.default) - Date.parse(start_date.default),
+          now +
+            dayjs.utc(end_date.default).valueOf() -
+            dayjs.utc(start_date.default).valueOf(),
         ];
     const toDefault = (date: number, format?: string) =>
       !isForcedPhotometry && format === "date"

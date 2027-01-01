@@ -3,10 +3,10 @@ import { describe, expect, it } from "bun:test";
 import { isForcedPhotometry } from "./forcedPhotometry";
 
 describe("isForcedPhotometry", () => {
-  it("covers difference, alert and reduced image origins", () => {
-    expect(["fp", "alert_fp", "fp_reduced"].every(isForcedPhotometry)).toBe(
-      true,
-    );
+  it("covers difference, alert, reduced image and stacked origins", () => {
+    expect(
+      ["fp", "alert_fp", "fp_reduced", "fp_stacked"].every(isForcedPhotometry),
+    ).toBe(true);
   });
 
   it("leaves other origins alone", () => {

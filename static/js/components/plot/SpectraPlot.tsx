@@ -1,6 +1,14 @@
 import { alpha, useTheme } from "@mui/material/styles";
 import { useGetProfileQuery } from "../../ducks/profile";
-import { useEffect, useState, useMemo, useRef, useCallback } from "react";
+import {
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import Plotly from "plotly.js-basic-dist";
 import createPlotlyComponent from "react-plotly.js/factory";
@@ -55,6 +63,110 @@ const MODEL_OVERLAY_COLORS = {
   dark: ["#5DCAA5", "#ED93B1", "#F0997B", "#AFA9EC"],
 };
 const MODEL_OVERLAY_DASHES = ["solid", "dash", "dot", "dashdot", "longdash"];
+
+const formatLineHovertemplate = (
+  name: string,
+  restWavelength: number,
+  shiftedWavelength: number,
+  vExp: number,
+  fixed = false,
+) => {
+  const vExpLine =
+    !fixed && vExp > 0 ? `<br>Velocity Expansion: ${vExp} km/s` : "";
+  return `Name: ${name}<br>Rest Wavelength: ${restWavelength?.toFixed(
+    3,
+  )} Å<br>Wavelength: ${shiftedWavelength?.toFixed(3)} Å${vExpLine}<extra></extra>`;
+};
+
+interface SliderNumberControlProps {
+  label: string;
+  value: number;
+  onChange: (value: number) => void;
+  min: number;
+  max: number;
+  step: number;
+  className: string;
+  sliderContainerClassName: string;
+}
+
+const SliderNumberControl = ({
+  label,
+  value,
+  onChange,
+  min,
+  max,
+  step,
+  className,
+  sliderContainerClassName,
+}: SliderNumberControlProps) => {
+  const labelId = useId();
+  const [draft, setDraft] = useState<string | null>(null);
+
+  const commitDraft = () => {
+    if (draft === null) return;
+    const trimmed = draft.trim();
+    if (trimmed === "") {
+      onChange(0);
+    } else {
+      const parsed = Number(trimmed);
+      if (Number.isFinite(parsed)) {
+        onChange(parsed);
+      }
+    }
+    setDraft(null);
+  };
+
+  return (
+    <div className={className}>
+      <Typography id={labelId}>{label}</Typography>
+      <div className={sliderContainerClassName}>
+        <Slider
+          value={value}
+          onChange={(_e, newValue) => {
+            setDraft(null);
+            onChange(Number(newValue));
+          }}
+          aria-labelledby={labelId}
+          valueLabelDisplay="auto"
+          step={step}
+          min={min}
+          max={max}
+        />
+        <TextField
+          value={draft ?? value}
+          onChange={(e) => {
+            const next = e.target.value;
+            setDraft(next);
+            if (next.trim() !== "") {
+              const parsed = Number(next);
+              if (Number.isFinite(parsed)) {
+                onChange(parsed);
+              }
+            }
+          }}
+          onBlur={commitDraft}
+          margin="dense"
+          type="number"
+          slotProps={{
+            htmlInput: {
+              step,
+              min,
+              max,
+              "aria-labelledby": labelId,
+              onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  event.currentTarget.blur();
+                }
+              },
+            },
+          }}
+          size="small"
+        />
+      </div>
+    </div>
+  );
+};
 
 const useStyles = makeStyles()(() => ({
   gridContainerLines: {
@@ -603,16 +715,16 @@ const SpectraPlot = ({
       (_, i) => yStart + (yEnd - yStart) * (i / 99),
     );
 
+    const redshift_val = redshiftInput || 0;
+    const vExp_val = parseFloat(vExpInput) || 0;
+
     const lineTraces = allLines
       .map((line: any) => {
         const isVisible = selectedLines.includes(line.name);
         return line.x.map((x: number) => {
-          const redshiftedX =
-            line?.fixed === true ? x : x * (1 + (redshiftInput || 0));
-          const shiftedX =
-            line?.fixed === true
-              ? x
-              : redshiftedX / (1 + (parseFloat(vExpInput) || 0) / C);
+          const isFixed = line?.fixed === true;
+          const redshiftedX = isFixed ? x : x * (1 + redshift_val);
+          const shiftedX = isFixed ? x : redshiftedX / (1 + vExp_val / C);
           return {
             type: "scatter",
             mode: "lines",
@@ -624,9 +736,13 @@ const SpectraPlot = ({
               color: line.color,
               width: 1,
             },
-            hovertemplate: `Name: ${line.name}<br>Rest Wavelength: ${x?.toFixed(
-              3,
-            )} Å<br>Wavelength: ${redshiftedX?.toFixed(3)} Å<extra></extra>`,
+            hovertemplate: formatLineHovertemplate(
+              line.name,
+              x,
+              shiftedX,
+              vExp_val,
+              isFixed,
+            ),
             name: line.name,
             legendgroup: line.name,
             showlegend: false,
@@ -637,9 +753,9 @@ const SpectraPlot = ({
       .flat();
 
     // add a placeholder for the customWavelengthInput
-    let value = parseFloat(customWavelengthInput) || 0;
-    const redshiftedX = value * (1 + (redshiftInput || 0));
-    const shiftedX = redshiftedX / (1 + (parseFloat(vExpInput) || 0) / C);
+    const value = parseFloat(customWavelengthInput) || 0;
+    const redshiftedX = value * (1 + redshift_val);
+    const shiftedX = redshiftedX / (1 + vExp_val / C);
 
     lineTraces.push({
       type: "scatter",
@@ -653,12 +769,12 @@ const SpectraPlot = ({
         width: 1,
         dash: "dot",
       },
-      hovertemplate: `Name: Custom Wavelength<br>Wavelength: ${value?.toFixed(
-        3,
-      )} Å<br>Redshifted Wavelength: ${(
-        value *
-        (1 + (redshiftInput || 0))
-      )?.toFixed(3)} Å<extra></extra>`,
+      hovertemplate: formatLineHovertemplate(
+        "Custom Wavelength",
+        value,
+        shiftedX,
+        vExp_val,
+      ),
       name: "Custom Wavelength",
       legendgroup: "Custom Wavelength",
       showlegend: false,
@@ -802,7 +918,7 @@ const SpectraPlot = ({
           if (trace.dataType !== "spectraLine") return trace;
 
           if (trace.name === "Custom Wavelength") {
-            let value = parseFloat(customWavelengthInput) || 0;
+            const value = parseFloat(customWavelengthInput) || 0;
             const redshiftedX = value * (1 + redshift_val);
             const shiftedX = redshiftedX / (1 + vExp_val / C);
 
@@ -810,12 +926,12 @@ const SpectraPlot = ({
               ...trace,
               x: Array(100).fill(shiftedX),
               visible: value !== 0,
-              hovertemplate: `Name: Custom Wavelength<br>Wavelength: ${value?.toFixed(
-                3,
-              )} Å<br>Redshifted Wavelength: ${(
-                value *
-                (1 + redshift_val)
-              )?.toFixed(3)} Å<extra></extra>`,
+              hovertemplate: formatLineHovertemplate(
+                "Custom Wavelength",
+                value,
+                shiftedX,
+                vExp_val,
+              ),
             };
           }
 
@@ -826,23 +942,24 @@ const SpectraPlot = ({
             const wavelength = parseFloat(
               trace.lineIdentifier.split("_").pop(),
             );
-            const redshiftedX =
-              (originalLine as any)?.fixed === true
-                ? wavelength
-                : wavelength * (1 + redshift_val);
-            const shiftedX =
-              (originalLine as any)?.fixed === true
-                ? wavelength
-                : redshiftedX / (1 + vExp_val / C);
+            const isFixed = (originalLine as any)?.fixed === true;
+            const redshiftedX = isFixed
+              ? wavelength
+              : wavelength * (1 + redshift_val);
+            const shiftedX = isFixed
+              ? wavelength
+              : redshiftedX / (1 + vExp_val / C);
 
             return {
               ...trace,
               x: Array(100).fill(shiftedX),
-              hovertemplate: `Name: ${
-                originalLine.name
-              }<br>Rest Wavelength: ${wavelength?.toFixed(
-                3,
-              )} Å<br>Wavelength: ${redshiftedX?.toFixed(3)} Å<extra></extra>`,
+              hovertemplate: formatLineHovertemplate(
+                originalLine.name,
+                wavelength,
+                shiftedX,
+                vExp_val,
+                isFixed,
+              ),
             };
           }
 
@@ -1366,107 +1483,36 @@ const SpectraPlot = ({
         />
       )}
       <div className={classes.gridContainer}>
-        <div className={classes.gridItem}>
-          <Typography id="input-slider">Velocity Expansion (km/s)</Typography>
-          <div className={classes.sliderContainer}>
-            <Slider
-              value={vExpInput}
-              onChange={(_e, newValue) => setVExpInput(newValue)}
-              aria-labelledby="input-slider"
-              valueLabelDisplay="auto"
-              step={1}
-              min={0}
-              max={30000}
-            />
-            <TextField
-              value={vExpInput}
-              // Store a number, not the raw string: the Slider shares this
-              // state and MUI's Slider throws on a non-numeric value.
-              onChange={(e) => setVExpInput(parseFloat(e.target.value) || 0)}
-              margin="dense"
-              type="number"
-              slotProps={{
-                htmlInput: {
-                  step: 1,
-                  min: 0,
-                  max: 30000,
-                  "aria-labelledby": "input-slider",
-                },
-              }}
-              size="small"
-            />
-          </div>
-        </div>
-        <div className={classes.gridItem}>
-          <Typography id="input-slider">Redshift</Typography>
-          <div className={classes.sliderContainer}>
-            <Slider
-              value={redshiftInput}
-              onChange={(_e, newValue) =>
-                setRedshiftInput(
-                  Array.isArray(newValue) ? (newValue[0] ?? 0) : newValue,
-                )
-              }
-              aria-labelledby="input-slider"
-              valueLabelDisplay="auto"
-              step={0.0001}
-              min={Math.min(0, redshiftInput)}
-              max={Math.max(3, Math.ceil(redshiftInput))}
-            />
-            <TextField
-              value={redshiftInput}
-              // Store a number, not the raw string: the Slider shares this
-              // state and MUI's Slider throws on a non-numeric value.
-              onChange={(e) =>
-                setRedshiftInput(parseFloat(e.target.value) || 0)
-              }
-              margin="dense"
-              type="number"
-              slotProps={{
-                htmlInput: {
-                  step: 0.0001,
-                  min: Math.min(0, redshiftInput),
-                  max: Math.max(3.0, Math.ceil(redshiftInput)),
-                  "aria-labelledby": "input-slider",
-                },
-              }}
-              size="small"
-            />
-          </div>
-        </div>
-        <div className={classes.gridItem}>
-          <Typography id="input-slider">Smoothing</Typography>
-          <div className={classes.sliderContainer}>
-            <Slider
-              value={smoothingInput}
-              onChange={(_e, newValue) => setSmoothingInput(newValue)}
-              aria-labelledby="input-slider"
-              valueLabelDisplay="auto"
-              step={1}
-              min={0}
-              max={100}
-            />
-            <TextField
-              value={smoothingInput}
-              // Store a number, not the raw string: the Slider shares this state
-              // and MUI's Slider throws on a non-numeric value.
-              onChange={(e) =>
-                setSmoothingInput(parseFloat(e.target.value) || 0)
-              }
-              margin="dense"
-              type="number"
-              slotProps={{
-                htmlInput: {
-                  step: 1,
-                  min: 0,
-                  max: 100,
-                  "aria-labelledby": "input-slider",
-                },
-              }}
-              size="small"
-            />
-          </div>
-        </div>
+        <SliderNumberControl
+          label="Velocity Expansion (km/s)"
+          value={Number(vExpInput) || 0}
+          onChange={setVExpInput}
+          step={1}
+          min={0}
+          max={30000}
+          className={classes.gridItem}
+          sliderContainerClassName={classes.sliderContainer}
+        />
+        <SliderNumberControl
+          label="Redshift"
+          value={redshiftInput}
+          onChange={setRedshiftInput}
+          step={0.0001}
+          min={Math.min(0, redshiftInput)}
+          max={Math.max(3, Math.ceil(redshiftInput))}
+          className={classes.gridItem}
+          sliderContainerClassName={classes.sliderContainer}
+        />
+        <SliderNumberControl
+          label="Smoothing"
+          value={Number(smoothingInput) || 0}
+          onChange={setSmoothingInput}
+          step={1}
+          min={0}
+          max={100}
+          className={classes.gridItem}
+          sliderContainerClassName={classes.sliderContainer}
+        />
         <div className={classes.gridItem}>
           <FormControlLabel
             control={
@@ -1490,39 +1536,16 @@ const SpectraPlot = ({
             />
           </Tooltip>
         </div>
-        <div className={classes.gridItem}>
-          <Typography id="input-slider">Custom Wavelength</Typography>
-          <div className={classes.sliderContainer}>
-            <Slider
-              value={customWavelengthInput}
-              onChange={(_e, newValue) => setCustomWavelengthInput(newValue)}
-              aria-labelledby="input-slider"
-              valueLabelDisplay="auto"
-              step={1}
-              min={0}
-              max={50000}
-            />
-            <TextField
-              value={customWavelengthInput}
-              // Store a number, not the raw string: the Slider shares this
-              // state and MUI's Slider throws on a non-numeric value.
-              onChange={(e) =>
-                setCustomWavelengthInput(parseFloat(e.target.value) || 0)
-              }
-              margin="dense"
-              type="number"
-              slotProps={{
-                htmlInput: {
-                  step: 1,
-                  min: 0,
-                  max: 50000,
-                  "aria-labelledby": "input-slider",
-                },
-              }}
-              size="small"
-            />
-          </div>
-        </div>
+        <SliderNumberControl
+          label="Custom Wavelength (Å)"
+          value={Number(customWavelengthInput) || 0}
+          onChange={setCustomWavelengthInput}
+          step={1}
+          min={0}
+          max={50000}
+          className={classes.gridItem}
+          sliderContainerClassName={classes.sliderContainer}
+        />
       </div>
     </div>
   );
