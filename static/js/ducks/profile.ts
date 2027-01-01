@@ -13,6 +13,12 @@
 import { skyportalApi } from "../api/skyportalApi";
 import { invalidateOnMessage } from "../api/wsInvalidation";
 
+export interface ProfileLogin {
+  id: number;
+  provider: string;
+  account?: string | null;
+}
+
 export interface Profile {
   id: number;
   username: string;
@@ -33,7 +39,7 @@ export interface Profile {
   roles: any[];
   preferences: Record<string, any>;
   tokens?: any[];
-  logins?: { id: number; provider: string }[];
+  logins?: ProfileLogin[];
   groupAdmissionRequests?: any[];
   is_anonymous?: boolean;
   isGroupAdmin?: boolean;

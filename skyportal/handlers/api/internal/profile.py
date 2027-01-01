@@ -26,6 +26,19 @@ from ....utils.assistant import SERVICE_TOKEN_PREFIX
 from ...base import BaseHandler
 
 
+def _login_account(uid, extra_data):
+    """Human-readable identifier for a linked login (email, username, or
+    legacy email-keyed uid), without exposing tokens in extra_data."""
+    if isinstance(extra_data, dict):
+        for key in ("email", "username"):
+            value = extra_data.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    if isinstance(uid, str) and "@" in uid:
+        return uid
+    return None
+
+
 class ProfileHandler(BaseHandler):
     terms_of_service_exempt = ("GET",)
 
@@ -136,13 +149,22 @@ class ProfileHandler(BaseHandler):
             user_info["tokens"] = user_tokens
             if own_profile:
                 logins = await session.execute(
-                    sa.select(TornadoStorage.user.id, TornadoStorage.user.provider)
+                    sa.select(
+                        TornadoStorage.user.id,
+                        TornadoStorage.user.provider,
+                        TornadoStorage.user.uid,
+                        TornadoStorage.user.extra_data,
+                    )
                     .where(TornadoStorage.user.user_id == user.id)
                     .order_by(TornadoStorage.user.id)
                 )
                 user_info["logins"] = [
-                    {"id": login_id, "provider": provider}
-                    for login_id, provider in logins
+                    {
+                        "id": login_id,
+                        "provider": provider,
+                        "account": _login_account(uid, extra_data),
+                    }
+                    for login_id, provider, uid, extra_data in logins
                 ]
             user_info["gravatar_url"] = user.gravatar_url or None
             user_info["preferences"] = user.preferences or {}
