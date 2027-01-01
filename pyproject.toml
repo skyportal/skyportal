@@ -58,7 +58,7 @@ dependencies = [
     "aiohttp==3.14.5",
     # vcrpy >=8.2.1 supports aiohttp 3.14 (8.1.1's aiohttp stub imported the
     # removed streams.AsyncStreamReaderMixin, crashing the test_server cassettes).
-    "vcrpy==8.3.0",
+    "vcrpy==10.0.0",
     "aiosmtpd==1.4.6",
     # 2.5.4 is the floor m4opt needs; the extra is unresolvable below it.
     "ligo.skymap==2.5.4",
