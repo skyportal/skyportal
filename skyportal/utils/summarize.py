@@ -64,6 +64,7 @@ def resolve_llm_settings(user=None):
                 "model": assistant_cfg.get("model"),
                 "temperature": 0.3,
                 "max_tokens": 1600,
+                "thinking": bool(assistant_cfg.get("thinking", False)),
             }
     return None
 
@@ -223,6 +224,9 @@ def summarize(prompt, context, timeout=60, settings=None):
             temperature=settings.get("temperature", 0.3),
             max_tokens=settings.get("max_tokens", 350),
             top_p=settings.get("top_p", 1.0),
+            extra_body=None
+            if settings.get("thinking", True)
+            else {"chat_template_kwargs": {"enable_thinking": False}},
         )
     except Exception as e:
         log(f"summarization failed: {e}")
