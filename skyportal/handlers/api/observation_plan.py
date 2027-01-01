@@ -3238,6 +3238,7 @@ def observation_simsurvey(
     """
 
     session = new_session()
+    survey_efficiency_analysis = None
 
     try:
         localization = session.scalars(
@@ -3488,8 +3489,12 @@ def observation_simsurvey(
         )
 
     except Exception as e:
+        session.rollback()
+        if survey_efficiency_analysis is not None:
+            survey_efficiency_analysis.status = f"failed: {e}"
+            session.commit()
         return log(
-            f"Unable to complete survey efficiency analysis {survey_efficiency_analysis.id}: {e}"
+            f"Unable to complete survey efficiency analysis {survey_efficiency_analysis_id}: {e}"
         )
     finally:
         session.close()

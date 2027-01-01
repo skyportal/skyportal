@@ -2379,6 +2379,13 @@ class ObservationSimSurveyHandler(BaseHandler):
                         sea_id,
                         "SurveyEfficiencyForObservations",
                     )
+                except Exception as e:
+                    sync_session.rollback()
+                    analysis = sync_session.get(SurveyEfficiencyForObservations, sea_id)
+                    if analysis is not None:
+                        analysis.status = f"failed: {e}"
+                        sync_session.commit()
+                    log(f"Unable to complete survey efficiency analysis {sea_id}: {e}")
                 finally:
                     sync_session.close()
 
