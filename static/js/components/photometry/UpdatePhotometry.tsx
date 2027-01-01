@@ -58,38 +58,33 @@ const UpdatePhotometry = ({ phot, magsys }: UpdatePhotometryProps) => {
     data: any[];
   };
 
-  const [state, setState] = useState<any>({
-    mjd: phot.mjd ?? "",
-    mag: phot.mag ?? "",
-    magerr: phot.magerr ?? "",
-    limiting_mag: phot.limiting_mag ?? "",
-    filter: phot.filter,
-    instrument_id: phot.instrument_id,
-    origin: phot.origin ?? "",
-    altdata: phot.altdata ? JSON.stringify(phot.altdata) : "",
+  const buildFormState = (p: UpdatePhotometryProps["phot"]) => ({
+    mjd: p.mjd != null ? String(p.mjd) : "",
+    mag: p.mag != null ? String(p.mag) : "",
+    magerr: p.magerr != null ? String(p.magerr) : "",
+    limiting_mag: p.limiting_mag != null ? String(p.limiting_mag) : "",
+    filter: p.filter,
+    instrument_id: p.instrument_id,
+    origin: p.origin ?? "",
+    altdata: p.altdata ? JSON.stringify(p.altdata) : "",
   });
+
+  const [state, setState] = useState<any>(() => buildFormState(phot));
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [invalid, setInvalid] = useState(true);
+  const [invalid, setInvalid] = useState(
+    () => phot.mjd == null || !Number.isFinite(Number(phot.mjd)),
+  );
 
   const selectedInstrument = instrumentList.find(
     (x: any) => x.id === state.instrument_id,
   );
 
   useEffect(() => {
-    setInvalid(!phot.mjd || isNaN(phot.mjd));
-    setState({
-      mjd: phot.mjd ?? "",
-      mag: phot.mag ?? "",
-      magerr: phot.magerr ?? "",
-      limiting_mag: phot.limiting_mag ?? "",
-      filter: phot.filter,
-      instrument_id: phot.instrument_id,
-      origin: phot.origin ?? "",
-      altdata: phot.altdata ? JSON.stringify(phot.altdata) : "",
-    });
-  }, [phot, setInvalid]);
+    setInvalid(phot.mjd == null || !Number.isFinite(Number(phot.mjd)));
+    setState(buildFormState(phot));
+  }, [phot]);
 
   const handleChange = (e: any) => {
     const newState: any = {};
@@ -122,30 +117,32 @@ const UpdatePhotometry = ({ phot, magsys }: UpdatePhotometryProps) => {
           : String(e.target.value ?? "");
       newState[e.target.name] = raw;
       if (e.target.name === "mjd") {
-        setInvalid(raw === "" || !Number.isFinite(Number(raw)));
+        setInvalid(raw.trim() === "" || !Number.isFinite(Number(raw)));
       }
     }
 
-    setState({
-      ...state,
+    setState((prev: any) => ({
+      ...prev,
       ...newState,
-    });
+    }));
   };
 
   const handleSubmit = async (subState: any) => {
     setIsSubmitting(true);
     const toFloat = (v: any) => {
-      if (v === "" || v === null || v === undefined) return undefined;
-      const n = Number(v);
+      if (v === null || v === undefined) return undefined;
+      const trimmed = typeof v === "string" ? v.trim() : String(v);
+      if (trimmed === "") return undefined;
+      const n = Number(trimmed);
       return Number.isFinite(n) ? n : undefined;
     };
     const numericFields = ["mjd", "mag", "magerr", "limiting_mag"] as const;
     for (const key of numericFields) {
       const v = subState[key];
       if (
-        v !== "" &&
         v !== null &&
         v !== undefined &&
+        String(v).trim() !== "" &&
         toFloat(v) === undefined
       ) {
         dispatch(showNotification(`${key} is not a valid number`, "error"));
@@ -251,6 +248,8 @@ const UpdatePhotometry = ({ phot, magsys }: UpdatePhotometryProps) => {
         size="small"
         type="submit"
         onClick={() => {
+          setInvalid(phot.mjd == null || !Number.isFinite(Number(phot.mjd)));
+          setState(buildFormState(phot));
           setDialogOpen(true);
         }}
       >

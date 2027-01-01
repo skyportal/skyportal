@@ -87,6 +87,7 @@ const UploadPhotometryForm = () => {
   const [showPreview, setShowPreview] = useState(false);
   const [csvData, setCsvData] = useState<any>({});
   const [uploadId, setUploadId] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   // When set, the uploaded magnitudes are already MW-extinction corrected; the
   // server re-reddens them so storage stays observed (uncorrected).
   const [extinctionCorrected, setExtinctionCorrected] = useState(false);
@@ -214,7 +215,6 @@ const UploadPhotometryForm = () => {
     ) {
       return "Invalid input: instrument_id already specified in select input";
     }
-    setShowPreview(true);
     return true;
   };
 
@@ -234,6 +234,8 @@ const UploadPhotometryForm = () => {
     setValue("csvData", text, { shouldDirty: true });
     clearErrors("csvData");
     setShowPreview(false);
+    setCsvData({});
+    setUploadId(null);
   };
 
   const handleChooseFile = (event: any) => {
@@ -263,9 +265,13 @@ const UploadPhotometryForm = () => {
       } as any,
     );
     setCsvData({});
+    setShowPreview(false);
   };
 
   const handleClickSubmit = async () => {
+    if (isSubmitting || !csvData.columns) {
+      return;
+    }
     const currentFormState = getValues();
     const data: any = {
       obj_id: id,
@@ -289,12 +295,15 @@ const UploadPhotometryForm = () => {
     if (extinctionCorrected) {
       data.extinction_corrected = true;
     }
+    setIsSubmitting(true);
     try {
       const result: any = await uploadPhotometry(data).unwrap();
       handleReset();
       setUploadId(result.upload_id);
     } catch {
       // error notification handled by the baseQuery
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -421,7 +430,12 @@ const UploadPhotometryForm = () => {
                       minRows={14}
                       maxRows={24}
                       placeholder={sampleFluxSpaceText}
-                      onChange={onChange}
+                      onChange={(event) => {
+                        setShowPreview(false);
+                        setCsvData({});
+                        setUploadId(null);
+                        onChange(event);
+                      }}
                       value={value}
                       error={Boolean(errors["csvData"])}
                       helperText={errors["csvData"]?.message as any}
@@ -466,7 +480,12 @@ const UploadPhotometryForm = () => {
                         })),
                       ]}
                       value={value === "" ? null : value}
-                      onChange={(newValue) => onChange(newValue ?? "")}
+                      onChange={(newValue) => {
+                        setShowPreview(false);
+                        setCsvData({});
+                        setUploadId(null);
+                        onChange(newValue ?? "");
+                      }}
                       renderOptionContent={(option) =>
                         option.filters ? (
                           <Tooltip
@@ -575,7 +594,18 @@ const UploadPhotometryForm = () => {
                     {csvData.data.length}{" "}
                     {csvData.data.length === 1 ? "point" : "points"}
                   </Typography>
-                  <Button primary onClick={handleClickSubmit}>
+                  <Button
+                    primary
+                    onClick={handleClickSubmit}
+                    disabled={isSubmitting}
+                    {...(isSubmitting
+                      ? {
+                          endIcon: (
+                            <CircularProgress size={16} color="inherit" />
+                          ),
+                        }
+                      : {})}
+                  >
                     Upload Photometry
                   </Button>
                 </Box>

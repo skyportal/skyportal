@@ -1,5 +1,5 @@
 import { useGetGroupsQuery } from "../../ducks/groups";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Switch from "@mui/material/Switch";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import Tooltip from "@mui/material/Tooltip";
@@ -58,7 +58,9 @@ const NewPhotometryForm = ({ obj_id }: NewPhotometryFormProps) => {
     useGetInstrumentsQuery() as { data: any[]; isLoading: boolean };
   const [selectedInstrumentId, setSelectedInstrumentId] = useState<any>(null);
   const [extinctionCorrected, setExtinctionCorrected] = useState(false);
-  const groups = useGetGroupsQuery().data?.userAccessible ?? [];
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const groupsData = useGetGroupsQuery().data?.userAccessible;
+  const groups = useMemo(() => groupsData ?? [], [groupsData]);
 
   const [selectedFormData, setSelectedFormData] = useState<any>({
     obsdate: "",
@@ -70,6 +72,19 @@ const NewPhotometryForm = ({ obj_id }: NewPhotometryFormProps) => {
     altdata: "",
     coordinates: false,
   });
+
+  const didInitGroups = useRef(false);
+  useEffect(() => {
+    const firstGroupId = groups[0]?.id;
+    if (!didInitGroups.current && firstGroupId != null) {
+      didInitGroups.current = true;
+      setSelectedFormData((prev: any) =>
+        prev.group_ids === undefined
+          ? { ...prev, group_ids: [firstGroupId] }
+          : prev,
+      );
+    }
+  }, [groups]);
   // only show instruments that have an imaging mode
   const sortedInstrumentList = [...instrumentList].filter((instrument) =>
     instrument.type.includes("imag"),
@@ -124,7 +139,7 @@ const NewPhotometryForm = ({ obj_id }: NewPhotometryFormProps) => {
         },
         uniqueItems: true,
         title: "Share with Groups",
-        default: [groups[0]?.id],
+        default: groups[0]?.id != null ? [groups[0].id] : [],
       },
       obsdate: {
         type: "string",
@@ -287,6 +302,9 @@ const NewPhotometryForm = ({ obj_id }: NewPhotometryFormProps) => {
         "Enter a magnitude error when entering a magnitude",
       );
     }
+    if (formData.magerr && !formData.mag) {
+      errors.mag.addError("Enter a magnitude when entering a magnitude error");
+    }
     if (formData.mag && !validNumber(formData.mag)) {
       errors.mag.addError("Magnitude must be a number");
     }
@@ -317,8 +335,10 @@ const NewPhotometryForm = ({ obj_id }: NewPhotometryFormProps) => {
     }
     if (
       formData.coordinates === true &&
-      (!formData.ra ||
-        !formData.dec ||
+      (formData.ra == null ||
+        formData.ra === "" ||
+        formData.dec == null ||
+        formData.dec === "" ||
         !validNumber(formData.ra) ||
         !validNumber(formData.dec))
     ) {
@@ -373,22 +393,24 @@ const NewPhotometryForm = ({ obj_id }: NewPhotometryFormProps) => {
       altdata: altdata_json,
     };
 
-    if (mag) {
-      payload.mag = mag;
+    if (mag != null && String(mag).trim() !== "") {
+      payload.mag = String(mag).trim();
     }
-    if (magerr) {
-      payload.magerr = magerr;
+    if (magerr != null && String(magerr).trim() !== "") {
+      payload.magerr = String(magerr).trim();
     }
-    if (limiting_mag) {
-      payload.limiting_mag = limiting_mag;
+    if (limiting_mag != null && String(limiting_mag).trim() !== "") {
+      payload.limiting_mag = String(limiting_mag).trim();
     }
     if (
-      nb_exposure !== undefined &&
-      exposure_time !== undefined &&
-      !Number.isNaN(nb_exposure) &&
-      !Number.isNaN(exposure_time)
+      nb_exposure != null &&
+      exposure_time != null &&
+      String(nb_exposure).trim() !== "" &&
+      String(exposure_time).trim() !== "" &&
+      !Number.isNaN(Number(nb_exposure)) &&
+      !Number.isNaN(Number(exposure_time))
     ) {
-      payload.altdata.exposure = `${nb_exposure}x${exposure_time}`;
+      payload.altdata.exposure = `${String(nb_exposure).trim()}x${String(exposure_time).trim()}`;
     }
 
     if (group_ids) {
@@ -408,11 +430,25 @@ const NewPhotometryForm = ({ obj_id }: NewPhotometryFormProps) => {
       payload.extinction_corrected = true;
     }
 
+    if (isSubmitting) {
+      return;
+    }
+    setIsSubmitting(true);
     try {
       await submitPhotometry(payload).unwrap();
       dispatch(showNotification("Photometry added successfully"));
-    } catch {
-      dispatch(showNotification("Error adding photometry"));
+    } catch (error: any) {
+      // baseQuery already displays server error notifications for API errors
+      if (!error || !("status" in error)) {
+        dispatch(
+          showNotification(
+            error?.message || "Error adding photometry",
+            "error",
+          ),
+        );
+      }
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -454,6 +490,7 @@ const NewPhotometryForm = ({ obj_id }: NewPhotometryFormProps) => {
               validator={validator}
               onSubmit={submit}
               customValidate={validate}
+              disabled={isSubmitting}
               // liveValidate
               formData={selectedFormData}
               onChange={

@@ -171,8 +171,8 @@ const SourceHost = ({
   const broker = brokerHost && brokerHostSummary(brokerHost, brokerName);
   const otherBroker =
     assigned && broker && !sameName(broker.name, assigned.name);
-  const primaryBroker: HostSummary | null =
-    !assigned && broker ? { ...broker, primary: true } : null;
+  const suggestedBroker: HostSummary | null =
+    !assigned && broker ? { ...broker, suggested: true } : null;
   const secondaryBroker: HostSummary | null =
     otherBroker && broker
       ? { ...broker, tag: undefined, heading: brokerName }
@@ -217,16 +217,16 @@ const SourceHost = ({
             }
           />
         )}
-        {primaryBroker && (
+        {suggestedBroker && (
           <HostChip
-            host={primaryBroker}
+            host={suggestedBroker}
             testId="brokerHostChip"
             popoverAction={
-              !isReadOnly && primaryBroker.z != null
+              !isReadOnly && suggestedBroker.z != null
                 ? (close) => (
                     <SetHostRedshiftButton
                       source={source}
-                      host={primaryBroker}
+                      host={suggestedBroker}
                       onDone={close}
                     />
                   )

@@ -79,7 +79,7 @@ const CustomProbabilityWidget = ({
         step: "0.0001",
       },
     }}
-    value={value || ""}
+    value={value ?? ""}
     onChange={(event) => onChange(event.target.value)}
   />
 );
@@ -125,8 +125,8 @@ const CustomClassificationWidget = ({
   options,
 }: CustomClassificationWidgetProps) => {
   const filteringOptions = createFilterOptions<any>({
-    matchFrom: "start",
-    stringify: (option) => option,
+    matchFrom: "any",
+    stringify: (option) => option.split(" <> ")[0],
   });
   return (
     <SearchableSelect
@@ -183,7 +183,9 @@ const ClassificationForm = ({
     useState(false);
 
   const latestTaxonomyList = taxonomyList?.filter((t) => t.isLatest);
-  const [selectedFormData, setSelectedFormData] = useState<any>({});
+  const [selectedFormData, setSelectedFormData] = useState<any>({
+    probability: 1,
+  });
 
   const handleSubmit = async ({ formData }: { formData: any }) => {
     setSubmissionRequestInProcess(true);
@@ -202,6 +204,7 @@ const ClassificationForm = ({
     try {
       await addClassification(data).unwrap();
       dispatch(showNotification("Classification saved"));
+      setSelectedFormData({ probability: 1 });
       onSuccess?.();
     } catch {
       // error notification handled by the baseQuery
@@ -261,6 +264,7 @@ const ClassificationForm = ({
           type: "number",
           name: "probability",
           title: "Probability",
+          default: 1,
         },
         ml: {
           type: "boolean",

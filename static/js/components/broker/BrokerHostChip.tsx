@@ -3,6 +3,7 @@ import Link from "@mui/material/Link";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
 import Popover from "@mui/material/Popover";
+import Tooltip from "@mui/material/Tooltip";
 import { alpha } from "@mui/material/styles";
 import type { BrokerHost } from "../../ducks/brokers";
 import { REDSHIFT_TYPES } from "../source/SourceRedshift";
@@ -61,6 +62,7 @@ export interface HostSummary {
   tag?: string | undefined;
   heading?: string | undefined;
   primary?: boolean | undefined;
+  suggested?: boolean | undefined;
   extraRows?: [string, string][] | undefined;
   ra?: number | null | undefined;
   dec?: number | null | undefined;
@@ -125,64 +127,82 @@ export const HostChip = ({
 
   return (
     <>
-      <Chip
-        size="small"
-        data-testid={testId}
-        variant={host.primary ? "filled" : "outlined"}
-        onClick={(e) => setAnchor(e.currentTarget)}
-        onDelete={onDelete}
-        sx={
-          host.primary
-            ? (theme) => {
-                const { main } = theme.palette.success;
-                return {
-                  bgcolor: alpha(main, 0.16),
-                  color: "text.primary",
-                  "&:hover": { bgcolor: alpha(main, 0.24) },
-                  "& .MuiChip-deleteIcon": {
-                    color: alpha(main, 0.45),
-                    "&:hover": { color: main },
-                  },
-                };
-              }
-            : { bgcolor: "background.paper" }
-        }
-        label={
-          <Box
-            component="span"
-            sx={{ display: "inline-flex", alignItems: "baseline", gap: 0.75 }}
-          >
-            {host.tag && (
-              <Box
-                component="span"
-                sx={{
-                  fontSize: "0.65rem",
-                  fontWeight: 600,
-                  letterSpacing: "0.06em",
-                  textTransform: "uppercase",
-                  color: "text.secondary",
-                }}
-              >
-                {host.tag}
+      <Tooltip title={anchor ? "" : "Click for host details"}>
+        <Chip
+          size="small"
+          data-testid={testId}
+          variant={host.primary ? "filled" : "outlined"}
+          onClick={(e) => setAnchor(e.currentTarget)}
+          onDelete={onDelete}
+          sx={
+            host.primary
+              ? (theme) => {
+                  const { main } = theme.palette.success;
+                  return {
+                    bgcolor: alpha(main, 0.16),
+                    color: "text.primary",
+                    "&:hover": { bgcolor: alpha(main, 0.24) },
+                    "& .MuiChip-deleteIcon": {
+                      color: alpha(main, 0.45),
+                      "&:hover": { color: main },
+                    },
+                  };
+                }
+              : host.suggested
+                ? (theme) => {
+                    const { main } = theme.palette.success;
+                    return {
+                      borderStyle: "dashed",
+                      borderColor: alpha(main, 0.6),
+                      bgcolor: alpha(main, 0.06),
+                      color: "text.primary",
+                      "&:hover": { bgcolor: alpha(main, 0.14) },
+                    };
+                  }
+                : (theme) => ({
+                    bgcolor:
+                      theme.palette.mode === "light"
+                        ? "common.white"
+                        : "background.paper",
+                  })
+          }
+          label={
+            <Box
+              component="span"
+              sx={{ display: "inline-flex", alignItems: "baseline", gap: 0.75 }}
+            >
+              {host.tag && (
+                <Box
+                  component="span"
+                  sx={{
+                    fontSize: "0.65rem",
+                    fontWeight: 600,
+                    letterSpacing: "0.06em",
+                    textTransform: "uppercase",
+                    color: "text.secondary",
+                  }}
+                >
+                  {host.tag}
+                </Box>
+              )}
+              <Box component="span" sx={{ fontWeight: 600 }}>
+                {host.name}
               </Box>
-            )}
-            <Box component="span" sx={{ fontWeight: 600 }}>
-              {host.name}
+              {meta && (
+                <Box
+                  component="span"
+                  sx={{
+                    color: "text.secondary",
+                    fontVariantNumeric: "tabular-nums",
+                  }}
+                >
+                  {meta}
+                </Box>
+              )}
             </Box>
-            {meta && (
-              <Box
-                component="span"
-                sx={{
-                  color: "text.secondary",
-                  fontVariantNumeric: "tabular-nums",
-                }}
-              >
-                {meta}
-              </Box>
-            )}
-          </Box>
-        }
-      />
+          }
+        />
+      </Tooltip>
       <Popover
         open={Boolean(anchor)}
         anchorEl={anchor}
