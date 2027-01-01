@@ -21,6 +21,7 @@ import { useGetAnalysisServicesQuery } from "../../ducks/analysis_services";
 import {
   useStartAnalysisMutation,
   useGetAssociatedGcnsQuery,
+  useGetSourceQuery,
 } from "../../ducks/source";
 import { useAppDispatch } from "../../types/hooks";
 import { utc_to_mjd } from "../../units";
@@ -89,6 +90,7 @@ const AnalysisForm = ({
   const [startAnalysis] = useStartAnalysisMutation();
   const isObj = analysisResourceType === "obj";
 
+  const { data: source } = useGetSourceQuery(isObj ? obj_id : skipToken);
   const { data: photometry, isSuccess: photometryLoaded } =
     useFetchSourcePhotometryQuery(isObj ? { id: obj_id } : skipToken);
   const { data: associatedGcnsData } = useGetAssociatedGcnsQuery(
@@ -134,10 +136,18 @@ const AnalysisForm = ({
     [photometry, photometryLoaded],
   );
 
+  const defaultRedshift =
+    (source as any)?.redshift ?? (source as any)?.host?.redshift ?? null;
+  const defaultT0 = (source as any)?.t0 ?? null;
+
   // Stable schema: rebuilding it each render resets the uncontrolled rjsf form.
   const { schema, uiSchema, fileKeys, acceptsTriggerTime } = useMemo(
-    () => buildSchema(selectedService, photometry),
-    [selectedService, photometry],
+    () =>
+      buildSchema(selectedService, photometry, {
+        redshift: defaultRedshift,
+        t0: defaultT0,
+      }),
+    [selectedService, photometry, defaultRedshift, defaultT0],
   );
 
   useEffect(() => {
@@ -150,12 +160,13 @@ const AnalysisForm = ({
 
   useEffect(() => {
     if (selectedServiceId == null && analysisServiceList.length > 0) {
+      const visibleServices = analysisServiceList.filter(
+        (s: any) => s?.display_on_resource_dropdown !== false,
+      );
       const firstEnabled =
-        analysisServiceList.find(
-          (s: any) =>
-            s?.display_on_resource_dropdown !== false &&
-            serviceHasRequiredInputs(s),
-        ) || analysisServiceList[0];
+        visibleServices.find((s: any) => serviceHasRequiredInputs(s)) ||
+        visibleServices[0] ||
+        analysisServiceList[0];
       setSelectedServiceId(firstEnabled?.id);
     }
   }, [analysisServiceList, selectedServiceId, serviceHasRequiredInputs]);
@@ -266,9 +277,10 @@ const AnalysisForm = ({
       <SearchableSelect
         options={serviceOptions}
         value={selectedService}
-        onChange={(_e: any, value: any) =>
-          setSelectedServiceId(value?.id ?? null)
-        }
+        onChange={(_e: any, value: any) => {
+          fileValues.current = {};
+          setSelectedServiceId(value?.id ?? null);
+        }}
         getOptionLabel={serviceLabel}
         groupBy={(option: any) =>
           ANALYSIS_TYPE_LABELS[option?.analysis_type] ||
@@ -320,7 +332,7 @@ const AnalysisForm = ({
       </Box>
       <Stack spacing={2} data-testid="analysis-service-request-form">
         {fileKeys.map((key) => (
-          <Box key={key}>
+          <Box key={`${selectedServiceId}-${key}`}>
             <InputLabel htmlFor={`root_${key}`}>{key}</InputLabel>
             <input
               type="file"
