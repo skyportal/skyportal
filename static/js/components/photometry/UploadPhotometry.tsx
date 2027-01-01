@@ -266,7 +266,6 @@ const UploadPhotometryForm = () => {
     );
     setCsvData({});
     setShowPreview(false);
-    setSelectedGroupIds([]);
   };
 
   const handleClickSubmit = async () => {

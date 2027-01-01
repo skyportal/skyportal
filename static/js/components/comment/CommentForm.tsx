@@ -85,7 +85,6 @@ const CommentForm = ({
   const [groupAnchor, setGroupAnchor] = useState<HTMLElement | null>(null);
   const [groupFilter, setGroupFilter] = useState("");
   const [selectedGroups, setSelectedGroups] = useState<number[]>([]);
-  const [isSubmitting, setIsSubmitting] = useState(false);
   const [textInputCursorIndex, setTextInputCursorIndex] = useState(0);
   const [autosuggestVisible, setAutosuggestVisible] = useState(false);
   const [textRequired, setTextRequired] = useState(false);
@@ -131,6 +130,7 @@ const CommentForm = ({
     handleSubmit,
     reset,
     register,
+    getValues,
     setValue,
     control,
 
@@ -169,9 +169,6 @@ const CommentForm = ({
   };
 
   const onSubmit = async (data: any) => {
-    if (isSubmitting) {
-      return;
-    }
     const availableGroupIDs = new Set(groups.map((g) => g.id));
     const selectedGroupIDs = selectedGroups.filter((id) =>
       availableGroupIDs.has(id),
@@ -183,38 +180,36 @@ const CommentForm = ({
         data.public_text = publicText;
       }
     }
-    setIsSubmitting(true);
-    try {
-      let result: any;
-      if (addComment) {
-        result = await addComment(data);
-      } else if (editComment) {
-        result = await editComment(data);
-      }
-      if (
-        result &&
-        typeof result === "object" &&
-        (("error" in result && result.error) || result.status === "error")
-      ) {
-        return;
-      }
-      reset();
-      setTextValue("");
-      setFileName("");
-      setSelectedGroups([]);
-      setSelectedStreams([]);
-      setPublicText("");
-      setShowPublic(false);
-      setGroupFilter("");
-      setAutosuggestVisible(false);
-      setUsernamePrefixMatches({});
-      setInstrumentPrefixMatches({});
-      onClose?.();
-    } catch {
-      // Preserve draft comment text if submission fails
-    } finally {
-      setIsSubmitting(false);
+    if (editComment) {
+      const result = await editComment(data);
+      if (!result?.error) onClose?.();
+      return;
     }
+    const request = addComment?.(data);
+    reset();
+    setTextValue("");
+    setFileName("");
+    setSelectedGroups([]);
+    setSelectedStreams([]);
+    setPublicText("");
+    setShowPublic(false);
+    setGroupFilter("");
+    setAutosuggestVisible(false);
+    setUsernamePrefixMatches({});
+    setInstrumentPrefixMatches({});
+    const result = await request;
+    if (!result?.error) {
+      onClose?.();
+      return;
+    }
+    const text = [data.text, getValues("text")].filter(Boolean).join("\n");
+    setTextValue(text);
+    setValue("text", text);
+    setValue("attachment", data.attachment);
+    setFileName(fileName);
+    setSelectedGroups(selectedGroups);
+    setSelectedStreams(selectedStreams);
+    setPublicText(publicText);
   };
 
   const handleTextInputChange = (event: any) => {
@@ -606,7 +601,7 @@ const CommentForm = ({
         <IconButton
           type="submit"
           size="small"
-          disabled={isSubmitting || (isAdd && !textValue.trim())}
+          disabled={isAdd && !textValue.trim()}
           name={isEdit ? "editCommentSubmitButton" : "submitCommentButton"}
           data-testid={
             isEdit ? "editCommentSubmitButton" : "submitCommentButton"

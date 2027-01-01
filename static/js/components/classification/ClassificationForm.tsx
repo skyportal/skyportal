@@ -126,7 +126,7 @@ const CustomClassificationWidget = ({
 }: CustomClassificationWidgetProps) => {
   const filteringOptions = createFilterOptions<any>({
     matchFrom: "any",
-    stringify: (option) => option,
+    stringify: (option) => option.split(" <> ")[0],
   });
   return (
     <SearchableSelect
@@ -195,11 +195,9 @@ const ClassificationForm = ({
       taxonomy_id: parseInt(formData.taxonomy, 10),
       obj_id,
       classification,
+      probability: formData.probability,
       ml: formData.ml || false,
     };
-    if (formData.probability !== undefined && formData.probability !== "") {
-      data.probability = formData.probability;
-    }
     if (formData.groupIDs) {
       data.group_ids = formData.groupIDs?.map((id: any) => parseInt(id, 10));
     }
@@ -222,7 +220,7 @@ const ClassificationForm = ({
 
   const formSchema: any = {
     type: "object",
-    required: ["taxonomy", "classification"],
+    required: ["taxonomy", "classification", "probability"],
     properties: {
       groupIDs: {
         type: "array",
@@ -304,11 +302,7 @@ const ClassificationForm = ({
     if (formData.classification === "" || !formData.classification) {
       errors.classification.addError("Classification cannot be blank");
     }
-    if (
-      formData.probability !== undefined &&
-      formData.probability !== "" &&
-      (formData.probability < 0 || formData.probability > 1)
-    ) {
+    if (formData.probability < 0 || formData.probability > 1) {
       errors.probability.addError(
         "Probability must be between 0 and 1, or blank",
       );

@@ -428,15 +428,15 @@ const DiscussionThread = ({ discussion, onBack }: DiscussionThreadProps) => {
                       <CommentForm
                         textOnly
                         commentText={message.text}
-                        editComment={({ text }: { text?: string }) => {
-                          if (text?.trim()) {
-                            editMessage({
-                              id: discussion.id,
-                              messageId: message.id,
-                              text,
-                            });
-                          }
-                        }}
+                        editComment={({ text }: { text?: string }) =>
+                          text?.trim()
+                            ? editMessage({
+                                id: discussion.id,
+                                messageId: message.id,
+                                text,
+                              })
+                            : undefined
+                        }
                         onClose={() => setEditing(null)}
                       />
                     </Box>
