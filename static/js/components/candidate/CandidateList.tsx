@@ -846,26 +846,26 @@ const CandidateList = ({
     setUrlSearchParams(next, { replace: true });
   };
 
-  const changeScanMode = (mode: ScanView) => {
+  const applyScanMode = (mode: ScanView) => {
     if (mode === scanMode) return;
     setScanMode(mode);
-    if (searchParams) {
-      setSearchParams({ ...searchParams, pageNumber: 1, queryID: undefined });
+    setSearchParams(
+      (params) => params && { ...params, pageNumber: 1, queryID: undefined },
+    );
+  };
+
+  const changeScanMode = (mode: ScanView) => {
+    applyScanMode(mode);
+    if (searchParams)
       updateUrlParams((next) => {
         if (mode === "moving") next.set("scanMode", "moving");
         else next.delete("scanMode");
-        next.delete("pageNumber");
       });
-    }
   };
 
   const goToPage = (page: number) => {
     dispatch(showNotification("Loading more candidates..."));
     setSearchParams({ ...searchParams, pageNumber: page, numPerPage, queryID });
-    updateUrlParams((next) => {
-      if (page > 1) next.set("pageNumber", String(page));
-      else next.delete("pageNumber");
-    });
   };
 
   const sort = () => {
@@ -890,7 +890,6 @@ const CandidateList = ({
         next.delete("sortingKey");
         next.delete("sortingOrder");
       }
-      next.delete("pageNumber");
     });
   };
 
@@ -975,7 +974,7 @@ const CandidateList = ({
           numPerPage={numPerPage}
           setSearchParams={setSearchParams}
           scanView={scanMode}
-          setScanView={setScanMode}
+          setScanView={applyScanMode}
           syncUrlParams={syncUrlParams}
           defaultGroupIDs={defaultGroupIDs}
           embedded={embedded}

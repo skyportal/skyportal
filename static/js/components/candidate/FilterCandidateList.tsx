@@ -84,6 +84,8 @@ const formValues = (profile: any) => ({
   ...defaultDates(profile?.timeRange),
   ...(profile?.startDate !== undefined && { startDate: profile.startDate }),
   ...(profile?.endDate !== undefined && { endDate: profile.endDate }),
+  timeRange: profile?.timeRange,
+  datesEdited: Boolean(profile?.startDate || profile?.endDate),
   groupIDs: profile?.groupIDs || [],
   filterIDs: profile?.filterIDs || [],
   savedStatus: profile?.savedStatus || "all",
@@ -130,27 +132,8 @@ const validSavedStatuses = new Set(
   savedStatusSelectOptions.map((option) => option.value),
 );
 
-const URL_SCAN_KEYS = [
-  "groupIDs",
-  "filterIDs",
-  "timeRange",
-  "startDate",
-  "endDate",
-  "savedStatus",
-  "savedGroupIDs",
-  "rejectedStatus",
-  "classifications",
-  "redshiftMinimum",
-  "redshiftMaximum",
-  "filterOrigin",
-  "sortingOrigin",
-  "scanMode",
-  "pageNumber",
-  ...gcnNumberFields.map(({ name }) => name),
-];
-
 export const hasUrlScanParams = (params: URLSearchParams) =>
-  URL_SCAN_KEYS.some((key) => params.has(key));
+  parseIdList(params, "groupIDs").length > 0;
 
 // A link like /candidates?groupIDs=1,2&filterIDs=3&timeRange=168 or a persisted
 // scan URL opens directly to that search state.
@@ -175,8 +158,6 @@ const linkedProfile = (params: URLSearchParams) => {
     sortingOrderParam === "asc" || sortingOrderParam === "desc"
       ? sortingOrderParam
       : null;
-  const rawPage = Number(params.get("pageNumber"));
-  const pageNumber = Number.isInteger(rawPage) && rawPage > 1 ? rawPage : 1;
   const scanView: ScanView | undefined =
     params.get("scanMode") === "moving" ? "moving" : undefined;
 
@@ -210,7 +191,6 @@ const linkedProfile = (params: URLSearchParams) => {
     sortingKey: params.get("sortingKey") || null,
     sortingOrder,
     ...(scanView && { scanView }),
-    pageNumber,
   };
 };
 
@@ -221,7 +201,6 @@ const buildScanUrlParams = (
   showSavedGroups: boolean,
   sorting: { origin: string; key: string; order: string } | null,
   scanMode: ScanView,
-  pageNumber: number,
 ) => {
   const params = new URLSearchParams();
   if (formData.groupIDs?.length > 0) {
@@ -230,17 +209,12 @@ const buildScanUrlParams = (
   if (filterIDs.length > 0) {
     params.set("filterIDs", filterIDs.join(","));
   }
-  if (
-    formData.startDate instanceof Date &&
-    !Number.isNaN(formData.startDate.getTime())
-  ) {
-    params.set("startDate", formData.startDate.toISOString());
-  }
-  if (
-    formData.endDate instanceof Date &&
-    !Number.isNaN(formData.endDate.getTime())
-  ) {
-    params.set("endDate", formData.endDate.toISOString());
+  if (formData.datesEdited) {
+    if (formData.startDate)
+      params.set("startDate", formData.startDate.toISOString());
+    if (formData.endDate) params.set("endDate", formData.endDate.toISOString());
+  } else if (formData.timeRange) {
+    params.set("timeRange", formData.timeRange);
   }
   if (formData.savedStatus && formData.savedStatus !== "all") {
     params.set("savedStatus", formData.savedStatus);
@@ -287,9 +261,6 @@ const buildScanUrlParams = (
   }
   if (scanMode === "moving") {
     params.set("scanMode", "moving");
-  }
-  if (pageNumber > 1) {
-    params.set("pageNumber", String(pageNumber));
   }
   return params;
 };
@@ -383,9 +354,6 @@ const FilterCandidateList = ({
   const [selectedScanningProfile, setSelectedScanningProfile] = useState<any>(
     linkProfile ?? defaultScanningProfile,
   );
-  const [initialPageNumber, setInitialPageNumber] = useState<number>(
-    linkProfile?.pageNumber ?? 1,
-  );
   const [submittedGroupIDs, setSubmittedGroupIDs] = useState<number[]>(
     selectedScanningProfile?.groupIDs ?? [],
   );
@@ -413,6 +381,7 @@ const FilterCandidateList = ({
   const {
     handleSubmit,
     getValues,
+    setValue,
     control,
     reset,
     formState: { errors },
@@ -572,8 +541,6 @@ const FilterCandidateList = ({
           : "objects";
       setScanView(effectiveScanView);
     }
-    const pageNumber = initialPageNumber;
-    if (initialPageNumber !== 1) setInitialPageNumber(1);
     setSearchCount(searchCount + 1);
     setMoreFiltersOpen(false);
     const targetGroupIDs =
@@ -584,19 +551,21 @@ const FilterCandidateList = ({
         : formData.groupIDs;
     setSubmittedGroupIDs(targetGroupIDs);
     selectGroups(targetGroupIDs);
+    // The URL cannot hold a skymap, and the search without it would mislead.
     syncUrlParams(
-      buildScanUrlParams(
-        formData,
-        filterIDs,
-        savedGroupIDs,
-        showSavedGroups,
-        sorting,
-        effectiveScanView,
-        pageNumber,
-      ),
+      formData.gcneventid || formData.localizationid
+        ? new URLSearchParams()
+        : buildScanUrlParams(
+            formData,
+            filterIDs,
+            savedGroupIDs,
+            showSavedGroups,
+            sorting,
+            effectiveScanView,
+          ),
     );
     setSearchParams({
-      pageNumber,
+      pageNumber: 1,
       numPerPage,
       stackLinkedObjs: true,
       savedStatus: formData.savedStatus,
@@ -684,14 +653,13 @@ const FilterCandidateList = ({
               label="Scanning profile"
               data-testid="scanningProfileSelect"
               value={selectedScanningProfile?.name ?? ""}
-              onChange={(event) => {
-                setInitialPageNumber(1);
+              onChange={(event) =>
                 setSelectedScanningProfile(
                   scanningProfiles.find(
                     (p: any) => p.name === event.target.value,
                   ) ?? null,
-                );
-              }}
+                )
+              }
               sx={{ width: { xs: "100%", sm: 170 } }}
             >
               <MenuItem value="">None</MenuItem>
@@ -717,6 +685,7 @@ const FilterCandidateList = ({
                   onChange={(newValue: Date | null) => {
                     newValue?.setSeconds(0, 0);
                     onChange(newValue);
+                    setValue("datesEdited", true);
                   }}
                   label={label}
                   ampm={useAMPM}
@@ -1247,8 +1216,9 @@ const FilterCandidateList = ({
             <Tooltip title="Reset all filters and search parameters to default (or selected profile)">
               <Button
                 onClick={() => {
-                  setInitialPageNumber(1);
-                  resetForm();
+                  if (!embedded && linkProfile === selectedScanningProfile)
+                    setSelectedScanningProfile(defaultScanningProfile ?? null);
+                  else resetForm();
                 }}
                 endIcon={<RestartAltIcon />}
               >
