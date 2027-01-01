@@ -846,16 +846,12 @@ const CandidateList = ({
     setUrlSearchParams(next, { replace: true });
   };
 
-  const applyScanMode = (mode: ScanView) => {
+  const changeScanMode = (mode: ScanView) => {
     if (mode === scanMode) return;
     setScanMode(mode);
     setSearchParams(
       (params) => params && { ...params, pageNumber: 1, queryID: undefined },
     );
-  };
-
-  const changeScanMode = (mode: ScanView) => {
-    applyScanMode(mode);
     if (searchParams)
       updateUrlParams((next) => {
         if (mode === "moving") next.set("scanMode", "moving");
@@ -974,7 +970,7 @@ const CandidateList = ({
           numPerPage={numPerPage}
           setSearchParams={setSearchParams}
           scanView={scanMode}
-          setScanView={applyScanMode}
+          setScanView={changeScanMode}
           syncUrlParams={syncUrlParams}
           defaultGroupIDs={defaultGroupIDs}
           embedded={embedded}

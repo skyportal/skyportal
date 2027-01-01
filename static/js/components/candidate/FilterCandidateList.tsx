@@ -85,7 +85,8 @@ const formValues = (profile: any) => ({
   ...(profile?.startDate !== undefined && { startDate: profile.startDate }),
   ...(profile?.endDate !== undefined && { endDate: profile.endDate }),
   timeRange: profile?.timeRange,
-  datesEdited: Boolean(profile?.startDate || profile?.endDate),
+  datesEdited:
+    profile?.startDate !== undefined || profile?.endDate !== undefined,
   groupIDs: profile?.groupIDs || [],
   filterIDs: profile?.filterIDs || [],
   savedStatus: profile?.savedStatus || "all",
@@ -123,6 +124,7 @@ const parseIdList = (params: URLSearchParams, key: string) =>
     .filter((id) => Number.isInteger(id) && id > 0);
 
 const parseDateParam = (value: string | null) => {
+  if (value === "") return null;
   if (!value) return undefined;
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? undefined : parsed;
@@ -210,8 +212,7 @@ const buildScanUrlParams = (
     params.set("filterIDs", filterIDs.join(","));
   }
   if (formData.datesEdited) {
-    if (formData.startDate)
-      params.set("startDate", formData.startDate.toISOString());
+    params.set("startDate", formData.startDate?.toISOString() ?? "");
     if (formData.endDate) params.set("endDate", formData.endDate.toISOString());
   } else if (formData.timeRange) {
     params.set("timeRange", formData.timeRange);
