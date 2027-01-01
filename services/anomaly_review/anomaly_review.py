@@ -89,8 +89,29 @@ def search_look_alikes(broker, obj_id, permissions):
     return [neighbor["object_id"] for neighbor in neighbors or []]
 
 
+def example_ids(session, queue, now):
+    """Sources marked interesting, then unreviewed ones flagged by a comment."""
+    verdict = Annotation.data["verdict"].as_string()
+    reviews = session.execute(
+        sa.select(Annotation.obj_id, verdict)
+        .where(Annotation.origin == review_origin(queue.id), verdict.in_(REVIEW_LABELS))
+        .order_by(Annotation.modified.desc())
+    ).all()
+    interesting = [obj_id for obj_id, label in reviews if label == "interesting"]
+    statement = flagging_comments(queue, now)
+    flags = [] if statement is None else session.execute(statement).all()
+    reviewed = {obj_id for obj_id, _ in reviews}
+    # Comment IDs increase with time, so this puts the latest first.
+    flagged = [
+        flag.obj_id
+        for flag in sorted(flags, key=lambda flag: flag.comment_id, reverse=True)
+        if flag.obj_id not in reviewed
+    ]
+    return (interesting + flagged)[:MAX_EXAMPLES]
+
+
 def find_look_alikes(session, queue, now):
-    """The group's recent sources closest to each one it marked interesting."""
+    """The group's recent sources closest to each interesting or flagged one."""
     brokers = session.scalars(
         sa.select(Broker).where(Broker.active.is_(True)).order_by(Broker.id)
     )
@@ -99,15 +120,7 @@ def find_look_alikes(session, queue, now):
     )
     if broker is None:
         return {}
-    examples = session.scalars(
-        sa.select(Annotation.obj_id)
-        .where(
-            Annotation.origin == review_origin(queue.id),
-            Annotation.data["verdict"].as_string() == "interesting",
-        )
-        .order_by(Annotation.modified.desc())
-        .limit(MAX_EXAMPLES)
-    ).all()
+    examples = example_ids(session, queue, now)
     permissions = survey_permissions(session.get(Group, queue.group_id).streams)
     # The searches can be slow, so they must not hold a transaction open.
     session.expunge(broker)

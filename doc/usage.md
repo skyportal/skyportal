@@ -403,7 +403,8 @@ about spectra are best left out.
 
 When a broker with similarity search is active (BOOM, for ZTF objects), the queue
 also raises sources of the group that resemble at least two marked as
-**Interesting**, and the column says which. Only sources saved within the window
+**Interesting** or flagged by a comment and not yet reviewed, and the column says
+which. Only sources saved within the window
 and among the ten closest matches of each count. This raises them as much as a matching
 light curve would, so commented sources still come first.
 
