@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useLocation } from "react-router-dom";
 import AddIcon from "@mui/icons-material/Add";
 import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
 import ChatIcon from "@mui/icons-material/Chat";
@@ -85,8 +86,10 @@ const spaceTabsSx = (theme: Theme) => ({
 const FAB_SIZE = 48;
 const PANEL_WIDTH = 416;
 const PANEL_MIN_HEIGHT = 336;
-const EDGE = 24;
-const DEFAULT_FAB = { right: EDGE, bottom: 72 };
+const EDGE = 16;
+const DEFAULT_FAB = { right: EDGE, bottom: EDGE };
+// On the home dashboard, sit beside the fixed bottom-right layout reset button.
+const HOME_DEFAULT_FAB = { right: 72, bottom: EDGE };
 const FAB_POSITION_KEY = "chatFabPosition";
 
 const clampFab = ({ right, bottom }: { right: number; bottom: number }) => ({
@@ -132,8 +135,12 @@ const CommentPanel = ({ inline = false }: CommentPanelProps) => {
   );
   const [channelToDelete, setChannelToDelete] = useState<string | null>(null);
   const [mergeLinked, setMergeLinked] = useState(false);
+  const { pathname } = useLocation();
   const downSm = useMediaQuery((theme: any) => theme.breakpoints.down("sm"));
-  const [fab, setFab] = useState(() => {
+  const [customFab, setCustomFab] = useState<{
+    right: number;
+    bottom: number;
+  } | null>(() => {
     const [right = NaN, bottom = NaN] = (
       window.localStorage.getItem(FAB_POSITION_KEY) ?? ""
     )
@@ -141,8 +148,9 @@ const CommentPanel = ({ inline = false }: CommentPanelProps) => {
       .map(Number);
     return Number.isFinite(right) && Number.isFinite(bottom)
       ? clampFab({ right, bottom })
-      : DEFAULT_FAB;
+      : null;
   });
+  const fab = customFab ?? (pathname === "/" ? HOME_DEFAULT_FAB : DEFAULT_FAB);
   const dragFrom = useRef<{
     x: number;
     y: number;
@@ -370,15 +378,17 @@ const CommentPanel = ({ inline = false }: CommentPanelProps) => {
     const dy = from.y - event.clientY;
     if (!dragged.current && Math.abs(dx) + Math.abs(dy) < 5) return;
     dragged.current = true;
-    setFab(clampFab({ right: from.right + dx, bottom: from.bottom + dy }));
+    setCustomFab(
+      clampFab({ right: from.right + dx, bottom: from.bottom + dy }),
+    );
   };
 
   const endDrag = () => {
     dragFrom.current = null;
-    if (dragged.current)
+    if (dragged.current && customFab)
       window.localStorage.setItem(
         FAB_POSITION_KEY,
-        `${fab.right},${fab.bottom}`,
+        `${customFab.right},${customFab.bottom}`,
       );
   };
 
@@ -444,7 +454,11 @@ const CommentPanel = ({ inline = false }: CommentPanelProps) => {
           )}
           <Box sx={{ marginLeft: "auto", flexShrink: 0 }}>
             {inlineToggle}
-            <IconButton size="small" onClick={() => setOpen(false)}>
+            <IconButton
+              size="small"
+              aria-label="Close"
+              onClick={() => setOpen(false)}
+            >
               <CloseIcon fontSize="small" />
             </IconButton>
           </Box>
@@ -569,7 +583,11 @@ const CommentPanel = ({ inline = false }: CommentPanelProps) => {
           >
             {inlineToggle}
             {!inline && (
-              <IconButton size="small" onClick={() => setOpen(false)}>
+              <IconButton
+                size="small"
+                aria-label="Close"
+                onClick={() => setOpen(false)}
+              >
                 <CloseIcon fontSize="small" />
               </IconButton>
             )}
@@ -655,22 +673,20 @@ const CommentPanel = ({ inline = false }: CommentPanelProps) => {
 
   if (inline) return panel;
 
+  const fabLabel = bothSpaces
+    ? "Comments and assistant"
+    : showAssistant
+      ? "Assistant"
+      : "Comments";
+
   return (
     <>
       {!(downSm && open) && (
-        <Tooltip
-          title={
-            bothSpaces
-              ? "Comments and assistant"
-              : showAssistant
-                ? "Assistant"
-                : "Comments"
-          }
-          placement="left"
-        >
+        <Tooltip title={fabLabel} placement="left">
           <Fab
             color="primary"
             size="medium"
+            aria-label={fabLabel}
             onClick={() => {
               if (!dragged.current) setOpen(!open);
               dragged.current = false;

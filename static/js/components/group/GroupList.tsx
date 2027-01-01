@@ -156,6 +156,7 @@ const GroupList = ({
               <IconButton
                 color="warning"
                 size="small"
+                aria-label="Leave group"
                 onClick={async () => {
                   const { data } = await fetchGroup(group.id);
                   const users: any[] = (data as any)?.users ?? [];
@@ -234,6 +235,7 @@ const GroupList = ({
             <IconButton
               color="error"
               size="small"
+              aria-label="Cancel admission request"
               onClick={() => deleteAdmissionRequest(pendingRequest.id)}
               data-testid={`deleteAdmissionRequestButton${group.id}`}
             >
@@ -245,8 +247,28 @@ const GroupList = ({
     );
   };
 
+  const canOpen = (group: Group) => isMember(group) || isSystemAdmin;
+
   const columns = [
-    { field: "name", headerName: "Name", flex: 1, minWidth: 120 },
+    {
+      field: "name",
+      headerName: "Name",
+      flex: 1,
+      minWidth: 120,
+      renderCell: ({ row }: any) =>
+        canOpen(row) ? (
+          <MuiLink
+            component={Link}
+            to={getLink(row)}
+            underline="hover"
+            onClick={(event) => event.stopPropagation()}
+          >
+            {row.name}
+          </MuiLink>
+        ) : (
+          row.name
+        ),
+    },
     { field: "nickname", headerName: "Nickname", flex: 1, minWidth: 120 },
     { field: "id", headerName: "ID", width: 90, type: "number" as const },
     {
@@ -258,7 +280,6 @@ const GroupList = ({
     },
   ];
 
-  const canOpen = (group: Group) => isMember(group) || isSystemAdmin;
   const closeRequestDialog = () => setRequestingGroup(null);
 
   const submitRequest = async () => {

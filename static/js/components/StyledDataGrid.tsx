@@ -67,6 +67,12 @@ const baseSx = (theme: any) => ({
   "& .MuiDataGrid-cell:focus, & .MuiDataGrid-cell:focus-within": {
     outline: "none",
   },
+  // Keep pagination controls clear of the floating bottom-right Assistant FAB.
+  [theme.breakpoints.up("sm")]: {
+    "& .MuiDataGrid-footerContainer": {
+      paddingRight: "4.5rem",
+    },
+  },
 });
 
 const collapsedSx = {

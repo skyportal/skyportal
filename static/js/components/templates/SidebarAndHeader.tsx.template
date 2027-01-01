@@ -12,6 +12,7 @@ import ListItemIcon from "@mui/material/ListItemIcon";
 import ListItemText from "@mui/material/ListItemText";
 import Badge from "@mui/material/Badge";
 import IconButton from "@mui/material/IconButton";
+import Tooltip from "@mui/material/Tooltip";
 import { makeStyles } from "tss-react/mui";
 import Collapse from '@mui/material/Collapse';
 import Divider from "@mui/material/Divider";
@@ -243,14 +244,24 @@ const SidebarAndHeader = () => {
     {% for item in group.subitems -%}
     {% if item.url == '/brokers' %}
     {alertBroker && (
-    <Link to={"/brokers/" + alertBroker.id} className={classes.link}>
+    <Link
+      to={"/brokers/" + alertBroker.id}
+      className={classes.link}
+    >
       <ListItem
         {...({ name: "sidebarAlertsButton" } as any)}
         data-testid="tour-nav-alerts"
         disablePadding
         sx={{ "{{ display: 'block' }}" }}
       >
-        <ListItemButton
+        <Tooltip
+          title="Alerts"
+          describeChild
+          placement="right"
+          disableHoverListener={open || temporaryOpen}
+          disableFocusListener={open || temporaryOpen}
+        >
+          <ListItemButton
             sx={{"{{
               minHeight: 48,
               pl: 1.75,
@@ -271,7 +282,8 @@ const SidebarAndHeader = () => {
               title="Alerts"
               open={open || temporaryOpen}
             />
-        </ListItemButton>
+          </ListItemButton>
+        </Tooltip>
       </ListItem>
     </Link>
     )}
@@ -322,7 +334,14 @@ const SidebarAndHeader = () => {
         disablePadding
         sx={{ "{{ display: 'block' }}" }}
       >
-        <ListItemButton
+        <Tooltip
+          title="{{ item.name }}"
+          describeChild
+          placement="right"
+          disableHoverListener={open || temporaryOpen}
+          disableFocusListener={open || temporaryOpen}
+        >
+          <ListItemButton
             sx={{"{{
               minHeight: 48,
               pl: 1.75,
@@ -349,7 +368,8 @@ const SidebarAndHeader = () => {
               title="{{ item.name }}"
               open={open || temporaryOpen}
             />
-        </ListItemButton>
+          </ListItemButton>
+        </Tooltip>
       </ListItem>
     {% if item.url.startswith('http') -%}
     </a>
@@ -380,7 +400,15 @@ const SidebarAndHeader = () => {
         sx={{ "{{ display: 'block' }}"}}
         className={classes.link}
       >
-        <ListItemButton
+        <Tooltip
+          title="{{ group.name }}"
+          describeChild
+          placement="right"
+          disableHoverListener={open || temporaryOpen}
+          disableFocusListener={open || temporaryOpen}
+        >
+          <ListItemButton
+            aria-expanded={ {{ group.name }}Open }
             sx={{"{{
               minHeight: 48,
               pl: 1.75,
@@ -403,7 +431,8 @@ const SidebarAndHeader = () => {
             />
               {((open || temporaryOpen) && {{ group.name }}Open) ? <ExpandLess /> : null}
               {(!{{ group.name }}Open && (open || temporaryOpen)) ? <ExpandMore /> : null}
-        </ListItemButton>
+          </ListItemButton>
+        </Tooltip>
       </ListItem>
       <Collapse in={ {{group.name }}Open} timeout="auto" unmountOnExit>
         <Divider />

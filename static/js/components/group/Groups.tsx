@@ -31,6 +31,7 @@ const Groups = () => {
         <FormControlLabel
           label="Show all groups"
           data-testid="showAllGroupsSwitch"
+          sx={{ ml: 1, mr: 0.5 }}
           control={
             <Switch
               size="small"
@@ -41,6 +42,7 @@ const Groups = () => {
         />
         <Tooltip title="Create new group">
           <IconButton
+            aria-label="Create new group"
             onClick={() => setNewGroupOpen(true)}
             data-testid="tour-groups-new"
           >
