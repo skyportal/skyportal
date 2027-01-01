@@ -143,6 +143,7 @@ def synthesize_speech(
             api_key=settings["api_key"],
             base_url=settings.get("base_url") or None,
             timeout=timeout,
+            max_retries=0,
         )
         kwargs = {
             "model": model,
@@ -211,6 +212,7 @@ def summarize(prompt, context, timeout=60, settings=None):
             api_key=api_key,
             base_url=settings.get("base_url") or None,
             timeout=timeout,
+            max_retries=0,
         )
         response = client.chat.completions.create(
             messages=[

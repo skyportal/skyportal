@@ -169,7 +169,9 @@ const NewsFeedPage = () => {
           items: payload.requestItems,
         }).unwrap();
         setBriefingTitle(res.title || "Feed tour");
-        setBriefingBeats(res.beats);
+        setBriefingBeats(
+          res.mode === "llm" ? res.beats : payload.fallbackBeats,
+        );
         setTtsAvailable(Boolean(res.tts_available));
       } catch {
         setBriefingTitle("Feed tour");

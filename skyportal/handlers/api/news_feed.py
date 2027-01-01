@@ -52,6 +52,7 @@ from ...models import (
     User,
     basic_user_display_info,
 )
+from ...models.photometry import PHOT_DETECTION_THRESHOLD
 from ...utils.astronotes import astronote_payload, match_astronote_objs
 from ...utils.calculations import downsample_spectrum
 from ...utils.data_access import accessible_group_ids_async, team_scoped_group_ids
@@ -2639,23 +2640,26 @@ def _photometry_trend_text(points):
     latest_mjd, latest_mag, latest_band = points[-1]
     if len(points) == 1:
         return f"1 detection at {latest_mag:.1f} mag in {latest_band}"
-    recent = [p for p in points if latest_mjd - p[0] <= 14.0] or points
-    same_band = [p for p in recent if p[2] == latest_band]
-    ref_list = same_band if len(same_band) >= 2 else recent
-    first_mjd, first_mag, _ = ref_list[0]
+    first_mjd, first_mag, _ = next(
+        p for p in points if p[2] == latest_band and latest_mjd - p[0] <= 14.0
+    )
     span = latest_mjd - first_mjd
-    if span >= 0.25:
-        delta = latest_mag - first_mag
-        if delta <= -0.3:
-            return (
-                f"brightened {abs(delta):.1f} mag over {span:.1f} days, "
-                f"now {latest_mag:.1f} mag in {latest_band} ({len(points)} detections)"
-            )
-        if delta >= 0.3:
-            return (
-                f"faded {delta:.1f} mag over {span:.1f} days, "
-                f"now {latest_mag:.1f} mag in {latest_band} ({len(points)} detections)"
-            )
+    if span < 0.25:
+        return (
+            f"last seen at {latest_mag:.1f} mag in {latest_band} "
+            f"({len(points)} detections)"
+        )
+    delta = latest_mag - first_mag
+    if delta <= -0.3:
+        return (
+            f"brightened {abs(delta):.1f} mag over {span:.1f} days, "
+            f"now {latest_mag:.1f} mag in {latest_band} ({len(points)} detections)"
+        )
+    if delta >= 0.3:
+        return (
+            f"faded {delta:.1f} mag over {span:.1f} days, "
+            f"now {latest_mag:.1f} mag in {latest_band} ({len(points)} detections)"
+        )
     return f"steady around {latest_mag:.1f} mag in {latest_band} ({len(points)} detections)"
 
 
@@ -2762,7 +2766,7 @@ def _fallback_briefing(enriched_items):
             if item.get("redshift") is not None:
                 pieces[0] += f" at redshift {item['redshift']:.3f}"
             if item.get("photometry_trend"):
-                pieces.append(f"It {item['photometry_trend']}.")
+                pieces.append(f"Light curve: {item['photometry_trend']}.")
             elif item.get("summary"):
                 first = re.split(r"(?<=[.!?])\s+", str(item["summary"]).strip())[0]
                 pieces.append(first[:160])
@@ -2907,7 +2911,7 @@ class NewsFeedBriefingHandler(BaseHandler):
                             )
                             .where(
                                 Photometry.id.in_(readable_phot),
-                                Photometry.mag.isnot(None),
+                                Photometry.snr > PHOT_DETECTION_THRESHOLD,
                             )
                             .order_by(Photometry.mjd.asc())
                         )
