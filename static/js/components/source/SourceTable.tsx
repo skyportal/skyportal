@@ -548,7 +548,6 @@ interface SourceTableProps {
   initialFilterData?: Record<string, any> | null | undefined;
   initialSortData?:
     { name: string; direction: "asc" | "desc" } | null | undefined;
-  onPriorityMetricChange?: ((metricId: number | null) => void) | undefined;
   movingObjects?: boolean;
   toolbarLeading?: ReactNode;
 }
@@ -573,7 +572,6 @@ const SourceTable = ({
   initialPriorityScoredOnly = true,
   initialFilterData = null,
   initialSortData = null,
-  onPriorityMetricChange,
   movingObjects = false,
   toolbarLeading,
 }: SourceTableProps) => {
@@ -765,7 +763,10 @@ const SourceTable = ({
         }
       : {};
 
+  const appliedSearchBy = useRef(searchBy);
   useEffect(() => {
+    if (searchBy === appliedSearchBy.current) return;
+    appliedSearchBy.current = searchBy;
     const data: Record<string, any> = {
       ...filterFormData,
     };
@@ -833,7 +834,6 @@ const SourceTable = ({
 
   const handlePriorityMetricChange = (nextId: number | null) => {
     setPriorityMetricId(nextId);
-    onPriorityMetricChange?.(nextId);
     const nextFilter = withPriorityParams(
       filterFormData,
       nextId,

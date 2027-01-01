@@ -207,7 +207,7 @@ const STANDARD_COLLAPSED_SECTIONS: readonly SourceSectionId[] = [
   "notifications",
 ];
 
-/** Widgets hidden on an uncustomized Home Page in Guided mode. */
+/** Widgets hidden on the Home Page in Guided mode. */
 export const GUIDED_HOME_HIDDEN_WIDGETS: readonly string[] = [
   "WeatherWidget",
   "TopSavers",
@@ -215,7 +215,7 @@ export const GUIDED_HOME_HIDDEN_WIDGETS: readonly string[] = [
   "PaperCorner",
 ];
 
-/** Widgets hidden on an uncustomized Home Page in Standard mode. */
+/** Widgets hidden on the Home Page in Standard mode. */
 export const STANDARD_HOME_HIDDEN_WIDGETS: readonly string[] = [
   "WeatherWidget",
   "TopSavers",

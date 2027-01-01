@@ -371,6 +371,7 @@ const QuickSearchBar = () => {
         loading={loading}
         clearOnEscape
         clearOnBlur
+        blurOnSelect
         selectOnFocus
         limitTags={15}
         value={value}
