@@ -1110,8 +1110,16 @@ def make_app(cfg, baselayer_handlers, baselayer_settings, process=None, env=None
         handlers = [(r"/api/internal/metrics", MetricsHandler), *handlers]
 
     settings = baselayer_settings
+    # Default Google OAuth2 to prompt=select_account (preserving any
+    # operator-configured extra arguments) so users with multiple Google
+    # accounts can pick which one to sign in with or link.
+    google_auth_extra = dict(
+        settings.get("SOCIAL_AUTH_GOOGLE_OAUTH2_AUTH_EXTRA_ARGUMENTS") or {}
+    )
+    google_auth_extra.setdefault("prompt", "select_account")
     settings.update(
         {
+            "SOCIAL_AUTH_GOOGLE_OAUTH2_AUTH_EXTRA_ARGUMENTS": google_auth_extra,
             "SOCIAL_AUTH_PIPELINE": (
                 # Get the information we can about the user and return it in a simple
                 # format to create the user instance later. In some cases the details are
@@ -1136,6 +1144,9 @@ def make_app(cfg, baselayer_handlers, baselayer_settings, process=None, env=None
                 # Populate the extra_data field in the social record with the values
                 # specified by settings (and the default ones like access_token, etc).
                 "social_core.pipeline.social_auth.load_extra_data",
+                # Record provider-reported email/username on the association so
+                # multiple accounts from the same provider can be told apart.
+                "skyportal.onboarding.save_login_details",
                 # Update the user record with info from the auth service only if blank
                 "skyportal.onboarding.user_details",
                 "skyportal.onboarding.setup_invited_user_permissions",

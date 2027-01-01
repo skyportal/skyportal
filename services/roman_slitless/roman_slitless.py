@@ -11,7 +11,7 @@ from baselayer.app.env import load_env
 from baselayer.app.flow import Flow
 from baselayer.app.models import init_db, new_session, session_context_id
 from baselayer.log import make_log
-from skyportal.facility_apis.roman import RESULTS_DELAY, RUNNING
+from skyportal.facility_apis.analysis_photometry import RESULTS_DELAY, RUNNING
 from skyportal.handlers.api.analysis import start_request_timeout_message
 from skyportal.handlers.api.spectrum import post_spectrum
 from skyportal.models import (
