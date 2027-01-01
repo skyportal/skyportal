@@ -252,9 +252,24 @@ const SpectraPlot = ({
 
   const [selectedLines, setSelectedLines] = useState<any[]>([]);
 
+  const propRedshift =
+    typeof redshift === "number" && Number.isFinite(redshift) ? redshift : 0;
+
   const [vExpInput, setVExpInput] = useState<any>(0);
-  const [redshiftInput, setRedshiftInput] = useState<any>(redshift || 0);
+  const [redshiftInput, setRedshiftInput] = useState<number>(propRedshift);
+  const prevPropRedshiftRef = useRef<number>(propRedshift);
   const [smoothingInput, setSmoothingInput] = useState<any>(0);
+
+  // Sync the slider when the source or host redshift changes (e.g. saved via
+  // SourceRedshift or loaded asynchronously from broker hosts), while keeping
+  // manual slider drags intact across unrelated re-renders.
+  useEffect(() => {
+    const previous = prevPropRedshiftRef.current;
+    prevPropRedshiftRef.current = propRedshift;
+    setRedshiftInput((current) =>
+      current === previous ? propRedshift : current,
+    );
+  }, [propRedshift]);
   const [rawFlux, setRawFlux] = useState(false);
   const [logFlux, setLogFlux] = useState(false);
   const [customWavelengthInput, setCustomWavelengthInput] = useState<any>(0);
@@ -659,7 +674,7 @@ const SpectraPlot = ({
 
       const allTraces = [...traces, ...tracesOriginal];
 
-      const redshift_value = parseFloat(redshiftInput) || 0;
+      const redshift_value = redshiftInput || 0;
       const denom = 1 + redshift_value;
       const secondaryAxisX = {
         x: [
@@ -701,7 +716,7 @@ const SpectraPlot = ({
       (_, i) => yStart + (yEnd - yStart) * (i / 99),
     );
 
-    const redshift_val = parseFloat(redshiftInput) || 0;
+    const redshift_val = redshiftInput || 0;
     const vExp_val = parseFloat(vExpInput) || 0;
 
     const lineTraces = allLines
@@ -896,7 +911,7 @@ const SpectraPlot = ({
   // Effect for updating only line positions when redshift/vExp/customWavelength changes
   useEffect(() => {
     if (plotData !== null && specStats !== null && types?.length > 0) {
-      const redshift_val = parseFloat(redshiftInput) || 0;
+      const redshift_val = redshiftInput || 0;
       const vExp_val = parseFloat(vExpInput) || 0;
 
       const updatePlotData = (current: any[]) =>
@@ -991,7 +1006,7 @@ const SpectraPlot = ({
           fluxStats.linthresh,
         )
       : null;
-    const redshift_value = parseFloat(redshiftInput) || 0;
+    const redshift_value = redshiftInput || 0;
     const denom = 1 + redshift_value;
 
     return {
@@ -1094,7 +1109,7 @@ const SpectraPlot = ({
   // This avoids recreating the entire layout object and preserves zoom
   useEffect(() => {
     if (plotRef.current?.el && specStats && types[tabIndex] && plotData) {
-      const redshift_value = parseFloat(redshiftInput) || 0;
+      const redshift_value = redshiftInput || 0;
       const spectrumType = types[tabIndex];
       const denom = 1 + redshift_value;
       // If user is zoomed, sync x2 to the current primary x range; else use full mapped range
@@ -1142,7 +1157,7 @@ const SpectraPlot = ({
 
       if (isSyncingRef.current) return; // prevent re-entrant loops
 
-      const redshift_value = parseFloat(redshiftInput) || 0;
+      const redshift_value = redshiftInput || 0;
       const denom = 1 + redshift_value;
       const updates: Record<string, any> = {};
 
@@ -1211,7 +1226,7 @@ const SpectraPlot = ({
   useEffect(() => {
     const plotElement = plotRef.current?.el;
     if (!plotElement) return;
-    const redshift_value = parseFloat(redshiftInput) || 0;
+    const redshift_value = redshiftInput || 0;
     const denom = 1 + redshift_value;
 
     // Defer until after Plotly processes the new data
@@ -1481,11 +1496,11 @@ const SpectraPlot = ({
         />
         <SliderNumberControl
           label="Redshift"
-          value={Number(redshiftInput) || 0}
+          value={redshiftInput}
           onChange={setRedshiftInput}
           step={0.0001}
-          min={0}
-          max={3}
+          min={Math.min(0, redshiftInput)}
+          max={Math.max(3, Math.ceil(redshiftInput))}
           className={classes.gridItem}
           sliderContainerClassName={classes.sliderContainer}
         />

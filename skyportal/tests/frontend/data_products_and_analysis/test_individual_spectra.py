@@ -164,7 +164,7 @@ def test_spectrum_redshift_slider_does_not_crash(
     # The Spectroscopy accordion is expanded by default; the redshift control is
     # the number field beneath the "Redshift" label.
     redshift_input = page.locator(
-        "//*[text()='Redshift']/following::input[@type='number'][1]"
+        "//*[@id='spectroscopy-plot']//*[text()='Redshift']/following::input[@type='number'][1]"
     ).first
     expect(redshift_input).to_be_visible()
 
@@ -218,3 +218,59 @@ def test_spectrum_symlog_y_axis(page, user, upload_data_token, public_source, lr
     symlog_switch.click()
     expect(plot.locator(".ytitle", has_text="Flux (symlog)")).to_be_hidden()
     assert not errors, f"Spectrum symlog toggle raised an error: {errors}"
+
+
+def test_spectrum_redshift_syncs_with_source_and_host_redshift(
+    page, user, upload_data_token, public_source, public_galaxy, lris
+):
+    status, data = api(
+        "POST",
+        "spectrum",
+        data={
+            "obj_id": str(public_source.id),
+            "observed_at": "2021-11-02 12:00:00",
+            "instrument_id": lris.id,
+            "wavelengths": [5000.0 + i * 10.0 for i in range(40)],
+            "fluxes": [1.0 + (i % 5) for i in range(40)],
+        },
+        token=upload_data_token,
+    )
+    assert status == 200, data
+
+    # Clear source redshift and attach a host galaxy (redshift=0.02) so the
+    # spectroscopy slider falls back to the host's redshift.
+    status, data = api(
+        "PATCH",
+        f"sources/{public_source.id}",
+        data={"redshift": None},
+        token=upload_data_token,
+    )
+    assert status == 200, data
+
+    status, data = api(
+        "POST",
+        f"sources/{public_source.id}/host",
+        data={"galaxyName": public_galaxy.name},
+        token=upload_data_token,
+    )
+    assert status == 200, data
+
+    page.goto(f"/become_user/{user.id}")
+    page.goto(f"/source/{public_source.id}")
+
+    redshift_input = page.locator(
+        "//*[@id='spectroscopy-plot']//*[text()='Redshift']/following::input[@type='number'][1]"
+    ).first
+    expect(redshift_input).to_have_value("0.02")
+
+    # Setting a spectroscopic redshift on the source updates the slider in place.
+    page.locator("//*[@data-testid='redshiftChip']").first.click()
+    page.locator("//div[@data-testid='updateRedshiftTextfield']//input").first.fill(
+        "0.15"
+    )
+    page.locator("//button[@data-testid='redshiftType_spectroscopic']").first.click()
+    page.locator("//button[@data-testid='updateRedshiftSubmitButton']").first.click()
+    expect(
+        page.locator("//*[text()='Source redshift successfully updated.']").first
+    ).to_be_visible()
+    expect(redshift_input).to_have_value("0.15")

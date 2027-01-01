@@ -488,6 +488,13 @@ const SourceContent = ({ source }: SourceContentProps) => {
   const { data: brokerHosts } = useGetBrokerHostsQuery([source.id], {
     skip: view.hideExtragalacticHeader,
   });
+  const brokerHost = brokerHosts?.[source.id];
+  const primaryHostRedshift = source.host
+    ? source.host.redshift
+    : brokerHost?.z_type === "spectroscopic"
+      ? brokerHost.z
+      : null;
+  const spectraRedshift = source.redshift ?? primaryHostRedshift ?? 0;
   const { data: instrumentList = [] } = useGetInstrumentsQuery();
   const { data: instrumentFormParams = {} } = useGetInstrumentFormsQuery();
   // Only runs a target can still be assigned to; the full history is a couple
@@ -1198,7 +1205,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   <SpectraPlot
                     spectra={plottedSpectra}
                     sourceId={source.id}
-                    redshift={source.redshift || 0}
+                    redshift={spectraRedshift}
                     plotStyle={{
                       height: rightPanelVisible ? "55vh" : "70vh",
                     }}
