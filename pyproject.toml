@@ -44,7 +44,7 @@ dependencies = [
     "timezonefinder==9.2.0",
     "astroplan==0.10.1",
     "email-validator==2.4.0",
-    "alembic==1.20.0",
+    "alembic==1.20.1",
     "paramiko==5.1.0",
     "scp==0.16.1",
     "requests_toolbelt==1.0.0",
