@@ -30,7 +30,7 @@ from ..utils import http
 from ..utils.app import get_app_base_url
 from ..utils.email import button, send_email
 from ..utils.naive_datetime import utcnow_naive
-from . import MMAAPI, FollowUpAPI
+from . import MMAAPI, FollowUpAPI, analysis_photometry
 from .interface import push_followup_refresh
 
 env, cfg = load_env()
@@ -358,6 +358,37 @@ def _parse_forced_photometry(content):
     return payload
 
 
+# The most that the ztf_forced_phot analysis service measures in a filter.
+MAX_IMAGES = 300
+MAX_STACK_DAYS = 365
+
+
+async def submit_forced_analysis(request, session, **kwargs):
+    """Measure a request with the ztf_forced_phot analysis service."""
+    target, error = await ZTFRequest()._build_forced_payload(request, session)
+    if error:
+        raise ValueError(error)
+    stack_days = request.payload.get("stack_days") or 0
+    if not 0 <= stack_days <= MAX_STACK_DAYS:
+        raise ValueError(f"stack_days must be between 0 and {MAX_STACK_DAYS}")
+    altdata = request.allocation.altdata
+    login = {key: altdata.get(key) for key in ("irsa_username", "irsa_password")}
+    await analysis_photometry.submit(
+        request,
+        session,
+        {
+            **analysis_photometry.analysis_dates(request.payload),
+            "max_images": MAX_IMAGES,
+            "stack_days": stack_days,
+        },
+        unstored_inputs={
+            "obj": {"id": request.obj_id, "ra": target["ra"], "dec": target["dec"]},
+            **{key: value for key, value in login.items() if value},
+        },
+        **kwargs,
+    )
+
+
 RECENT_JOBS_QUERY = {"option": "All recent jobs", "action": "Query Database"}
 
 
@@ -560,6 +591,10 @@ class ZTFAPI(FollowUpAPI):
             )
         )
 
+        if await analysis_photometry.started_analysis(request.id, session):
+            await analysis_photometry.delete(request, session, **kwargs)
+            return
+
         last_modified_by_id = request.last_modified_by_id
         obj_internal_key = request.obj.internal_key
 
@@ -656,6 +691,15 @@ class ZTFAPI(FollowUpAPI):
         altdata = request.allocation.altdata
         if not altdata:
             raise ValueError("Missing allocation information.")
+
+        forced = request.payload["request_type"] == "forced_photometry"
+        if forced and altdata.get("analysis_service_id") is not None:
+            await submit_forced_analysis(request, session, **kwargs)
+            return
+        if forced and request.payload.get("stack_days"):
+            raise ValueError(
+                "Stacking needs an allocation with a ztf_forced_phot analysis service"
+            )
 
         if request.payload["request_type"] == "triggered":
             requestgroup = await req._build_triggered_payload(request, session)
@@ -815,6 +859,17 @@ class ZTFAPI(FollowUpAPI):
                 "title": "End Date (UT)",
                 "default": str(utcnow_naive()).replace("T", ""),
             },
+            "stack_days": {
+                "type": "number",
+                "title": "Days to stack (0 for single images)",
+                "description": (
+                    "Averages the images in windows of this many days. Not for "
+                    "allocations that send requests to IPAC."
+                ),
+                "default": 0,
+                "minimum": 0,
+                "maximum": MAX_STACK_DAYS,
+            },
         },
         "required": [
             "start_date",
@@ -840,6 +895,18 @@ class ZTFAPI(FollowUpAPI):
             "ipac_userpass": {
                 "type": "string",
                 "title": "IPAC User Password",
+            },
+            "analysis_service_id": {
+                "type": "integer",
+                "title": "ID of the ztf_forced_phot analysis service, to measure with it in place of IPAC",
+            },
+            "irsa_username": {
+                "type": "string",
+                "title": "IRSA Username, for images not yet public (ztf_forced_phot only)",
+            },
+            "irsa_password": {
+                "type": "string",
+                "title": "IRSA Password",
             },
             "access_token": {
                 "type": "string",

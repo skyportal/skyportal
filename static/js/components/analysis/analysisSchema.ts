@@ -1,6 +1,16 @@
-const isTrue = (value: any) => ["True", "true", "t"].includes(value);
+const isTrue = (value: any) =>
+  value === true || ["True", "true", "t"].includes(value);
 
-export const buildSchema = (service: any, photometry: any[] | undefined) => {
+export interface AnalysisSourceDefaults {
+  redshift?: number | null | undefined;
+  t0?: number | null | undefined;
+}
+
+export const buildSchema = (
+  service: any,
+  photometry: any[] | undefined,
+  sourceDefaults?: AnalysisSourceDefaults,
+) => {
   const properties: Record<string, any> = {};
   const uiSchema: Record<string, any> = {};
   const required = ["show_parameters", "show_plots", "show_corner"];
@@ -49,6 +59,16 @@ export const buildSchema = (service: any, photometry: any[] | undefined) => {
         properties[key].default = params.default;
       } else if (params.enum) {
         properties[key].default = params.enum[0];
+      } else if (
+        (key === "redshift" || key === "t0") &&
+        (properties[key].type === "number" || properties[key].type === "string")
+      ) {
+        const prefill =
+          key === "redshift" ? sourceDefaults?.redshift : sourceDefaults?.t0;
+        if (prefill != null) {
+          properties[key].default =
+            properties[key].type === "string" ? String(prefill) : prefill;
+        }
       }
       if (params.description) properties[key].description = params.description;
       if (isTrue(params.required)) required.push(key);

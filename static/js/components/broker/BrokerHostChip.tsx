@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import Link from "@mui/material/Link";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
@@ -6,6 +6,7 @@ import Popover from "@mui/material/Popover";
 import { alpha } from "@mui/material/styles";
 import type { BrokerHost } from "../../ducks/brokers";
 import { REDSHIFT_TYPES } from "../source/SourceRedshift";
+import softButtonsSx from "../softButtons";
 import { dec_to_dms, ra_to_hours } from "../../units";
 
 export const zDigits = (zErr: number | null | undefined) =>
@@ -102,11 +103,17 @@ const detailRows = (host: HostSummary): [string, string][] => {
 export const HostChip = ({
   host,
   onDelete,
+  popoverAction,
+  testId,
 }: {
   host: HostSummary;
   onDelete?: (() => void) | undefined;
+  popoverAction?: ((close: () => void) => ReactNode) | undefined;
+  testId?: string | undefined;
 }) => {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const closePopover = () => setAnchor(null);
+  const action = popoverAction?.(closePopover);
   const heading = host.heading ?? host.tag;
   const meta = [
     host.z != null ? `z ${host.z.toFixed(zDigits(host.zErr))}` : null,
@@ -120,6 +127,7 @@ export const HostChip = ({
     <>
       <Chip
         size="small"
+        data-testid={testId}
         variant={host.primary ? "filled" : "outlined"}
         onClick={(e) => setAnchor(e.currentTarget)}
         onDelete={onDelete}
@@ -178,9 +186,23 @@ export const HostChip = ({
       <Popover
         open={Boolean(anchor)}
         anchorEl={anchor}
-        onClose={() => setAnchor(null)}
+        onClose={closePopover}
         anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
         transformOrigin={{ vertical: -6, horizontal: "left" }}
+        slotProps={{
+          paper: {
+            sx: (theme) => ({
+              borderRadius: 3,
+              border: 1,
+              borderColor: "divider",
+              bgcolor:
+                theme.palette.mode === "light"
+                  ? "common.white"
+                  : "background.paper",
+              ...softButtonsSx(theme),
+            }),
+          },
+        }}
       >
         <Box sx={{ p: 1.5, minWidth: 200, fontSize: "0.85rem" }}>
           {heading && (
@@ -226,6 +248,18 @@ export const HostChip = ({
               </Box>
             ))}
           </Box>
+          {action && (
+            <Box
+              sx={{
+                mt: 1.5,
+                pt: 1.25,
+                borderTop: 1,
+                borderColor: "divider",
+              }}
+            >
+              {action}
+            </Box>
+          )}
         </Box>
       </Popover>
     </>

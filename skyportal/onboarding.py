@@ -229,7 +229,12 @@ def get_username(strategy, details, backend, uid, user=None, *args, **kwargs):
     session = DBSession()
 
     existing_user, _ = resolve_user(
-        strategy, backend, uid, details, kwargs.get("response")
+        strategy,
+        backend,
+        uid,
+        details,
+        kwargs.get("response"),
+        match_email=user is None,
     )
 
     if not user and existing_user is None:
@@ -348,6 +353,27 @@ def setup_invited_user_permissions(strategy, uid, details, user, *args, **kwargs
 
     invitation.used = True
     session.commit()
+
+
+def save_login_details(strategy, details, backend, social=None, *args, **kwargs):
+    """Store the provider-reported email (and username) on the social auth
+    association so the profile page can distinguish multiple logins on the
+    same provider."""
+    if social is None or not details:
+        return
+
+    updates = {}
+    for key in ("email", "username"):
+        value = details.get(key)
+        if isinstance(value, str) and value.strip():
+            updates[key] = value.strip()
+
+    if not updates:
+        return
+
+    current = social.extra_data if isinstance(social.extra_data, dict) else {}
+    if any(current.get(key) != value for key, value in updates.items()):
+        social.set_extra_data(updates)
 
 
 def user_details(strategy, details, backend, uid, user=None, *args, **kwargs):

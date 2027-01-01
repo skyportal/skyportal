@@ -16,6 +16,11 @@ from skyportal.utils.survey import SPACE_BASED_MATCH_RADIUS_ARCSEC, match_radius
             "ROMAN-3817178161816215762",
             SPACE_BASED_MATCH_RADIUS_ARCSEC,
         ),
+        (
+            "JWST-J100027.62+022038.1",
+            "Roman-J100027.62+022038.1",
+            SPACE_BASED_MATCH_RADIUS_ARCSEC,
+        ),
         ("ROMAN-3817189373447421744", "ZTF25acgbeof", 4.0),
         ("ZTF25acgbeof", "2025afws", 4.0),
         ("Roman-J100101.98+015455.0", None, 4.0),

@@ -362,6 +362,61 @@ def test_only_group_members_can_be_followed(
     )
 
 
+def test_look_alikes_of_commented_sources_are_suggested(
+    service,
+    neighbors,
+    light_curves,
+    queue,
+    public_source,
+    public_group,
+    user,
+    group_admin_token,
+    annotation_token,
+    view_only_token,
+):
+    steady, middle, variable = light_curves
+    path = f"/{queue['id']}"
+    _call(
+        "PATCH",
+        public_group,
+        path,
+        group_admin_token,
+        data={"commenter_ids": [user.id], "comment_terms": ["wiggl"]},
+    )
+    for obj_id in (steady, variable):
+        add_comment(obj_id, "wiggly", user, public_group)
+        neighbors[obj_id] = [public_source.id]
+
+    def suggested():
+        service.score_queue(queue["id"])
+        (listed,) = _call("GET", public_group, token=view_only_token)
+        assert listed["last_error"] is None
+        return {
+            item["obj_id"]: set(item["similar_to"]) for item in listed["look_alikes"]
+        }
+
+    def review(verdict):
+        _call(
+            "PUT",
+            public_group,
+            f"{path}/reviews/{steady}",
+            annotation_token,
+            data={"verdict": verdict},
+        )
+
+    matched = {public_source.id: {steady, variable}}
+    assert suggested() == matched
+    ranking = _ranking(queue["metric_id"], view_only_token)
+    assert set(ranking[:2]) == {steady, variable}
+    assert set(ranking[2:]) == {public_source.id, middle}
+
+    review("interesting")
+    assert suggested() == matched
+    # A comment the group overruled no longer counts.
+    review("routine")
+    assert suggested() == {}
+
+
 def test_look_alikes_of_interesting_sources_are_suggested(
     service,
     neighbors,
