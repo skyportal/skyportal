@@ -289,7 +289,7 @@ const SurveyEfficiencyForm = ({
 
     const minP = Number(minimumPhase);
     const maxP = Number(maximumPhase);
-    if (!Number.isFinite(minP) || minP < 0) {
+    if (minimumPhase === "" || !Number.isFinite(minP) || minP < 0) {
       errs.minimumPhase = "Must be ≥ 0";
     }
     if (!Number.isFinite(maxP) || maxP <= 0) {
@@ -320,14 +320,14 @@ const SurveyEfficiencyForm = ({
         errs.kappa = "Must be > 0";
       }
     } else if (modelName === "linear") {
-      if (!Number.isFinite(Number(mag))) {
+      if (mag === "" || !Number.isFinite(Number(mag))) {
         errs.mag = "Enter a valid magnitude";
       }
-      if (!Number.isFinite(Number(dmag))) {
+      if (dmag === "" || !Number.isFinite(Number(dmag))) {
         errs.dmag = "Enter a valid fade rate";
       }
     } else if (modelName === "afterglow") {
-      if (!Number.isFinite(Number(log10E0))) {
+      if (log10E0 === "" || !Number.isFinite(Number(log10E0))) {
         errs.log10E0 = "Enter a valid number";
       }
     }

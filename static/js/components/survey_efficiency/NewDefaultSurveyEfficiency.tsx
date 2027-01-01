@@ -119,7 +119,7 @@ const NewDefaultSurveyEfficiency = ({
     }
     const minP = Number(minimumPhase);
     const maxP = Number(maximumPhase);
-    if (!Number.isFinite(minP) || minP < 0) {
+    if (minimumPhase === "" || !Number.isFinite(minP) || minP < 0) {
       errs.minimumPhase = "Must be ≥ 0";
     }
     if (!Number.isFinite(maxP) || maxP <= 0) {
@@ -152,10 +152,13 @@ const NewDefaultSurveyEfficiency = ({
         errs.kappa = "Must be > 0";
       }
     } else if (modelName === "linear") {
-      if (!Number.isFinite(Number(mag))) errs.mag = "Invalid number";
-      if (!Number.isFinite(Number(dmag))) errs.dmag = "Invalid number";
+      if (mag === "" || !Number.isFinite(Number(mag)))
+        errs.mag = "Invalid number";
+      if (dmag === "" || !Number.isFinite(Number(dmag)))
+        errs.dmag = "Invalid number";
     } else if (modelName === "afterglow") {
-      if (!Number.isFinite(Number(log10E0))) errs.log10E0 = "Invalid number";
+      if (log10E0 === "" || !Number.isFinite(Number(log10E0)))
+        errs.log10E0 = "Invalid number";
     }
     return errs;
   }, [

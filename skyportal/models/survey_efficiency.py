@@ -134,16 +134,15 @@ class SurveyEfficiencyAnalysisMixin:
     def efficiency(self):
         """Efficiency of transient detection."""
         lcs = self._parsed_lightcurves()
-        if lcs and lcs.get("backend") == "survey-sim":
-            if lcs.get("efficiency") is not None:
-                return float(lcs["efficiency"])
-            if self.number_of_transients and self.number_detected is not None:
-                return self.number_detected / self.number_of_transients
-            return None
-        if self.number_of_transients and self.number_detected:
+        if (
+            lcs
+            and lcs.get("backend") == "survey-sim"
+            and lcs.get("efficiency") is not None
+        ):
+            return float(lcs["efficiency"])
+        if self.number_of_transients and self.number_detected is not None:
             return self.number_detected / self.number_of_transients
-        else:
-            return None
+        return None
 
     @declared_attr
     def requester(cls):

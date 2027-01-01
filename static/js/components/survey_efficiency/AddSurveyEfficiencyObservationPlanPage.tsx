@@ -39,7 +39,10 @@ const AddSurveyEfficiencyObservationPlanPage = ({
   const [dialogOpen, setDialogOpen] = useState(false);
   const { surveySimService, hasSurveySim } = useSurveySimService();
 
-  const shouldFetch = dialogOpen && observationplanRequest?.id != null;
+  const shouldFetch =
+    dialogOpen &&
+    observationplanRequest?.id != null &&
+    observationplanRequest["observation_plans"]?.length > 0;
   const { data: surveyEfficiencyAnalysisList = [], isLoading } =
     useGetObservationPlanSurveyEfficiencyQuery(
       shouldFetch ? observationplanRequest.id! : skipToken,
