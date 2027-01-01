@@ -627,6 +627,71 @@ def test_update_redshift_and_history_without_error(page, user, public_source):
 
 
 @pytest.mark.flaky(reruns=2)
+def test_set_source_redshift_from_host_popover(page, user, public_source):
+    page.route(
+        "**/api/brokers/hosts*",
+        lambda route: route.fulfill(
+            json={
+                "status": "success",
+                "data": {
+                    public_source.id: {
+                        "objname": "10995520426219389",
+                        "catalog": "LSDR10",
+                        "ra": 136.448776419041,
+                        "dec": 9.390908129966073,
+                        "z": 0.7037,
+                        "z_err": 0.0002,
+                        "z_type": "spectroscopic",
+                        "dist_mpc": None,
+                        "sep_arcsec": 0.12,
+                        "sep_kpc": None,
+                        "d_dlr": 0.11,
+                    }
+                },
+            }
+        ),
+    )
+    page.goto(f"/become_user/{user.id}")
+    page.goto(f"/source/{public_source.id}")
+    expect(page.locator(f'//h6[text()="{public_source.id}"]').first).to_be_visible()
+
+    host_chip = page.locator("//*[@data-testid='brokerHostChip']").first
+    expect(host_chip).to_be_visible()
+    host_chip.click()
+
+    set_button = page.locator("//button[@data-testid='setHostRedshiftButton']").first
+    expect(set_button).to_be_visible()
+    expect(set_button).to_be_enabled()
+    expect(set_button).to_have_text("Set as source redshift")
+    set_button.click()
+
+    expect(
+        page.locator("//*[text()='Source redshift successfully updated.']").first
+    ).to_be_visible()
+    expect(set_button).to_be_hidden()
+    redshift_chip = page.locator("//*[@data-testid='redshiftChip']").first
+    expect(redshift_chip).to_contain_text("0.7037 ± 0.0002")
+    expect(redshift_chip).to_contain_text("spec-z")
+
+    host_chip.click()
+    expect(set_button).to_be_visible()
+    expect(set_button).to_be_disabled()
+    expect(set_button).to_have_text("Current source redshift")
+    page.keyboard.press("Escape")
+    expect(set_button).to_be_hidden()
+
+    redshift_chip.click()
+    history = "//*[@data-testid='redshiftHistory']"
+    expect(
+        page.locator(f"{history}//*[text()='0.7037 ± 0.0002']").first
+    ).to_be_visible()
+    expect(page.locator(f"{history}//*[contains(., 'spec-z')]").first).to_be_visible()
+    expect(
+        page.locator(f"{history}//*[contains(., 'LSDR10 10995520426219389')]").first
+    ).to_be_visible()
+
+
+@pytest.mark.flaky(reruns=2)
 def test_obj_page_unsaved_source(public_obj, page, user):
     page.goto(f"/become_user/{user.id}")
     page.goto(f"/source/{public_obj.id}")
