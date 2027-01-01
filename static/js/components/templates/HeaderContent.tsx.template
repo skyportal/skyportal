@@ -56,6 +56,7 @@ const useStyles = makeStyles()((theme) => ({
     left: 0,
     right: 0,
     zIndex: 1,
+    display: "flex",
     flexDirection: "row",
     alignItems: "center",
     gap: "0.5rem",
@@ -110,8 +111,12 @@ const HeaderContent = () => {
   const { classes } = useStyles();
   const dispatch = useAppDispatch();
 
-  const isDesktop = useMediaQuery((theme: any) => theme.breakpoints.up("md"));
-  const downSm = useMediaQuery((theme: any) => theme.breakpoints.down("sm"));
+  const isDesktop = useMediaQuery((theme: any) => theme.breakpoints.up("md"), {
+    noSsr: true,
+  });
+  const downSm = useMediaQuery((theme: any) => theme.breakpoints.down("sm"), {
+    noSsr: true,
+  });
 
   const [openSearch, setOpenSearch] = useState(false);
   const [now, setNow] = useState(new Date());
@@ -176,9 +181,11 @@ const HeaderContent = () => {
         })} UTC
       </Box>
       <div className={classes.actions}>
-        <Box sx={{"{{ display: { xs: 'none', md: 'block' } }}"}}>
-          <QuickSearchBar />
-        </Box>
+        {isDesktop && (
+          <Box>
+            <QuickSearchBar />
+          </Box>
+        )}
         <IconButton
           onClick={() => setOpenSearch(!openSearch)}
           sx={MOBILE_ONLY_ICON_SX}
@@ -192,19 +199,20 @@ const HeaderContent = () => {
         </Box>
         <ProfileDropdown />
       </div>
-      <Box
-        className={classes.mobileSearch}
-        style={{"{{ top: searchTop }}"}}
-        sx={{"{{ display: { xs: openSearch ? 'flex' : 'none', md: 'none' } }}"}}
-      >
-        <QuickSearchBar />
-        <IconButton
-          onClick={() => setOpenSearch(false)}
-          size="large"
+      {!isDesktop && openSearch && (
+        <Box
+          className={classes.mobileSearch}
+          style={{"{{ top: searchTop }}"}}
         >
-          <CloseIcon style={{"{{color: 'white', padding: 0}}"}}/>
-        </IconButton>
-      </Box>
+          <QuickSearchBar />
+          <IconButton
+            onClick={() => setOpenSearch(false)}
+            size="large"
+          >
+            <CloseIcon style={{"{{color: 'white', padding: 0}}"}}/>
+          </IconButton>
+        </Box>
+      )}
     </div>
 )};
 

@@ -205,19 +205,14 @@ const HomePage = () => {
   const groups = useGetGroupsQuery().data?.user ?? [];
   const { data: profile } = useGetProfileQuery();
   const { sciencePreset, uiMode } = useSourceViewPrefs();
-  const hasCustomLayout = Boolean((profile?.preferences as any)?.layouts);
-  const hiddenByPersona = new Set<string>(
-    hasCustomLayout
-      ? []
-      : [
-          ...(uiMode === "guided"
-            ? GUIDED_HOME_HIDDEN_WIDGETS
-            : uiMode === "standard"
-              ? STANDARD_HOME_HIDDEN_WIDGETS
-              : []),
-          ...(SCIENCE_PRESETS[sciencePreset]?.homeHiddenWidgets ?? []),
-        ],
-  );
+  const hiddenByPersona = new Set<string>([
+    ...(uiMode === "guided"
+      ? GUIDED_HOME_HIDDEN_WIDGETS
+      : uiMode === "standard"
+        ? STANDARD_HOME_HIDDEN_WIDGETS
+        : []),
+    ...(SCIENCE_PRESETS[sciencePreset]?.homeHiddenWidgets ?? []),
+  ]);
   const filterHidden = (layouts: any) =>
     hiddenByPersona.size === 0
       ? layouts
@@ -229,8 +224,9 @@ const HomePage = () => {
         );
   const onboardingDismissed =
     profile?.preferences?.["onboardingDismissed"] === true;
+  const savedLayoutsPref = (profile?.preferences as any)?.layouts;
   const savedLayouts = withSavedPositions(
-    (profile?.preferences as any)?.layouts,
+    savedLayoutsPref,
     onboardingDismissed,
   );
   const currentLayouts = filterHidden(
@@ -244,18 +240,24 @@ const HomePage = () => {
   const layoutChangeHandler = (_: any, allLayouts: any) => {
     // The grid also fires this on mount, which would save a layout nobody chose.
     if (sameLayouts(allLayouts, currentLayouts)) return;
+    const nextLayouts = Object.fromEntries(
+      Object.entries(allLayouts).map(([breakpoint, items]) => {
+        const preservedHidden = (savedLayoutsPref?.[breakpoint] ?? []).filter(
+          (s: any) => hiddenByPersona.has(s.i),
+        );
+        if (
+          compacted(allLayouts, breakpoint) ===
+            compacted(expectedLayouts, breakpoint) &&
+          preservedHidden.length === 0
+        ) {
+          return [breakpoint, null];
+        }
+        return [breakpoint, [...(items as any[]), ...preservedHidden]];
+      }),
+    );
+    const allNull = Object.values(nextLayouts).every((v) => v === null);
     updateUserPreferences({
-      layouts: sameLayouts(allLayouts, expectedLayouts)
-        ? null
-        : Object.fromEntries(
-            Object.entries(allLayouts).map(([breakpoint, items]) => [
-              breakpoint,
-              compacted(allLayouts, breakpoint) ===
-              compacted(expectedLayouts, breakpoint)
-                ? null
-                : items,
-            ]),
-          ),
+      layouts: allNull ? null : nextLayouts,
     });
   };
 

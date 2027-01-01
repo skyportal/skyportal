@@ -12,6 +12,7 @@ import Spinner from "../Spinner";
 import SegmentedControl from "../SegmentedControl";
 
 import {
+  sourcesApi,
   useFetchSavedGroupSourcesQuery,
   useFetchPendingGroupSourcesQuery,
   useLazyFetchSavedGroupSourcesQuery,
@@ -28,41 +29,47 @@ const GroupSources = ({ route }: GroupSourcesProps) => {
   const dispatch = useAppDispatch();
   const groups = useGetGroupsQuery().data?.userAccessible ?? [];
   const { data: group } = useGetGroupQuery(route.id);
-  const [movingObjects, setMovingObjects] = useState(
-    () =>
-      !!group?.filters?.length &&
-      group.filters.every(
-        (f: any) => f.altdata?.sso || f.altdata?.movingObjects,
-      ),
-  );
+  const defaultMovingObjects =
+    !!group?.filters?.length &&
+    group.filters.every((f: any) => f.altdata?.sso || f.altdata?.movingObjects);
+  const [movingObjectsOverride, setMovingObjectsOverride] = useState<{
+    groupId: string;
+    value: boolean;
+  } | null>(null);
+  const movingObjects =
+    movingObjectsOverride?.groupId === route.id
+      ? movingObjectsOverride.value
+      : defaultMovingObjects;
   const [savedSourcesRowsPerPage, setSavedSourcesRowsPerPage] = useState(25);
   const [pendingSourcesRowsPerPage, setPendingSourcesRowsPerPage] =
     useState(25);
-  const [sorting, setSorting] = useState<any>(null);
-  const [filtering, setFiltering] = useState<any>(null);
   const [downloadProgressCurrent, setDownloadProgressCurrent] = useState(0);
   const [downloadProgressTotal, setDownloadProgressTotal] = useState(0);
 
   const [savedQueryParams, setSavedQueryParams] = useState<any>({
-    group_ids: [route.id],
     pageNumber: 1,
     numPerPage: 25,
   });
   const [pendingQueryParams, setPendingQueryParams] = useState<any>({
-    group_ids: [route.id],
     pageNumber: 1,
     numPerPage: 25,
   });
 
-  const { data: savedSourcesState } = useFetchSavedGroupSourcesQuery({
-    ...savedQueryParams,
-    movingObjects,
-  });
-  const { data: pendingSourcesState } = useFetchPendingGroupSourcesQuery({
-    ...pendingQueryParams,
-    movingObjects,
-  });
+  const { data: savedSourcesState, isFetching: savedSourcesFetching } =
+    useFetchSavedGroupSourcesQuery({
+      ...savedQueryParams,
+      group_ids: [route.id],
+      movingObjects,
+    });
+  const { data: pendingSourcesState, isFetching: pendingSourcesFetching } =
+    useFetchPendingGroupSourcesQuery({
+      ...pendingQueryParams,
+      group_ids: [route.id],
+      movingObjects,
+    });
   const [fetchSavedGroupSourcesTrigger] = useLazyFetchSavedGroupSourcesQuery();
+  const [fetchPendingGroupSourcesTrigger] =
+    sourcesApi.useLazyFetchPendingGroupSourcesQuery();
 
   if (
     !savedSourcesState?.sources ||
@@ -77,25 +84,20 @@ const GroupSources = ({ route }: GroupSourcesProps) => {
   const groupName = groups?.filter((g: any) => g.id === groupID)[0]?.name || "";
 
   const changeView = (moving: boolean) => {
-    setMovingObjects(moving);
+    setMovingObjectsOverride({ groupId: route.id, value: moving });
     setSavedQueryParams({
-      group_ids: [route.id],
       pageNumber: 1,
       numPerPage: savedSourcesRowsPerPage,
     });
     setPendingQueryParams({
-      group_ids: [route.id],
       pageNumber: 1,
       numPerPage: pendingSourcesRowsPerPage,
     });
-    setSorting(null);
-    setFiltering(null);
   };
 
   const handleSavedSourcesTableSorting = (sortData: any, filterData: any) => {
     setSavedQueryParams({
       ...filterData,
-      group_ids: [route.id],
       pageNumber: 1,
       numPerPage: savedSourcesRowsPerPage,
       sortBy: sortData.name,
@@ -112,7 +114,6 @@ const GroupSources = ({ route }: GroupSourcesProps) => {
     setSavedSourcesRowsPerPage(numPerPage);
     const data: any = {
       ...filterData,
-      group_ids: [route.id],
       pageNumber,
       numPerPage,
     };
@@ -121,21 +122,16 @@ const GroupSources = ({ route }: GroupSourcesProps) => {
       data.sortOrder = sortData.direction;
     }
     setSavedQueryParams(data);
-    setSorting(sortData);
-    setFiltering(filterData);
   };
 
   const handlePendingSourcesTableSorting = (sortData: any, filterData: any) => {
     setPendingQueryParams({
       ...filterData,
-      group_ids: [route.id],
       pageNumber: 1,
       numPerPage: pendingSourcesRowsPerPage,
       sortBy: sortData.name,
       sortOrder: sortData.direction,
     });
-    setSorting(sortData);
-    setFiltering(filterData);
   };
 
   const handlePendingSourcesTablePagination = (
@@ -147,7 +143,6 @@ const GroupSources = ({ route }: GroupSourcesProps) => {
     setPendingSourcesRowsPerPage(numPerPage);
     const data: any = {
       ...filterData,
-      group_ids: [route.id],
       pageNumber,
       numPerPage,
     };
@@ -158,42 +153,42 @@ const GroupSources = ({ route }: GroupSourcesProps) => {
     setPendingQueryParams(data);
   };
 
-  const handleSourcesDownload = async () => {
-    const sourceAll: any[] = [];
-    if (savedSourcesState.totalMatches === 0) {
-      await dispatch(showNotification("No sources to download", "warning"));
-    } else {
-      setDownloadProgressTotal(savedSourcesState.totalMatches);
-      for (
-        let i = 1;
-        i <=
-        Math.ceil(
-          savedSourcesState.totalMatches / savedSourcesState.numPerPage,
-        );
-        i += 1
-      ) {
+  const createSourcesDownloadHandler =
+    (
+      sourcesState: any,
+      queryParams: any,
+      fetchTrigger: typeof fetchSavedGroupSourcesTrigger,
+    ) =>
+    async () => {
+      const sourceAll: any[] = [];
+      if (!sourcesState?.totalMatches) {
+        await dispatch(showNotification("No sources to download", "warning"));
+        return sourceAll;
+      }
+      const { totalMatches, numPerPage } = sourcesState;
+      let downloadQueryID: string | null = null;
+      setDownloadProgressTotal(totalMatches);
+      for (let i = 1; i <= Math.ceil(totalMatches / numPerPage); i += 1) {
         const data: any = {
-          ...filtering,
+          ...queryParams,
           group_ids: [route.id],
           pageNumber: i,
-          numPerPage: savedSourcesState.numPerPage,
+          numPerPage,
           movingObjects,
+          useCache: true,
+          queryID: i > 1 ? downloadQueryID : null,
         };
-        if (sorting) {
-          data.sortBy = sorting.name;
-          data.sortOrder = sorting.direction;
-        }
         /* eslint-disable no-await-in-loop */
         try {
-          const result: any =
-            await fetchSavedGroupSourcesTrigger(data).unwrap();
+          const result: any = await fetchTrigger(data).unwrap();
+          downloadQueryID = result?.queryID ?? downloadQueryID;
           sourceAll.push(...result.sources);
           setDownloadProgressCurrent(sourceAll.length);
-          setDownloadProgressTotal(savedSourcesState.totalMatches);
+          setDownloadProgressTotal(totalMatches);
         } catch {
           setDownloadProgressCurrent(0);
           setDownloadProgressTotal(0);
-          if (sourceAll?.length === 0) {
+          if (sourceAll.length === 0) {
             dispatch(
               showNotification(
                 "Failed to fetch some sources. Download cancelled.",
@@ -211,14 +206,24 @@ const GroupSources = ({ route }: GroupSourcesProps) => {
           break;
         }
       }
-    }
-    setDownloadProgressCurrent(0);
-    setDownloadProgressTotal(0);
-    if (sourceAll?.length === savedSourcesState.totalMatches) {
-      dispatch(showNotification("Sources downloaded successfully"));
-    }
-    return sourceAll;
-  };
+      setDownloadProgressCurrent(0);
+      setDownloadProgressTotal(0);
+      if (sourceAll.length === totalMatches) {
+        dispatch(showNotification("Sources downloaded successfully"));
+      }
+      return sourceAll;
+    };
+
+  const handleSavedSourcesDownload = createSourcesDownloadHandler(
+    savedSourcesState,
+    savedQueryParams,
+    fetchSavedGroupSourcesTrigger,
+  );
+  const handlePendingSourcesDownload = createSourcesDownloadHandler(
+    pendingSourcesState,
+    pendingQueryParams,
+    fetchPendingGroupSourcesTrigger,
+  );
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: "1rem", p: 1.5 }}>
@@ -246,7 +251,8 @@ const GroupSources = ({ route }: GroupSourcesProps) => {
           totalMatches={savedSourcesState.totalMatches}
           numPerPage={savedSourcesState.numPerPage}
           sortingCallback={handleSavedSourcesTableSorting}
-          downloadCallback={handleSourcesDownload}
+          downloadCallback={handleSavedSourcesDownload}
+          isLoading={savedSourcesFetching}
         />
       )}
       {!!pendingSourcesState.sources && (
@@ -262,7 +268,8 @@ const GroupSources = ({ route }: GroupSourcesProps) => {
           totalMatches={pendingSourcesState.totalMatches}
           numPerPage={pendingSourcesState.numPerPage}
           sortingCallback={handlePendingSourcesTableSorting}
-          downloadCallback={handleSourcesDownload}
+          downloadCallback={handlePendingSourcesDownload}
+          isLoading={pendingSourcesFetching}
         />
       )}
       <DownloadProgressDialog

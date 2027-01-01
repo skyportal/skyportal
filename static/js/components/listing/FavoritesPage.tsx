@@ -22,18 +22,40 @@ const useStyles = makeStyles()((theme) => ({
   },
 }));
 
+const NON_FILTER_QUERY_KEYS = new Set([
+  "pageNumber",
+  "numPerPage",
+  "sortBy",
+  "sortOrder",
+]);
+
+const hasActiveFilterParams = (params: Record<string, any>) =>
+  Object.entries(params).some(
+    ([key, value]) =>
+      !NON_FILTER_QUERY_KEYS.has(key) &&
+      value !== undefined &&
+      value !== null &&
+      value !== "" &&
+      !(Array.isArray(value) && value.length === 0),
+  );
+
 const FavoritesPage = () => {
   const { classes } = useStyles();
-  const [sourcesRowsPerPage, setSourcesRowsPerPage] = useState(100);
+  const [sourcesRowsPerPage, setSourcesRowsPerPage] = useState<number | null>(
+    null,
+  );
   const [queryParams, setQueryParams] = useState<any>({});
 
-  const { data: sourcesState } = useFetchFavoriteSourcesQuery(queryParams);
+  const { data: sourcesState, isFetching } =
+    useFetchFavoriteSourcesQuery(queryParams);
+  const effectiveRowsPerPage =
+    sourcesRowsPerPage ?? sourcesState?.numPerPage ?? 25;
 
   const handleSourcesTableSorting = (sortData: any, filterData: any) => {
     setQueryParams({
       ...filterData,
       pageNumber: 1,
-      numPerPage: sourcesRowsPerPage,
+      numPerPage: effectiveRowsPerPage,
       sortBy: sortData.name,
       sortOrder: sortData.direction,
     });
@@ -62,7 +84,12 @@ const FavoritesPage = () => {
     return <CircularProgress />;
   }
 
-  if (!sourcesState.sources || sourcesState.sources.length === 0) {
+  const hasFilters = hasActiveFilterParams(queryParams);
+
+  if (
+    !hasFilters &&
+    (!sourcesState.sources || sourcesState.sources.length === 0)
+  ) {
     return (
       <div className={classes.source}>
         <Typography variant="h4" gutterBottom align="center">
@@ -87,6 +114,7 @@ const FavoritesPage = () => {
           totalMatches={sourcesState.totalMatches}
           numPerPage={sourcesState.numPerPage}
           sortingCallback={handleSourcesTableSorting}
+          isLoading={isFetching}
         />
       )}
     </div>
