@@ -80,7 +80,7 @@ class AnomalyQueue(Base):
         default=dict,
         server_default="{}",
         doc="The group's sources that a broker finds similar to each source "
-        "marked interesting, keyed by the latter's ID.",
+        "marked interesting or flagged by a comment, keyed by the latter's ID.",
     )
     active = sa.Column(
         sa.Boolean,

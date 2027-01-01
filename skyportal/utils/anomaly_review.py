@@ -88,7 +88,7 @@ def add_flags(scores, flagged, reviews):
 
 
 def matched_examples(look_alikes):
-    """The interesting sources each look-alike resembles, if there are enough."""
+    """The examples each look-alike resembles, if there are enough."""
     matches = {}
     for example, obj_ids in look_alikes.items():
         for obj_id in obj_ids:

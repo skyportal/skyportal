@@ -1,3 +1,7 @@
+import pytest
+import sqlalchemy as sa
+
+from skyportal.models import Allocation, DBSession
 from skyportal.tests import api
 
 
@@ -73,6 +77,44 @@ def test_super_user_modify_allocation(sedm, public_group, super_admin_token):
     request_data.update(request2_data)
     for key in request_data:
         assert data["data"]["allocation"][key] == request_data[key]
+
+
+@pytest.mark.parametrize(
+    "replace, expected",
+    [
+        (False, {"username": "someone", "token": "new"}),
+        (True, {"token": "new"}),
+    ],
+)
+def test_altdata_is_updated_or_replaced(
+    sedm, public_group, super_admin_token, replace, expected
+):
+    status, data = api(
+        "POST",
+        "allocation",
+        data={
+            "group_id": public_group.id,
+            "instrument_id": sedm.id,
+            "pi": "Shri Kulkarni",
+            "hours_allocated": 200,
+            "_altdata": {"username": "someone", "token": "old"},
+        },
+        token=super_admin_token,
+    )
+    assert status == 200, data
+    allocation_id = data["data"]["id"]
+
+    status, data = api(
+        "PUT",
+        f"allocation/{allocation_id}",
+        data={"_altdata": {"token": "new"}, "replace_altdata": replace},
+        token=super_admin_token,
+    )
+    assert status == 200, data
+    allocation = DBSession().scalar(
+        sa.select(Allocation).where(Allocation.id == allocation_id)
+    )
+    assert allocation.altdata == expected
 
 
 def test_read_only_user_cannot_get_unowned_allocation(

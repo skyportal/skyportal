@@ -166,6 +166,15 @@ const GcnEventSourcesPage = ({
     pageNumber: 1,
     numPerPage,
   });
+
+  useEffect(() => {
+    setFiltering({
+      ...sourceFilteringState,
+      localizationName,
+      pageNumber: 1,
+      numPerPage,
+    });
+  }, [sourceFilteringState, localizationName, numPerPage]);
   const [fetchSourcesInGcn] = useLazyGetSourcesInGcnQuery();
   const [fetchGcnEventSources] = useLazyFetchGcnEventSourcesQuery();
   const { download, progress } = useDownloadAll("sources");
@@ -487,10 +496,13 @@ const GcnSelectionForm = ({ dateobs }: GcnSelectionFormProps) => {
     dateobs: any;
     filterParams?: any;
   } | null>(null);
-  const { data: gcnEventSources, isFetching: sourcesFetching } =
-    useFetchGcnEventSourcesQuery(gcnSourcesArgs!, {
-      skip: gcnSourcesArgs == null,
-    }) as any;
+  const {
+    data: gcnEventSources,
+    isFetching: sourcesFetching,
+    isError: sourcesError,
+  } = useFetchGcnEventSourcesQuery(gcnSourcesArgs!, {
+    skip: gcnSourcesArgs == null,
+  }) as any;
   const [gcnGalaxiesArgs, setGcnGalaxiesArgs] = useState<{
     dateobs: any;
     filterParams?: any;
@@ -511,24 +523,38 @@ const GcnSelectionForm = ({ dateobs }: GcnSelectionFormProps) => {
     ) {
       return;
     }
-    const defaultInstrument =
-      instrumentList.find((i) => i.name === "ZTF") ??
-      [...instrumentList].sort((a, b) => a.id - b.id)[0];
-    setSelectedInstrumentId(defaultInstrument?.id);
-    setSelectedLocalizationId(gcnEvent.localizations[0].id);
+    if (selectedInstrumentId == null) {
+      const defaultInstrument =
+        instrumentList.find((i) => i.name === "ZTF") ??
+        [...instrumentList].sort((a, b) => a.id - b.id)[0];
+      setSelectedInstrumentId(defaultInstrument?.id);
+    }
+    if (selectedLocalizationId == null) {
+      setSelectedLocalizationId(gcnEvent.localizations[0].id);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [instrumentList]);
+  }, [instrumentList, gcnEvent?.dateobs, gcnEvent?.localizations?.length]);
 
   useEffect(() => {
     if (isBig && tabIndex === 0) setTabIndex(1);
   }, [isBig, tabIndex]);
 
   useEffect(() => {
-    if (!selectedInstrument || !selectedLocalization) return;
+    if (!selectedInstrument || !selectedLocalization) {
+      setSkymapInstrument(null);
+      return;
+    }
+    let cancelled = false;
+    setSkymapInstrument(null);
     fetchInstrumentSkymap({
       id: selectedInstrumentId,
       localization: selectedLocalization,
-    }).then(({ data }) => data && setSkymapInstrument(data));
+    }).then(({ data }) => {
+      if (!cancelled) setSkymapInstrument(data ?? null);
+    });
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedLocalizationId, selectedInstrumentId]);
 
@@ -551,6 +577,15 @@ const GcnSelectionForm = ({ dateobs }: GcnSelectionFormProps) => {
     setSourceFilteringState(params);
   };
 
+  const handleLocalizationChange = (newLocalizationId: any) => {
+    setSelectedLocalizationId(newLocalizationId);
+    setGcnSourcesArgs(null);
+    setGcnGalaxiesArgs(null);
+    setGcnEventObservations(null);
+    setHasFetchedObservations(false);
+    setSkymapInstrument(null);
+  };
+
   const handleSubmit = async ({ formData }: any) => {
     const telescope = telLookUp[selectedInstrument?.telescope_id];
     if (!selectedInstrument || !telescope) {
@@ -565,19 +600,22 @@ const GcnSelectionForm = ({ dateobs }: GcnSelectionFormProps) => {
     }
     setIsSubmitting(true);
     const params = { ...queryParams(formData), includeGeoJSON: true };
-    const { data } = await fetchGcnEventObservations({
-      dateobs,
-      filterParams: {
-        ...params,
-        instrumentName: selectedInstrument.name,
-        telescopeName: telescope.name,
-        numberObservations: params.numberDetections || 1,
-      },
-    });
-    if (data) setGcnEventObservations(data);
-    setHasFetchedObservations(true);
-    setFormDataState(params);
-    setIsSubmitting(false);
+    try {
+      const { data } = await fetchGcnEventObservations({
+        dateobs,
+        filterParams: {
+          ...params,
+          instrumentName: selectedInstrument.name,
+          telescopeName: telescope.name,
+          numberObservations: params.numberDetections || 1,
+        },
+      });
+      setGcnEventObservations(data ?? null);
+      setHasFetchedObservations(true);
+      setFormDataState(params);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleSubmitTreasureMap = async () => {
@@ -745,7 +783,7 @@ const GcnSelectionForm = ({ dateobs }: GcnSelectionFormProps) => {
             inputProps={{ MenuProps: { disableScrollLock: true } }}
             labelId="localizationSelectLabel"
             value={selectedLocalizationId || ""}
-            onChange={(e) => setSelectedLocalizationId(e.target.value)}
+            onChange={(e) => handleLocalizationChange(e.target.value)}
           >
             {gcnEvent.localizations?.map((localization: any) => (
               <MenuItem value={localization.id} key={localization.id}>
@@ -818,7 +856,11 @@ const GcnSelectionForm = ({ dateobs }: GcnSelectionFormProps) => {
               <Typography variant="body1">
                 {gcnSourcesArgs == null
                   ? "Run the query to list sources in this localization."
-                  : "Fetching sources..."}
+                  : sourcesFetching
+                    ? "Fetching sources..."
+                    : sourcesError
+                      ? "Failed to fetch sources."
+                      : "No sources found within localization with these filters."}
               </Typography>
             )}
           </>
@@ -921,8 +963,16 @@ const GcnSelectionForm = ({ dateobs }: GcnSelectionFormProps) => {
             ) : (
               <CircularProgress />
             )}
-            {!gcnEventObservations?.observations ? (
+            {isSubmitting ? (
               <Typography variant="h5">Fetching observations...</Typography>
+            ) : !hasFetchedObservations ? (
+              <Typography variant="body1">
+                Run the query to list observations in this localization.
+              </Typography>
+            ) : !gcnEventObservations?.observations ? (
+              <Typography variant="body1" color="error">
+                Failed to fetch observations.
+              </Typography>
             ) : gcnEventObservations.observations.length === 0 ? (
               <Typography
                 variant="body1"

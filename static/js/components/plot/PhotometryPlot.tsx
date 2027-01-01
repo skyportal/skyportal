@@ -357,6 +357,7 @@ interface PeriodAnnotationDialogProps {
 const PeriodAnnotationDialog = ({
   obj_id,
   period,
+  periodUnit,
 }: PeriodAnnotationDialogProps) => {
   const dispatch = useAppDispatch();
   const [addAnnotation] = useAddAnnotationMutation();
@@ -376,7 +377,9 @@ const PeriodAnnotationDialog = ({
       },
       periodUnitValue: {
         type: "string",
+        title: "Unit",
         enum: periodUnits,
+        default: periodUnit,
       },
       origin: { type: "string", title: "Origin" },
       groupIDs: {
@@ -388,7 +391,7 @@ const PeriodAnnotationDialog = ({
         uniqueItems: true,
       },
     },
-    required: ["period", "origin", "groupIDs"],
+    required: ["period", "periodUnitValue", "origin", "groupIDs"],
   };
 
   const validate = (formData: any, errors: any) => {
@@ -762,6 +765,31 @@ const PhotometryPlot = ({
   const [selectedDuplicates, setSelectedDuplicates] = useState<any[]>(
     associated_objs?.map((a) => a.obj_id) || [],
   );
+  const prevAssociatedIdsRef = useRef<Set<string>>(
+    new Set(associated_objs?.map((a) => a.obj_id) || []),
+  );
+  useEffect(() => {
+    const nextIds = new Set((associated_objs || []).map((a) => a.obj_id));
+    const added = [...nextIds].filter(
+      (id) => !prevAssociatedIdsRef.current.has(id),
+    );
+    const removed = [...prevAssociatedIdsRef.current].filter(
+      (id) => !nextIds.has(id),
+    );
+    prevAssociatedIdsRef.current = nextIds;
+    if (added.length > 0 || removed.length > 0) {
+      const removedSet = new Set(removed);
+      setSelectedDuplicates((prev) => {
+        const next = prev.filter((id) => !removedSet.has(id));
+        added.forEach((id) => {
+          if (!next.includes(id)) {
+            next.push(id);
+          }
+        });
+        return next;
+      });
+    }
+  }, [associated_objs]);
 
   const duplicatesPhotometryById = useAppSelector((state) => {
     const result: Record<string, any> = {};
@@ -1211,11 +1239,14 @@ const PhotometryPlot = ({
         .slice(0, 19)
         .replace("T", " ")}`;
 
-      if (newPoint.sec_since_t0) {
-        newPoint.text += `<br>T-T0: ${newPoint.sec_since_t0.toLocaleString(
-          "en-US",
-          { maximumFractionDigits: 0 },
-        )}`;
+      if (newPoint.sec_since_t0 != null) {
+        newPoint.text += displayXAxisInlog
+          ? `<br>T-T0: ${newPoint.sec_since_t0.toLocaleString("en-US", {
+              maximumFractionDigits: 0,
+            })} s`
+          : `<br>T-T0: ${newPoint.sec_since_t0.toLocaleString("en-US", {
+              maximumFractionDigits: 3,
+            })} d`;
       }
 
       if (newPoint.mag) {
@@ -2559,6 +2590,7 @@ const PhotometryPlot = ({
     shownModelFits,
     showLowSignificance,
     showNegativeFlux,
+    showExtinctionCorrection,
     // Pinning rings a marker, which is part of the traces.
     pinnedCandids,
     xrayDatasets,
@@ -2704,23 +2736,35 @@ const PhotometryPlot = ({
   }, [initialized && annotations, enumTypes]);
 
   useEffect(() => {
-    if (plotData) {
-      const newMarkerSize = parseInt(markerSize, 10);
-      if (Number.isNaN(newMarkerSize)) {
-        return;
-      }
-      const newPlotData = plotData.map((trace: any) => {
-        const newTrace = { ...trace };
-        newTrace.marker.size = cadenceMarkerSize(trace.cadence, newMarkerSize);
-        return newTrace;
-      });
-      setPlotData(newPlotData);
+    const newMarkerSize = parseInt(markerSize, 10);
+    if (Number.isNaN(newMarkerSize)) {
+      return;
     }
+    setPlotData((current: any) => {
+      if (!current) {
+        return current;
+      }
+      return current.map((trace: any) => {
+        if (!trace.marker) {
+          return trace;
+        }
+        return {
+          ...trace,
+          marker: {
+            ...trace.marker,
+            size: cadenceMarkerSize(trace.cadence, newMarkerSize),
+          },
+        };
+      });
+    });
   }, [markerSize]);
 
   useEffect(() => {
-    if (plotData) {
-      const newPlotData = plotData.map((trace: any) => {
+    setPlotData((current: any) => {
+      if (!current) {
+        return current;
+      }
+      return current.map((trace: any) => {
         const newTrace = { ...trace };
 
         if (
@@ -2742,8 +2786,7 @@ const PhotometryPlot = ({
 
         return newTrace;
       });
-      setPlotData(newPlotData);
-    }
+    });
   }, [showNonDetections, showExtinctionCorrection]);
 
   useEffect(() => {
@@ -2799,88 +2842,107 @@ const PhotometryPlot = ({
     );
   }
 
-  const eventMarkers: any[] = photStats
-    ? spectra
-        .map((spectrum: any) => {
-          const hovertext = `<br>Observed at (UTC): ${spectrum.observed_at}
-    <br>Observed at (MJD): ${spectrum.observed_at_mjd.toFixed(6)})
+  const logTimeX = Boolean(t0 && displayXAxisInlog);
+  const eventMarkerX = (mjd: number | null | undefined): number | null => {
+    if (mjd == null || !Number.isFinite(mjd)) return null;
+    const x = logTimeX ? daysToSec(mjd - t0!) : mjd;
+    return !logTimeX || x > 0 ? x : null;
+  };
+
+  const eventMarkers: any[] =
+    photStats && tabIndex !== 2
+      ? spectra
+          .flatMap((spectrum: any) => {
+            const x = eventMarkerX(spectrum.observed_at_mjd);
+            if (x === null) return [];
+            const hovertext = `<br>Observed at (UTC): ${spectrum.observed_at}
+    <br>Observed at (MJD): ${spectrum.observed_at_mjd.toFixed(6)}
     <br>Instrument: ${spectrum.instrument_name}
     <br>Telescope: ${spectrum.telescope_name}
     <br>PI: ${spectrum.pi || ""}
     <br>Origin: ${spectrum.origin || ""}
     <extra></extra>
     `;
-          return {
-            x: [spectrum.observed_at_mjd],
-            y: yMarkers,
-            mode: "text",
-            type: "scatter",
-            name: "Spectrum",
-            legendgroup: "Spectrum",
-            text: ["S"],
-            textposition: "bottom center",
-            textfont: { color: "black", size: 16 },
-            marker: {
-              line: {
-                width: 1,
+            return [
+              {
+                x: [x],
+                y: yMarkers,
+                mode: "text",
+                type: "scatter",
+                name: "Spectrum",
+                legendgroup: "Spectrum",
+                text: ["S"],
+                textposition: "bottom center",
+                textfont: { color: muiTheme.palette.text.primary, size: 16 },
+                marker: {
+                  line: {
+                    width: 1,
+                  },
+                  opacity: 1,
+                },
+                visible: true,
+                showlegend: false,
+                hoverlabel: {
+                  bgcolor: muiTheme.palette.background.paper,
+                  font: { size: 14 },
+                  align: "left",
+                },
+                hovertemplate: hovertext,
               },
-              opacity: 1,
-            },
-            visible: true,
-            showlegend: false,
-            hoverlabel: {
-              bgcolor: muiTheme.palette.background.paper,
-              font: { size: 14 },
-              align: "left",
-            },
-            hovertemplate: hovertext,
-          };
-        })
-        .concat(
-          (gcn_events || []).map((event: any) => {
-            const hovertext = `<br>Dateobs: ${event.dateobs}
+            ];
+          })
+          .concat(
+            (gcn_events || []).flatMap((event: any) => {
+              const x = eventMarkerX(event.dateobs_mjd);
+              if (x === null) return [];
+              const hovertext = `<br>Dateobs: ${event.dateobs}
     <br>Aliases: ${(event.aliases || []).join(", ")}
     <extra></extra>
     `;
-            return {
-              x: [event.dateobs_mjd],
-              y: yMarkers,
-              mode: "text",
-              type: "scatter",
-              name: "GCN Event",
-              legendgroup: "GCN Event",
-              text: ["G"],
-              textposition: "bottom center",
-              textfont: { color: "black", size: 16 },
-              marker: {
-                line: {
-                  width: 1,
+              return [
+                {
+                  x: [x],
+                  y: yMarkers,
+                  mode: "text",
+                  type: "scatter",
+                  name: "GCN Event",
+                  legendgroup: "GCN Event",
+                  text: ["G"],
+                  textposition: "bottom center",
+                  textfont: { color: muiTheme.palette.text.primary, size: 16 },
+                  marker: {
+                    line: {
+                      width: 1,
+                    },
+                    opacity: 1,
+                  },
+                  visible: true,
+                  showlegend: false,
+                  hoverlabel: {
+                    bgcolor: muiTheme.palette.background.paper,
+                    font: { size: 14 },
+                    align: "left",
+                  },
+                  hovertemplate: hovertext,
                 },
-                opacity: 1,
+              ];
+            }),
+          )
+          .concat(
+            unsharedSpectrumTraces(
+              unsharedSpectra,
+              yMarkers,
+              {
+                available: muiTheme.palette.warning.main,
+                requested: muiTheme.palette.text.disabled,
               },
-              visible: true,
-              showlegend: false,
-              hoverlabel: {
-                bgcolor: muiTheme.palette.background.paper,
-                font: { size: 14 },
-                align: "left",
-              },
-              hovertemplate: hovertext,
-            };
-          }),
-        )
-        .concat(
-          unsharedSpectrumTraces(
-            unsharedSpectra,
-            yMarkers,
-            {
-              available: muiTheme.palette.warning.main,
-              requested: muiTheme.palette.text.disabled,
-            },
-            muiTheme.palette.background.paper,
-          ),
-        )
-    : [];
+              muiTheme.palette.background.paper,
+            ).flatMap((trace) => {
+              const x = eventMarkerX(trace.x[0]);
+              return x === null ? [] : [{ ...trace, x: [x] }];
+            }),
+          )
+      : [];
 
   const hasAnyTimeSeries = hasOpticalPhotometry || xrayDatasets.length > 0;
   const showControls = !guided || showGuidedControls;
