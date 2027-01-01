@@ -207,7 +207,9 @@ messageHandler.add((actionType: string, payload: any, dispatch: any) => {
           const idx = draft.candidates.findIndex((c: any) => c.id === fresh.id);
           if (idx !== -1) {
             draft.candidates[idx] = {
+              ...draft.candidates[idx],
               ...fresh,
+              saved_groups: fresh.is_source ? (fresh.saved_groups ?? []) : [],
               stack_id: draft.candidates[idx].stack_id,
             };
           }

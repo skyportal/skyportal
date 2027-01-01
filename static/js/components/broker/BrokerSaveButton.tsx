@@ -26,6 +26,16 @@ const BrokerSaveButton = ({ brokerId, objectId }: BrokerSaveButtonProps) => {
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<number[]>([]);
 
+  const handleOpen = () => {
+    setSelected([]);
+    setOpen(true);
+  };
+
+  const handleClose = () => {
+    setOpen(false);
+    setSelected([]);
+  };
+
   const onSave = async () => {
     const res: any = await saveObject({
       brokerId,
@@ -34,7 +44,7 @@ const BrokerSaveButton = ({ brokerId, objectId }: BrokerSaveButtonProps) => {
     });
     if (res?.data) {
       dispatch(showNotification(`Saved ${objectId} as a source`));
-      setOpen(false);
+      handleClose();
     } else {
       const msg = res?.error?.data?.message ?? "Error saving as source";
       dispatch(showNotification(msg, "error"));
@@ -43,10 +53,10 @@ const BrokerSaveButton = ({ brokerId, objectId }: BrokerSaveButtonProps) => {
 
   return (
     <>
-      <Button size="small" variant="outlined" onClick={() => setOpen(true)}>
+      <Button size="small" variant="outlined" onClick={handleOpen}>
         Save as source
       </Button>
-      <Dialog open={open} onClose={() => setOpen(false)}>
+      <Dialog open={open} onClose={handleClose}>
         <DialogTitle>{`Save ${objectId} to groups`}</DialogTitle>
         <DialogContent>
           <GroupCheckboxList
@@ -56,7 +66,7 @@ const BrokerSaveButton = ({ brokerId, objectId }: BrokerSaveButtonProps) => {
           />
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setOpen(false)}>Cancel</Button>
+          <Button onClick={handleClose}>Cancel</Button>
           <Button
             variant="contained"
             disabled={selected.length === 0 || isLoading}

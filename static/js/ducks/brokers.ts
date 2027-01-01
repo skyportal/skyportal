@@ -177,6 +177,9 @@ export const brokersApi = skyportalApi.injectEndpoints({
     getSourceIfSaved: build.query<any, string>({
       query: (objectId) => `api/sources/${objectId}`,
       extraOptions: { suppressErrorNotification: true },
+      providesTags: (_result, _error, objectId) => [
+        { type: "Source", id: objectId },
+      ],
     }),
     saveBrokerObjectAsSource: build.mutation<
       { id: string },
@@ -187,6 +190,8 @@ export const brokersApi = skyportalApi.injectEndpoints({
         method: "POST",
         body: { group_ids: groupIds },
       }),
+      invalidatesTags: (_result, error, { objectId }) =>
+        error ? [] : [{ type: "Source", id: objectId }],
     }),
     getBrokerAlertSchema: build.query<
       any,

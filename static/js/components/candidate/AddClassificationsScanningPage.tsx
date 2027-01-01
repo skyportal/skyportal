@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Dialog from "@mui/material/Dialog";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
@@ -27,36 +27,73 @@ const AddClassificationsScanningPage = ({
   const [selectedClassifications, setSelectedClassifications] = useState<
     string[]
   >([]);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const dispatch = useAppDispatch();
   const [addClassification] = useAddClassificationMutation();
   const { data: taxonomyList } = useGetTaxonomiesQuery();
 
-  if (!canClassify) return null;
-
-  const onSubmit = () => {
-    const taxonomyIds = Object.fromEntries(
-      (taxonomyList ?? [])
-        .filter((taxonomy: any) => taxonomy.isLatest)
-        .flatMap((taxonomy) =>
-          allowedClasses(taxonomy.hierarchy).map((option) => [
-            option.class,
-            taxonomy.id,
-          ]),
-        ),
-    );
-    selectedClassifications.forEach(async (classification) => {
-      const { error } = await addClassification({
-        taxonomy_id: taxonomyIds[classification],
-        obj_id,
-        classification,
-        probability: 1,
-      });
-      if (!error) {
-        dispatch(showNotification(`Classification ${classification} saved`));
-      }
-    });
+  useEffect(() => {
     setSelectedClassifications([]);
     setDialogOpen(false);
+  }, [obj_id]);
+
+  if (!canClassify) return null;
+
+  const handleClose = () => {
+    if (isSubmitting) return;
+    setSelectedClassifications([]);
+    setDialogOpen(false);
+  };
+
+  const onSubmit = async () => {
+    if (selectedClassifications.length === 0 || isSubmitting) return;
+    setIsSubmitting(true);
+    try {
+      const taxonomyIds = Object.fromEntries(
+        (taxonomyList ?? [])
+          .filter((taxonomy: any) => taxonomy.isLatest)
+          .flatMap((taxonomy) =>
+            allowedClasses(taxonomy.hierarchy).map((option) => [
+              option.class,
+              taxonomy.id,
+            ]),
+          ),
+      );
+      const results = await Promise.all(
+        selectedClassifications.map(async (classification) => {
+          const taxonomyId = taxonomyIds[classification];
+          if (taxonomyId == null) {
+            dispatch(
+              showNotification(
+                `No taxonomy found for classification ${classification}`,
+                "error",
+              ),
+            );
+            return { classification, ok: false };
+          }
+          const result = await addClassification({
+            taxonomy_id: taxonomyId,
+            obj_id,
+            classification,
+            probability: 1,
+          });
+          if ("error" in result && result.error) {
+            return { classification, ok: false };
+          }
+          dispatch(showNotification(`Classification ${classification} saved`));
+          return { classification, ok: true };
+        }),
+      );
+      const failed = results.filter((r) => !r.ok).map((r) => r.classification);
+      if (failed.length === 0) {
+        setSelectedClassifications([]);
+        setDialogOpen(false);
+      } else {
+        setSelectedClassifications(failed);
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -69,7 +106,7 @@ const AddClassificationsScanningPage = ({
           <AddIcon fontSize="small" />
         </IconButton>
       </Tooltip>
-      <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)}>
+      <Dialog open={dialogOpen} onClose={handleClose}>
         <DialogTitle>Add Classifications</DialogTitle>
         <DialogContent>
           <Box sx={{ pt: "0.4rem", mb: "0.8rem" }}>
@@ -82,10 +119,11 @@ const AddClassificationsScanningPage = ({
           </Box>
           <Button
             primary
+            disabled={selectedClassifications.length === 0 || isSubmitting}
             data-testid="addClassificationsButtonInDialog"
             onClick={onSubmit}
           >
-            Add Classifications
+            {isSubmitting ? "Adding…" : "Add Classifications"}
           </Button>
         </DialogContent>
       </Dialog>

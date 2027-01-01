@@ -82,6 +82,11 @@ const defaultDates = (timeRange?: string) => {
 
 const formValues = (profile: any) => ({
   ...defaultDates(profile?.timeRange),
+  ...(profile?.startDate !== undefined && { startDate: profile.startDate }),
+  ...(profile?.endDate !== undefined && { endDate: profile.endDate }),
+  timeRange: profile?.timeRange,
+  datesEdited:
+    profile?.startDate !== undefined || profile?.endDate !== undefined,
   groupIDs: profile?.groupIDs || [],
   filterIDs: profile?.filterIDs || [],
   savedStatus: profile?.savedStatus || "all",
@@ -102,30 +107,163 @@ const formValues = (profile: any) => ({
   numberDetections: 1,
   requireDetections: true,
   excludeForcedPhotometry: false,
-  filterOrigin: null,
-  filterKey: null,
-  filterValue: "",
-  filterMin: "",
-  filterMax: "",
+  filterOrigin: profile?.filterOrigin || null,
+  filterKey: profile?.filterKey || null,
+  filterValue: profile?.filterValue ?? "",
+  filterMin: profile?.filterMin ?? "",
+  filterMax: profile?.filterMax ?? "",
   sortingOrigin: profile?.sortingOrigin || null,
   sortingKey: profile?.sortingKey || null,
   sortingOrder: profile?.sortingOrder || null,
 });
 
-// A link like /candidates?groupIDs=1,2&filterIDs=3&timeRange=168 opens a search.
+const parseIdList = (params: URLSearchParams, key: string) =>
+  (params.get(key) ?? "")
+    .split(",")
+    .map(Number)
+    .filter((id) => Number.isInteger(id) && id > 0);
+
+const parseDateParam = (value: string | null) => {
+  if (value === "") return null;
+  if (!value) return undefined;
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? undefined : parsed;
+};
+
+const validSavedStatuses = new Set(
+  savedStatusSelectOptions.map((option) => option.value),
+);
+
+export const hasUrlScanParams = (params: URLSearchParams) =>
+  parseIdList(params, "groupIDs").length > 0;
+
+// A link like /candidates?groupIDs=1,2&filterIDs=3&timeRange=168 or a persisted
+// scan URL opens directly to that search state.
 const linkedProfile = (params: URLSearchParams) => {
-  const ids = (key: string) =>
-    (params.get(key) ?? "")
-      .split(",")
-      .map(Number)
-      .filter((id) => Number.isInteger(id) && id > 0);
-  const groupIDs = ids("groupIDs");
-  if (!groupIDs.length) return null;
+  if (!hasUrlScanParams(params)) return null;
+  const groupIDs = parseIdList(params, "groupIDs");
+  const filterIDs = parseIdList(params, "filterIDs");
+  const savedStatusParam = params.get("savedStatus");
+  const savedStatus =
+    savedStatusParam && validSavedStatuses.has(savedStatusParam)
+      ? savedStatusParam
+      : undefined;
+  const savedGroupIDs = parseIdList(params, "savedGroupIDs");
+  const rejectedStatus =
+    params.get("rejectedStatus") === "hide" ? "hide" : undefined;
+  const classifications = params.getAll("classifications").filter(Boolean);
+  const classificationsWith = params.get("classificationsWith") !== "false";
+  const startDate = parseDateParam(params.get("startDate"));
+  const endDate = parseDateParam(params.get("endDate"));
+  const sortingOrderParam = params.get("sortingOrder");
+  const sortingOrder =
+    sortingOrderParam === "asc" || sortingOrderParam === "desc"
+      ? sortingOrderParam
+      : null;
+  const scanView: ScanView | undefined =
+    params.get("scanMode") === "moving" ? "moving" : undefined;
+
   return {
     groupIDs,
-    filterIDs: ids("filterIDs"),
+    filterIDs,
     timeRange: params.get("timeRange") ?? undefined,
+    ...(startDate !== undefined && {
+      startDate,
+      endDate: endDate ?? null,
+    }),
+    ...(startDate === undefined && endDate !== undefined && { endDate }),
+    ...(savedStatus && { savedStatus }),
+    ...(savedGroupIDs.length > 0 && { savedGroupIDs }),
+    ...(rejectedStatus && { rejectedStatus }),
+    ...(classifications.length > 0 && {
+      classifications,
+      classificationsWith,
+    }),
+    redshiftMinimum: params.get("redshiftMinimum") ?? "",
+    redshiftMaximum: params.get("redshiftMaximum") ?? "",
+    ...Object.fromEntries(
+      gcnNumberFields.map(({ name }) => [name, params.get(name) ?? ""]),
+    ),
+    filterOrigin: params.get("filterOrigin") || null,
+    filterKey: params.get("filterKey") || null,
+    filterValue: params.get("filterValue") ?? "",
+    filterMin: params.get("filterMin") ?? "",
+    filterMax: params.get("filterMax") ?? "",
+    sortingOrigin: params.get("sortingOrigin") || null,
+    sortingKey: params.get("sortingKey") || null,
+    sortingOrder,
+    ...(scanView && { scanView }),
   };
+};
+
+const buildScanUrlParams = (
+  formData: any,
+  filterIDs: number[],
+  savedGroupIDs: number[],
+  showSavedGroups: boolean,
+  sorting: { origin: string; key: string; order: string } | null,
+  scanMode: ScanView,
+) => {
+  const params = new URLSearchParams();
+  if (formData.groupIDs?.length > 0) {
+    params.set("groupIDs", formData.groupIDs.join(","));
+  }
+  if (filterIDs.length > 0) {
+    params.set("filterIDs", filterIDs.join(","));
+  }
+  if (formData.datesEdited) {
+    params.set("startDate", formData.startDate?.toISOString() ?? "");
+    if (formData.endDate) params.set("endDate", formData.endDate.toISOString());
+  } else if (formData.timeRange) {
+    params.set("timeRange", formData.timeRange);
+  }
+  if (formData.savedStatus && formData.savedStatus !== "all") {
+    params.set("savedStatus", formData.savedStatus);
+  }
+  if (showSavedGroups && savedGroupIDs.length > 0) {
+    params.set("savedGroupIDs", savedGroupIDs.join(","));
+  }
+  if (formData.rejectedStatus === "hide") {
+    params.set("rejectedStatus", "hide");
+  }
+  if (formData.classifications?.length > 0) {
+    formData.classifications.forEach((classification: string) =>
+      params.append("classifications", classification),
+    );
+    if (formData.classificationsWith === false) {
+      params.set("classificationsWith", "false");
+    }
+  }
+  if (isFilled(formData.redshiftMinimum)) {
+    params.set("redshiftMinimum", String(formData.redshiftMinimum));
+  }
+  if (isFilled(formData.redshiftMaximum)) {
+    params.set("redshiftMaximum", String(formData.redshiftMaximum));
+  }
+  gcnNumberFields.forEach(({ name }) => {
+    if (isFilled(formData[name])) {
+      params.set(name, String(formData[name]));
+    }
+  });
+  if (formData.filterOrigin && formData.filterKey) {
+    params.set("filterOrigin", formData.filterOrigin);
+    params.set("filterKey", formData.filterKey);
+    if (isFilled(formData.filterValue)) {
+      params.set("filterValue", String(formData.filterValue));
+    } else if (isFilled(formData.filterMin) && isFilled(formData.filterMax)) {
+      params.set("filterMin", String(formData.filterMin));
+      params.set("filterMax", String(formData.filterMax));
+    }
+  }
+  if (sorting?.origin && sorting?.key && sorting?.order) {
+    params.set("sortingOrigin", sorting.origin);
+    params.set("sortingKey", sorting.key);
+    params.set("sortingOrder", sorting.order);
+  }
+  if (scanMode === "moving") {
+    params.set("scanMode", "moving");
+  }
+  return params;
 };
 
 // "true"/"false" become booleans: the endpoint casts the stored value to boolean for those.
@@ -179,16 +317,22 @@ interface FilterCandidateListProps {
   setFilterGroups: (groups: Group[]) => void;
   numPerPage: number;
   setSearchParams: (params: Record<string, any>) => void;
+  scanView: ScanView;
   setScanView: (view: ScanView) => void;
+  syncUrlParams: (params: URLSearchParams) => void;
   defaultGroupIDs?: number[] | undefined;
+  embedded?: boolean | undefined;
 }
 
 const FilterCandidateList = ({
   setFilterGroups,
   numPerPage,
   setSearchParams,
+  scanView,
   setScanView,
+  syncUrlParams,
   defaultGroupIDs,
+  embedded = false,
 }: FilterCandidateListProps) => {
   const dispatch = useAppDispatch();
   const { data: allFilters = [], isLoading: filtersLoading } =
@@ -203,13 +347,16 @@ const FilterCandidateList = ({
   );
 
   const [searchParams] = useSearchParams();
-  const [linkProfile] = useState(
+  const [linkProfile] = useState<any>(
     () =>
-      linkedProfile(searchParams) ??
+      (!embedded ? linkedProfile(searchParams) : null) ??
       (defaultGroupIDs?.length ? { groupIDs: defaultGroupIDs } : null),
   );
   const [selectedScanningProfile, setSelectedScanningProfile] = useState<any>(
     linkProfile ?? defaultScanningProfile,
+  );
+  const [submittedGroupIDs, setSubmittedGroupIDs] = useState<number[]>(
+    selectedScanningProfile?.groupIDs ?? [],
   );
   const [gcnEventsParams, setGcnEventsParams] = useState<Record<string, any>>(
     {},
@@ -235,6 +382,7 @@ const FilterCandidateList = ({
   const {
     handleSubmit,
     getValues,
+    setValue,
     control,
     reset,
     formState: { errors },
@@ -282,21 +430,29 @@ const FilterCandidateList = ({
     reset(formValues(selectedScanningProfile));
     setScanView(selectedScanningProfile?.scanView ?? "objects");
     setGcnEvent(null);
-    selectGroups(selectedScanningProfile?.groupIDs || []);
+    const nextGroupIDs = selectedScanningProfile?.groupIDs || [];
+    setSubmittedGroupIDs(nextGroupIDs);
+    selectGroups(nextGroupIDs);
   };
 
-  // An edit replaces every profile with a copy, so keep the one already loaded.
+  // Hydrate the default scanning profile once on initial profile load so later
+  // preference updates (e.g. toggling "Cards open on") never wipe custom filters.
+  const hydratedDefaultProfile = useRef(
+    Boolean(linkProfile || defaultScanningProfile),
+  );
   useEffect(() => {
-    setSelectedScanningProfile(
-      (current: any) => current || defaultScanningProfile,
-    );
-  }, [defaultScanningProfile]);
+    if (hydratedDefaultProfile.current || !userProfile) return;
+    hydratedDefaultProfile.current = true;
+    if (defaultScanningProfile) {
+      setSelectedScanningProfile(defaultScanningProfile);
+    }
+  }, [userProfile, defaultScanningProfile]);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(resetForm, [selectedScanningProfile]);
 
   useEffect(() => {
-    selectGroups(getValues("groupIDs"));
+    selectGroups(submittedGroupIDs);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [groups]);
 
@@ -375,24 +531,39 @@ const FilterCandidateList = ({
         ? selectableFilters.filter((f: any) => filterIDs.includes(f.id))
         : allFilters.filter((f: any) => formData.groupIDs.includes(f.group_id));
     const searchedKey = searchedFilters.map((f: any) => f.id).join(",");
+    let effectiveScanView = scanView;
     if (searchedKey !== searchedFiltersKey) {
       setSearchedFiltersKey(searchedKey);
-      setScanView(
+      effectiveScanView =
         selectedScanningProfile?.scanView === "moving" ||
-          (searchedFilters.length > 0 &&
-            searchedFilters.every((f: any) => f.moving_objects))
+        (searchedFilters.length > 0 &&
+          searchedFilters.every((f: any) => f.moving_objects))
           ? "moving"
-          : "objects",
-      );
+          : "objects";
+      setScanView(effectiveScanView);
     }
     setSearchCount(searchCount + 1);
     setMoreFiltersOpen(false);
-    selectGroups(
+    const targetGroupIDs =
       filterIDs.length > 0
         ? selectableFilters
             .filter((f: any) => filterIDs.includes(f.id))
             .map((f: any) => f.group_id)
-        : formData.groupIDs,
+        : formData.groupIDs;
+    setSubmittedGroupIDs(targetGroupIDs);
+    selectGroups(targetGroupIDs);
+    // The URL cannot hold a skymap, and the search without it would mislead.
+    syncUrlParams(
+      formData.gcneventid || formData.localizationid
+        ? new URLSearchParams()
+        : buildScanUrlParams(
+            formData,
+            filterIDs,
+            savedGroupIDs,
+            showSavedGroups,
+            sorting,
+            effectiveScanView,
+          ),
     );
     setSearchParams({
       pageNumber: 1,
@@ -456,7 +627,7 @@ const FilterCandidateList = ({
     const startProfile = linkProfile ?? defaultScanningProfile;
     if (selectedScanningProfile !== startProfile) return;
     autoSearched.current = true;
-    if (startProfile?.groupIDs?.length) submit();
+    if (linkProfile || startProfile?.groupIDs?.length) submit();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [groups, userProfile, filtersLoading, selectedScanningProfile]);
 
@@ -515,6 +686,7 @@ const FilterCandidateList = ({
                   onChange={(newValue: Date | null) => {
                     newValue?.setSeconds(0, 0);
                     onChange(newValue);
+                    setValue("datesEdited", true);
                   }}
                   label={label}
                   ampm={useAMPM}
@@ -536,10 +708,7 @@ const FilterCandidateList = ({
               <GroupSelect
                 groups={scanGroups}
                 value={field.value}
-                onChange={(ids) => {
-                  field.onChange(ids);
-                  selectGroups(ids);
-                }}
+                onChange={field.onChange}
                 checkboxTestId="filteringFormGroupCheckbox"
                 textFieldProps={{ "data-testid": "scanGroupSelect" }}
                 sx={{ flex: 1, minWidth: 280 }}
@@ -883,7 +1052,7 @@ const FilterCandidateList = ({
                     name="filterOrigin"
                     control={control}
                     rules={{ validate: validateAnnotationFilter }}
-                    render={({ field: { onChange, value } }) => (
+                    render={({ field: { value } }) => (
                       <SearchableSelect
                         id="annotationFilteringOriginSelect"
                         label="Origin"
@@ -895,7 +1064,10 @@ const FilterCandidateList = ({
                         value={value}
                         onChange={(_event, origin) =>
                           origin
-                            ? onChange(origin)
+                            ? resetFields({
+                                filterOrigin: origin,
+                                ...(origin !== value && { filterKey: null }),
+                              })
                             : resetFields({
                                 filterOrigin: null,
                                 filterKey: null,
@@ -965,7 +1137,7 @@ const FilterCandidateList = ({
                     name="sortingOrigin"
                     control={control}
                     rules={{ validate: validateSorting }}
-                    render={({ field: { onChange, value } }) => (
+                    render={({ field: { value } }) => (
                       <SearchableSelect
                         id="annotationSortingOriginSelect"
                         label="Origin"
@@ -977,7 +1149,10 @@ const FilterCandidateList = ({
                         value={value}
                         onChange={(_event, origin) =>
                           origin
-                            ? onChange(origin)
+                            ? resetFields({
+                                sortingOrigin: origin,
+                                ...(origin !== value && { sortingKey: null }),
+                              })
                             : resetFields({
                                 sortingOrigin: null,
                                 sortingKey: null,
@@ -1040,7 +1215,14 @@ const FilterCandidateList = ({
           </Box>
           <Box sx={{ display: "flex", justifyContent: "flex-end", mt: 1 }}>
             <Tooltip title="Reset all filters and search parameters to default (or selected profile)">
-              <Button onClick={resetForm} endIcon={<RestartAltIcon />}>
+              <Button
+                onClick={() => {
+                  if (!embedded && linkProfile === selectedScanningProfile)
+                    setSelectedScanningProfile(defaultScanningProfile ?? null);
+                  else resetForm();
+                }}
+                endIcon={<RestartAltIcon />}
+              >
                 Reset
               </Button>
             </Tooltip>

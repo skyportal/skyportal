@@ -101,6 +101,7 @@ const SaveCandidateButton = ({
         variant={quickSave ? "contained" : "outlined"}
         size="small"
         disableElevation
+        disabled={isLoading}
       >
         <Tooltip
           title={
@@ -113,17 +114,19 @@ const SaveCandidateButton = ({
             onClick={() =>
               quickSave ? save(filterGroups.map((g) => g.id)) : openDialog()
             }
+            disabled={isLoading}
             name={`initialSaveCandidateButton${candidate.id}`}
             data-testid={`saveCandidateButton_${candidate.id}`}
             sx={compactSx}
           >
-            Save
+            {isLoading ? "Saving…" : "Save"}
           </Button>
         </Tooltip>
         {quickSave && (
           <Button
             aria-haspopup="menu"
             aria-label="More save options"
+            disabled={isLoading}
             name={`saveCandidateButtonDropDownArrow${candidate.id}`}
             onClick={(event: MouseEvent<HTMLElement>) =>
               setMenuAnchor(event.currentTarget)
@@ -143,6 +146,7 @@ const SaveCandidateButton = ({
           <MenuItem
             key={label}
             dense
+            disabled={isLoading}
             {...{ name: `buttonMenuOption${candidate.id}_${label}` }}
             onClick={() => {
               setMenuAnchor(null);
@@ -170,10 +174,11 @@ const SaveCandidateButton = ({
           <Button onClick={() => setDialogOpen(false)}>Cancel</Button>
           <Button
             secondary
+            disabled={isLoading}
             onClick={onSubmit}
             name={`finalSaveCandidateButton${candidate.id}`}
           >
-            Save
+            {isLoading ? "Saving…" : "Save"}
           </Button>
         </DialogActions>
       </Dialog>

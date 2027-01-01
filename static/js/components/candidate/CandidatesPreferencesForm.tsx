@@ -371,7 +371,7 @@ const CandidatesPreferencesForm = ({
                 name="sortingOrigin"
                 control={control}
                 rules={{ validate: validateSorting }}
-                render={({ field: { onChange, value } }) => (
+                render={({ field: { value } }) => (
                   <SearchableSelect
                     id="profileAnnotationSortingOriginSelect"
                     label="Origin"
@@ -382,7 +382,10 @@ const CandidatesPreferencesForm = ({
                     value={value}
                     onChange={(_event, origin) =>
                       origin
-                        ? onChange(origin)
+                        ? resetFields({
+                            sortingOrigin: origin,
+                            ...(origin !== value && { sortingKey: null }),
+                          })
                         : resetFields({
                             sortingOrigin: null,
                             sortingKey: null,

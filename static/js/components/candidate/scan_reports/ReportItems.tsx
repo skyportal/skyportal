@@ -103,9 +103,7 @@ const ReportItem = ({ reportId, isMultiGroup }: ReportItemProps) => {
             {hasGcnMatch && (
               <FieldTitle sx={{ flex: 1 }}>&delta;t (d)</FieldTitle>
             )}
-            {hasGcnMatch && (
-              <FieldTitle sx={{ flex: 1 }}>sep (\u2032)</FieldTitle>
-            )}
+            {hasGcnMatch && <FieldTitle sx={{ flex: 1 }}>sep (′)</FieldTitle>}
             {hasGcnMatch && <FieldTitle>in GCN?</FieldTitle>}
             <FieldTitle sx={{ flex: 1 }}>previous mag</FieldTitle>
             <FieldTitle sx={{ flex: 1 }}>current mag</FieldTitle>
