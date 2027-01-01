@@ -1,5 +1,5 @@
 import { useGetProfileQuery } from "../../ducks/profile";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Grid from "@mui/material/Grid";
 import Typography from "@mui/material/Typography";
 import Paper from "@mui/material/Paper";
@@ -78,16 +78,29 @@ const ObservabilityPage = ({ route }: ObservabilityPageProps) => {
     )
     .map((t: any) => ({ id: t.id, name: t.nickname || t.name }));
 
+  const pageCount = Math.ceil((groundTelescopes?.length ?? 0) / 16);
+  const totalPages = Math.max(1, pageCount);
+  const currentPage = Math.min(page, totalPages);
+
+  useEffect(() => {
+    if (telescopeList.length > 0 && page > totalPages) {
+      setPage(totalPages);
+    }
+  }, [telescopeList.length, page, totalPages]);
+
   const pagedTelescopeIds: number[] = groundTelescopes
     ? groundTelescopes
-        .slice((page - 1) * 16, page * 16)
+        .slice((currentPage - 1) * 16, currentPage * 16)
         .map((telescope: any) => telescope.id)
     : [];
 
-  const { data: ephemerides = {}, isFetching } = useGetEphemeridesQuery(
-    pagedTelescopeIds,
-    { skip: pagedTelescopeIds.length === 0 },
-  );
+  const {
+    data: ephemerides = {},
+    isFetching,
+    isError,
+  } = useGetEphemeridesQuery(pagedTelescopeIds, {
+    skip: pagedTelescopeIds.length === 0,
+  });
 
   const loading = isFetching;
 
@@ -103,8 +116,8 @@ const ObservabilityPage = ({ route }: ObservabilityPageProps) => {
           <div className={classes.preferencesContent}>
             <ObservabilityPreferences />
             <Pagination
-              count={Math.ceil(groundTelescopes?.length / 16)}
-              page={page}
+              count={pageCount}
+              page={currentPage}
               onChange={(_event, value) => setPage(value)}
             />
           </div>
@@ -170,6 +183,15 @@ const ObservabilityPage = ({ route }: ObservabilityPageProps) => {
             <Paper>
               <Typography variant="h6" style={{ margin: "1rem" }}>
                 Loading Plots...
+              </Typography>
+            </Paper>
+          </Grid>
+        )}
+        {!loading && isError && pagedTelescopeIds.length > 0 && (
+          <Grid size={{ md: 12, sm: 12 }}>
+            <Paper>
+              <Typography variant="h6" color="error" style={{ margin: "1rem" }}>
+                Failed to load ephemeris plots.
               </Typography>
             </Paper>
           </Grid>

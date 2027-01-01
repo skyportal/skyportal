@@ -5,6 +5,7 @@ import pytest
 from skyportal.utils.tns import (
     SNCOSMO_TO_TNSFILTER,
     SURVEYS,
+    TNS_OTHER_FILTER_ID,
     TNSFILTER_TO_SNCOSMO,
     get_tns_headers,
     get_tns_object_id_and_data_source_id,
@@ -58,6 +59,34 @@ def test_roman_filters_map_both_ways():
     for name, tns_id in ids.items():
         assert SNCOSMO_TO_TNSFILTER[name] == tns_id
         assert TNSFILTER_TO_SNCOSMO[tns_id] == [name]
+
+
+def test_object_id_jwst_has_no_data_source():
+    obj_id = "JWST-J100027.62+022038.1"
+    assert get_tns_object_id_and_data_source_id(obj_id, []) == (obj_id, None)
+
+
+def test_jwst_filters_map_both_ways():
+    ids = {
+        "f115w": 102,
+        "f150w": 103,
+        "f182m": 108,
+        "f200w": 100,
+        "f210m": 109,
+        "f277w": 104,
+        "f335m": 106,
+        "f356w": 105,
+        "f410m": 107,
+        "f444w": 101,
+    }
+    for name, tns_id in ids.items():
+        assert SNCOSMO_TO_TNSFILTER[name] == tns_id
+        assert TNSFILTER_TO_SNCOSMO[tns_id] == [name]
+
+
+def test_filters_unknown_to_tns_are_reported_as_other_but_not_read_back():
+    assert SNCOSMO_TO_TNSFILTER["f090w"] == TNS_OTHER_FILTER_ID
+    assert TNS_OTHER_FILTER_ID not in TNSFILTER_TO_SNCOSMO
 
 
 def test_object_id_lsst_variants_normalize():

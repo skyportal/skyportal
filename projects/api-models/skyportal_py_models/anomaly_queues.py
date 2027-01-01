@@ -95,7 +95,7 @@ class AnomalyCommentFlag(BaseModel):
 
 
 class AnomalyLookAlike(BaseModel):
-    """A source resembling some that the group marked interesting."""
+    """A source resembling some marked interesting or flagged by a comment."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -122,7 +122,8 @@ class AnomalyQueueResponse(BaseModel):
     )
     look_alikes: list[AnomalyLookAlike] = Field(
         default_factory=list,
-        description="Sources that a broker finds similar to at least two marked interesting.",
+        description="Sources that a broker finds similar to at least two marked "
+        "interesting or flagged by a comment.",
     )
     active: bool
     metric_id: int | None = None

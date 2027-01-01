@@ -2,6 +2,10 @@ import type { ReactNode } from "react";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
 import Tooltip from "@mui/material/Tooltip";
+import CheckIcon from "@mui/icons-material/Check";
+import { showNotification } from "baselayer/components/Notifications";
+import { useAppDispatch } from "../../types/hooks";
+import Button from "../Button";
 import {
   HostChip,
   brokerHostSummary,
@@ -9,7 +13,12 @@ import {
   type HostSummary,
 } from "../broker/BrokerHostChip";
 import FieldLabel from "./FieldLabel";
-import { useAddHostMutation, useRemoveHostMutation } from "../../ducks/source";
+import { REDSHIFT_TYPES } from "./SourceRedshift";
+import {
+  useAddHostMutation,
+  useRemoveHostMutation,
+  useUpdateSourceMutation,
+} from "../../ducks/source";
 import type { BrokerHost } from "../../ducks/brokers";
 
 const sameName = (a?: string | null, b?: string | null) =>
@@ -19,6 +28,45 @@ const sameName = (a?: string | null, b?: string | null) =>
 
 const formatKpc = (kpc: number) =>
   kpc >= 1000 ? `${(kpc / 1000).toFixed(1)} Mpc` : `${kpc.toFixed(1)} kpc`;
+
+const validRedshiftType = (zType: string | null | undefined) =>
+  REDSHIFT_TYPES.some(({ value }) => value === zType) ? zType : null;
+
+const floatsMatch = (
+  a: number | null | undefined,
+  b: number | null | undefined,
+) => {
+  if (a == null && b == null) return true;
+  if (a == null || b == null) return false;
+  return Math.abs(a - b) <= 1e-9;
+};
+
+const matchesSourceRedshift = (
+  source: {
+    redshift?: number | null;
+    redshift_error?: number | null;
+    redshift_type?: string | null;
+  },
+  host: HostSummary,
+) => {
+  if (source.redshift == null || host.z == null) return false;
+  return (
+    floatsMatch(source.redshift, host.z) &&
+    floatsMatch(source.redshift_error, host.zErr) &&
+    (source.redshift_type ?? null) === validRedshiftType(host.zType)
+  );
+};
+
+const hostRedshiftOrigin = (host: HostSummary) => {
+  const label =
+    host.catalog && host.name && host.name !== host.catalog
+      ? `${host.catalog} ${host.name}`
+      : host.name;
+  const sourceLabel =
+    host.tag ??
+    (host.heading && host.heading !== "Assigned" ? host.heading : null);
+  return sourceLabel ? `${sourceLabel} host (${label})` : `Host (${label})`;
+};
 
 const Group = ({ label, children }: { label: string; children: ReactNode }) => (
   <Box
@@ -40,6 +88,52 @@ interface SourceHostProps {
   brokerName?: string | undefined;
   isReadOnly: boolean;
 }
+
+const SetHostRedshiftButton = ({
+  source,
+  host,
+  onDone,
+}: {
+  source: SourceHostProps["source"];
+  host: HostSummary;
+  onDone: () => void;
+}) => {
+  const dispatch = useAppDispatch();
+  const [updateSource, { isLoading }] = useUpdateSourceMutation();
+  const isCurrent = matchesSourceRedshift(source, host);
+
+  return (
+    <Button
+      primary={!isCurrent}
+      secondary={isCurrent}
+      size="small"
+      fullWidth
+      disabled={isCurrent || isLoading}
+      endIcon={isCurrent ? <CheckIcon fontSize="small" /> : undefined}
+      data-testid="setHostRedshiftButton"
+      onClick={async () => {
+        const result = await updateSource({
+          id: source.id,
+          payload: {
+            redshift: host.z,
+            redshift_error: host.zErr ?? null,
+            redshift_origin: hostRedshiftOrigin(host),
+            redshift_type: validRedshiftType(host.zType),
+          },
+        });
+        if ("error" in result) return;
+        dispatch(showNotification("Source redshift successfully updated."));
+        onDone();
+      }}
+    >
+      {isCurrent
+        ? "Current source redshift"
+        : isLoading
+          ? "Setting redshift..."
+          : "Set as source redshift"}
+    </Button>
+  );
+};
 
 const SourceHost = ({
   source,
@@ -77,6 +171,12 @@ const SourceHost = ({
   const broker = brokerHost && brokerHostSummary(brokerHost, brokerName);
   const otherBroker =
     assigned && broker && !sameName(broker.name, assigned.name);
+  const suggestedBroker: HostSummary | null =
+    !assigned && broker ? { ...broker, suggested: true } : null;
+  const secondaryBroker: HostSummary | null =
+    otherBroker && broker
+      ? { ...broker, tag: undefined, heading: brokerName }
+      : null;
 
   if (!assigned && !broker && nearby.length === 0) return null;
 
@@ -102,16 +202,54 @@ const SourceHost = ({
         {assigned && (
           <HostChip
             host={assigned}
+            testId="assignedHostChip"
             onDelete={isReadOnly ? undefined : () => removeHost(source.id)}
+            popoverAction={
+              !isReadOnly && assigned.z != null
+                ? (close) => (
+                    <SetHostRedshiftButton
+                      source={source}
+                      host={assigned}
+                      onDone={close}
+                    />
+                  )
+                : undefined
+            }
           />
         )}
-        {!assigned && broker && (
-          <HostChip host={{ ...broker, suggested: true }} />
+        {suggestedBroker && (
+          <HostChip
+            host={suggestedBroker}
+            testId="brokerHostChip"
+            popoverAction={
+              !isReadOnly && suggestedBroker.z != null
+                ? (close) => (
+                    <SetHostRedshiftButton
+                      source={source}
+                      host={suggestedBroker}
+                      onDone={close}
+                    />
+                  )
+                : undefined
+            }
+          />
         )}
-        {otherBroker && (
+        {secondaryBroker && (
           <Group label={brokerName}>
             <HostChip
-              host={{ ...broker, tag: undefined, heading: brokerName }}
+              host={secondaryBroker}
+              testId="brokerHostChip"
+              popoverAction={
+                !isReadOnly && secondaryBroker.z != null
+                  ? (close) => (
+                      <SetHostRedshiftButton
+                        source={source}
+                        host={secondaryBroker}
+                        onDone={close}
+                      />
+                    )
+                  : undefined
+              }
             />
           </Group>
         )}

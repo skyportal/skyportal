@@ -4,7 +4,11 @@ from datetime import timedelta
 import pytest
 import sqlalchemy as sa
 
-from skyportal.facility_apis.roman import analysis_parameters, commit_photometry
+from skyportal.facility_apis.analysis_photometry import (
+    commit_photometry,
+    photometry_data,
+)
+from skyportal.facility_apis.roman import analysis_parameters
 from skyportal.handlers.api.analysis import start_request_timeout_message
 from skyportal.models import (
     AnalysisService,
@@ -26,6 +30,9 @@ POINTS = [
         "flux": flux,
         "fluxerr": 45.0,
         "zp": 31.4,
+        "ref_flux": 3000.0,
+        "ref_fluxerr": 30.0,
+        "ref_zp": 31.4,
         "obs_id": f"r0104301001001006001_{n:04d}_wfi03_f146",
         "templates": ["r0104301001001001001_0001_wfi03_f146"],
         "zp_stars": 12,
@@ -79,6 +86,14 @@ def roman_allocation(public_group, public_analysis_service):
     )
     yield allocation
     AllocationFactory.teardown(allocation)
+
+
+def test_points_without_a_reference_flux_are_saved(roman_allocation, public_source):
+    request = FollowupRequest(obj_id=public_source.id, allocation=roman_allocation)
+    without = {k: v for k, v in POINTS[0].items() if not k.startswith("ref_")}
+    assert "ref_flux" not in photometry_data([without], request)
+    hidden = {**POINTS[0], "ref_flux": None, "ref_fluxerr": None}
+    assert photometry_data([hidden, POINTS[1]], request)["ref_flux"] == [None, 3000.0]
 
 
 def submit(allocation, source, token):
@@ -148,6 +163,9 @@ def test_photometry_of_a_finished_analysis_is_saved(
     # nJy to the microjansky-based zero point SkyPortal stores
     assert [p["flux"] * 10 ** (0.4 * (31.4 - p["zp"])) for p in saved] == pytest.approx(
         [818.7, -20.0]
+    )
+    assert [p["tot_flux"] * 10 ** (0.4 * (31.4 - p["zp"])) for p in saved] == (
+        pytest.approx([3818.7, 2980.0])
     )
     assert all(p["origin"] == "fp" for p in saved)
     assert saved[0]["altdata"]["obs_id"] == POINTS[0]["obs_id"]

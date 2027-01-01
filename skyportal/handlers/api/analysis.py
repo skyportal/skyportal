@@ -898,6 +898,7 @@ async def post_analysis_async(
     show_plots=False,
     show_corner=False,
     input_filters=None,
+    unstored_inputs=None,
 ):
     """Async equivalent of ``post_analysis``.
 
@@ -905,6 +906,9 @@ async def post_analysis_async(
     ``AsyncSession``. The background HTTP call (via ``IOLoop.run_in_executor``)
     is still dispatched here; its done-callback is a plain sync function that
     can run after the request has ended, so it opens its own ``new_session``.
+
+    ``unstored_inputs`` replace or join the inputs the service receives, and are
+    not saved with the analysis.
     """
 
     # `author` and `current_user` are passed in but may originate from a
@@ -1123,7 +1127,7 @@ async def post_analysis_async(
         call_external_analysis_service,
         analysis_service_url,
         callback_url,
-        inputs=inputs,
+        inputs={**inputs, **(unstored_inputs or {})},
         authentication_type=analysis_service_authentication_type,
         authinfo=analysis_service_authinfo,
         callback_method="POST",

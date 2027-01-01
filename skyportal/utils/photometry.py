@@ -1,6 +1,10 @@
 import numpy as np
 
-from skyportal.models.photometry import PHOT_ZP, REDUCED_IMAGE_ORIGIN
+from skyportal.models.photometry import (
+    PHOT_ZP,
+    REDUCED_IMAGE_ORIGIN,
+    STACKED_ORIGIN,
+)
 
 # Origins written by forced-photometry services and by alert packets' fp_hists.
 FORCED_PHOTOMETRY_ORIGINS = frozenset(
@@ -11,6 +15,7 @@ FORCED_PHOTOMETRY_ORIGINS = frozenset(
         "forced photometry",
         "forcedphot",
         REDUCED_IMAGE_ORIGIN,
+        STACKED_ORIGIN,
     }
 )
 

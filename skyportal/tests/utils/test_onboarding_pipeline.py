@@ -4,12 +4,14 @@ import uuid
 import pytest
 import sqlalchemy as sa
 
+from skyportal.handlers.api.internal.profile import _login_account
 from skyportal.models import DBSession, GroupUser, Invitation, StreamUser, User
 from skyportal.onboarding import (
     cfg,
     create_user,
     get_username,
     resolve_user,
+    save_login_details,
     setup_invited_user_permissions,
     user_details,
 )
@@ -478,8 +480,18 @@ def test_user_details_does_not_overwrite_protected_fields(user, cleanup_users):
 class FakeSocialAuth:
     """A stored (provider, uid) -> user association."""
 
-    def __init__(self, provider, uid, user):
+    def __init__(self, provider, uid, user, extra_data=None):
         self.provider, self.uid, self.user = provider, uid, user
+        self.extra_data = extra_data
+        self.save_count = 0
+
+    def set_extra_data(self, extra_data=None):
+        if extra_data and self.extra_data != extra_data:
+            if self.extra_data and not isinstance(self.extra_data, str):
+                self.extra_data.update(extra_data)
+            else:
+                self.extra_data = dict(extra_data)
+            self.save_count += 1
 
 
 def test_resolve_user_joins_on_provider_and_subject(user):
@@ -613,3 +625,99 @@ def test_create_user_refuses_a_login_of_another_account(
             f"sub-{uuid.uuid4().hex[:8]}",
             user=user,
         )
+
+
+def test_create_user_links_a_second_account_on_the_same_provider(
+    invitations_enabled, user, user2
+):
+    strategy = FakeStrategy()
+    first_sub = f"sub-gmail-{uuid.uuid4().hex[:8]}"
+    second_sub = f"sub-umn-{uuid.uuid4().hex[:8]}"
+    strategy.storage.user.social_auths[("google-oauth2", first_sub)] = FakeSocialAuth(
+        "google-oauth2", first_sub, user, extra_data={"email": "alice@gmail.com"}
+    )
+    user2.contact_email = f"alice{uuid.uuid4().hex[:8]}@umn.edu"
+    DBSession().commit()
+
+    second_details = details_for("alice", email=user2.contact_email)
+    username_result = get_username(
+        strategy,
+        second_details,
+        FakeBackend(name="google-oauth2"),
+        second_sub,
+        user=user,
+        response={"email_verified": True},
+    )
+    assert username_result["username"] == user.username
+
+    result = create_user(
+        strategy,
+        second_details,
+        FakeBackend(name="google-oauth2"),
+        second_sub,
+        user=user,
+        response={"email_verified": True},
+    )
+    assert result["is_new"] is False
+    assert result["user"].id == user.id
+    assert "social" not in result
+
+
+def test_save_login_details_records_email_and_preserves_extra_data(user):
+    social = FakeSocialAuth(
+        "google-oauth2",
+        "sub-123",
+        user,
+        extra_data={"access_token": "secret-token"},
+    )
+    save_login_details(
+        FakeStrategy(),
+        {"email": "alice@umn.edu", "username": "alice"},
+        FakeBackend(),
+        social=social,
+    )
+
+    assert social.extra_data == {
+        "access_token": "secret-token",
+        "email": "alice@umn.edu",
+        "username": "alice",
+    }
+    assert social.save_count == 1
+
+    # Re-running with the same details does not trigger a redundant write.
+    save_login_details(
+        FakeStrategy(),
+        {"email": "alice@umn.edu", "username": "alice"},
+        FakeBackend(),
+        social=social,
+    )
+    assert social.save_count == 1
+
+    # Updating the email writes the new value.
+    save_login_details(
+        FakeStrategy(),
+        {"email": "alice.new@umn.edu", "username": "alice"},
+        FakeBackend(),
+        social=social,
+    )
+    assert social.extra_data["email"] == "alice.new@umn.edu"
+    assert social.save_count == 2
+
+
+def test_save_login_details_ignores_missing_social():
+    save_login_details(
+        FakeStrategy(),
+        {"email": "alice@umn.edu"},
+        FakeBackend(),
+        social=None,
+    )
+
+
+def test_login_account_prefers_email_and_hides_opaque_uids():
+    assert (
+        _login_account("10987654321", {"email": "alice@umn.edu", "username": "alice"})
+        == "alice@umn.edu"
+    )
+    assert _login_account("10987654321", {"username": "octocat"}) == "octocat"
+    assert _login_account("alice@gmail.com", None) == "alice@gmail.com"
+    assert _login_account("10987654321", {"access_token": "secret"}) is None

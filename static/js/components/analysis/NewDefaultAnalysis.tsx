@@ -119,12 +119,12 @@ const NewDefaultAnalysis = ({
   );
   const [classificationName, setClassificationName] = useState("");
   const [probability, setProbability] = useState("0.9");
-  const [triggerGroupId, setTriggerGroupId] = useState<number | "">(
-    serviceGroups[0]?.id ?? "",
+  const [triggerGroupId, setTriggerGroupId] = useState<number | "" | null>(
+    null,
   );
-  const [groupIds, setGroupIds] = useState<number[]>(
-    serviceGroups.map((g) => g.id),
-  );
+  const [groupIds, setGroupIds] = useState<number[] | null>(null);
+  const effectiveTriggerGroupId = triggerGroupId ?? serviceGroups[0]?.id ?? "";
+  const effectiveGroupIds = groupIds ?? serviceGroups.map((g) => g.id);
   const [dailyLimit, setDailyLimit] = useState("10");
   const [paramsData, setParamsData] = useState<Record<string, any>>(() =>
     initialParamsData(serviceParams),
@@ -146,11 +146,11 @@ const NewDefaultAnalysis = ({
         ],
       };
     } else {
-      if (!triggerGroupId) {
+      if (!effectiveTriggerGroupId) {
         dispatch(showNotification("Select a trigger group", "error"));
         return;
       }
-      source_filter = { group_id: Number(triggerGroupId) };
+      source_filter = { group_id: Number(effectiveTriggerGroupId) };
     }
 
     // Assemble default_analysis_parameters from the service-aligned fields.
@@ -167,7 +167,7 @@ const NewDefaultAnalysis = ({
       body: {
         source_filter,
         default_analysis_parameters,
-        group_ids: groupIds,
+        group_ids: effectiveGroupIds,
         // optional: omit when blank so the API default (10) applies
         ...(dailyLimit.trim() !== ""
           ? { daily_limit: Number(dailyLimit) }
@@ -285,7 +285,9 @@ const NewDefaultAnalysis = ({
           className={classes.field}
           label="Trigger group"
           options={serviceGroups}
-          value={triggerGroupId === "" ? null : triggerGroupId}
+          value={
+            effectiveTriggerGroupId === "" ? null : effectiveTriggerGroupId
+          }
           onChange={(id: number | null) => setTriggerGroupId(id ?? "")}
         />
       )}
@@ -305,7 +307,7 @@ const NewDefaultAnalysis = ({
         label="Share results with groups"
         multiple
         options={serviceGroups}
-        value={groupIds}
+        value={effectiveGroupIds}
         onChange={setGroupIds}
       />
 
