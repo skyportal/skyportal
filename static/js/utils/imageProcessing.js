@@ -493,7 +493,8 @@ export function bytes2image(
   const { rotpa, cd } = decoded;
   let data = Array.from(decoded.data);
 
-  const northUp = survey.toLowerCase() === "roman" && rotated && cd;
+  const northUp =
+    ["roman", "jwst"].includes(survey.toLowerCase()) && rotated && cd;
   if (northUp) {
     // Fill masked pixels first, or the interpolation spreads them.
     data = cleanupImage(data);

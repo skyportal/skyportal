@@ -71,6 +71,7 @@ const ALERT_COLLECTIONS: Record<string, string> = {
   ARGUS: "ARGUS_alerts",
   ASKAP: "ASKAP_alerts",
   ROMAN: "ROMAN_alerts",
+  JWST: "JWST_alerts",
 };
 
 const useStyles = makeStyles()((_theme) => ({

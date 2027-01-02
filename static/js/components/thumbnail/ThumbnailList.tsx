@@ -45,7 +45,9 @@ export const SURVEY_FIELD_OF_VIEW_ARCSEC: Record<string, number> = {
 };
 
 const formatFieldOfView = (arcsec: number) =>
-  arcsec >= 60 ? `${Math.round(arcsec / 60)}′` : `${Math.round(arcsec)}″`;
+  arcsec >= 60
+    ? `${Math.round(arcsec / 60)}′`
+    : `${arcsec < 10 ? Number(arcsec.toFixed(1)) : Math.round(arcsec)}″`;
 
 export const isPlaceholder = (src?: string | null) =>
   !src ||

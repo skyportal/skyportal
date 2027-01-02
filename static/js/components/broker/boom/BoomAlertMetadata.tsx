@@ -45,8 +45,8 @@ const COLUMNS = (survey: string): Column[] => {
   const isDECAM = survey === "DECAM";
   const isARGUS = survey === "ARGUS";
   const isASKAP = survey === "ASKAP";
-  const isROMAN = survey === "ROMAN";
-  const hasProgramid = !isLSST && !isDECAM && !isARGUS && !isASKAP && !isROMAN;
+  const isSpace = ["ROMAN", "JWST"].includes(survey);
+  const hasProgramid = !isLSST && !isDECAM && !isARGUS && !isASKAP && !isSpace;
   const [magLabel, magErrLabel] = MAG_LABELS[survey] ?? ["magpsf", "sigmapsf"];
   const signField = isARGUS ? "isFluxPositive" : "isdiffpos";
   const realBogusField = hasProgramid
@@ -120,6 +120,15 @@ const COLUMNS = (survey: string): Column[] => {
           {
             label: "alertCadence",
             value: ({ raw }: Row) => raw?.alertCadence,
+            format: str,
+          },
+        ]
+      : []),
+    ...(isSpace
+      ? [
+          {
+            label: "stack",
+            value: ({ raw }: Row) => raw?.candidate?.lane,
             format: str,
           },
         ]

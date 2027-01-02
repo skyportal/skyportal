@@ -311,6 +311,8 @@ const CADENCE_SIZE_SCALE: Record<string, number> = {
   "15m": 1,
   "1h": 1.3,
   "1d": 1.6,
+  "7d": 1.9,
+  "30d": 2.2,
 };
 const CADENCE_OPACITY: Record<string, number> = { "1s": 0.35, "1m": 0.6 };
 const GREYED_RGB = [170, 170, 170];

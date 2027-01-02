@@ -355,7 +355,10 @@ SURVEYS = {
         "regex": f"{OBJECT_ID_PATTERNS['ROMAN']}|{ROMAN_TRANSIENT_ID_PATTERN}",
     },
     # TNS has no data source for JWST: its transients go under the reporting group.
-    "JWST": {"discovery_data_source_id": None, "regex": JWST_TRANSIENT_ID_PATTERN},
+    "JWST": {
+        "discovery_data_source_id": None,
+        "regex": f"{OBJECT_ID_PATTERNS['JWST']}|{JWST_TRANSIENT_ID_PATTERN}",
+    },
 }
 
 

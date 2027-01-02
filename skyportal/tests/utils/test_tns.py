@@ -61,8 +61,10 @@ def test_roman_filters_map_both_ways():
         assert TNSFILTER_TO_SNCOSMO[tns_id] == [name]
 
 
-def test_object_id_jwst_has_no_data_source():
-    obj_id = "JWST-J100027.62+022038.1"
+@pytest.mark.parametrize(
+    "obj_id", ["JWST-J100027.62+022038.1", "JWST-8000001000000002"]
+)
+def test_object_id_jwst_has_no_data_source(obj_id):
     assert get_tns_object_id_and_data_source_id(obj_id, []) == (obj_id, None)
 
 

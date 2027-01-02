@@ -7,15 +7,17 @@ OBJECT_ID_PATTERNS = {
     "ARGUS": r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
     "ASKAP": r"ASKAP-\d+$",
     "ROMAN": r"ROMAN-\d+$",
+    "JWST": r"JWST-\d+$",
 }
 
 ROMAN_TRANSIENT_ID_PATTERN = r"Roman-J\d{6}\.\d{2}[+-]\d{6}\.\d$"
 JWST_TRANSIENT_ID_PATTERN = r"JWST-J\d{6}\.\d{2}[+-]\d{6}\.\d$"
 
 # Ids from space-based imaging, whose PSF resolves neighbours that ground-based
-# seeing blends: Roman's catalog ids, and the transient names of Roman and JWST.
+# seeing blends: the catalog ids and the transient names of Roman and JWST.
 SPACE_BASED_ID_PATTERNS = (
     OBJECT_ID_PATTERNS["ROMAN"],
+    OBJECT_ID_PATTERNS["JWST"],
     ROMAN_TRANSIENT_ID_PATTERN,
     JWST_TRANSIENT_ID_PATTERN,
 )
@@ -34,7 +36,7 @@ def match_radius_arcsec(obj_id, other_id, default):
 
 
 # Surveys whose instrument is not named after the survey.
-INSTRUMENT_PER_SURVEY = {"DECAM": "DECam"}
+INSTRUMENT_PER_SURVEY = {"DECAM": "DECam", "JWST": "JWST_NIRCAM"}
 
 
 def instrument_name(survey):

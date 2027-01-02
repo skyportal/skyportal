@@ -249,7 +249,7 @@ def _programids(kwargs, survey):
     return list(permissions.get(survey) or [])
 
 
-NO_PROGRAMID_SURVEYS = {"LSST", "DECAM", "ARGUS", "ASKAP", "ROMAN"}
+NO_PROGRAMID_SURVEYS = {"LSST", "DECAM", "ARGUS", "ASKAP", "ROMAN", "JWST"}
 ALL_ZTF_PROGRAMIDS = [1, 2, 3]
 DENY_ALL = {"_id": {"$in": []}}
 
@@ -388,13 +388,16 @@ def _decam_to_standard(record):
 
 _ARGUS_BANDS = {1: "beta", 2: "rho"}
 _AB_NJY_ZEROPOINT = 31.4
-_ARGUS_LANES = ((30, "1s"), (450, "1m"), (1800, "15m"), (43200, "1h"))
+_LANES = ((30, "1s"), (450, "1m"), (1800, "15m"), (43200, "1h"))
 
 
-def _argus_lane(cadence):
+def _lane(cadence):
+    """How long the images behind a point span, from ``cadence`` in seconds:
+    "1s" to "1h" for Argus, and days, as in "7d", for it and for stacks."""
     if cadence is None:
         return None
-    return next((lane for limit, lane in _ARGUS_LANES if cadence < limit), "1d")
+    days = f"{max(round(cadence / 86400), 1)}d"
+    return next((lane for limit, lane in _LANES if cadence < limit), days)
 
 
 def _argus_to_standard(record):
@@ -405,7 +408,7 @@ def _argus_to_standard(record):
     candidate.setdefault("cadence", record.get("alertCadence"))
     for p in [candidate, *(record.get("prv_candidates") or [])]:
         p.setdefault("band", _ARGUS_BANDS.get(p.get("filter")))
-        p.setdefault("lane", _argus_lane(p.get("cadence")))
+        p.setdefault("lane", _lane(p.get("cadence")))
         mag, mag_err = p.get("psfMagnitudeDif"), p.get("psfMagnitudeDifErr")
         if mag is None or mag_err is None or not math.isfinite(mag + mag_err):
             continue
@@ -442,14 +445,40 @@ _TO_STANDARD = {
     "ARGUS": _argus_to_standard,
     "ASKAP": _askap_to_standard,
 }
+# Alerts of stacks only have a difference cutout, so single images go first: these
+# have no cadence, which sorts before any number.
 _BRIGHTEST_FIRST = {
     "DECAM": {"candidate.magap": 1},
     "ARGUS": {"candidate.psfMagnitudeDif": 1},
     "ASKAP": {"candidate.flux_peak": -1},
+    "ROMAN": {"candidate.cadence": 1, "candidate.magpsf": 1},
+    "JWST": {"candidate.cadence": 1, "candidate.magpsf": 1},
 }
 
 
+def _add_stacks(record):
+    """The points of stacks, which BOOM keeps apart, join those of single images."""
+    if not isinstance(record, dict):
+        return record
+    for key, stacked in (
+        ("prv_candidates", "stack_candidates"),
+        ("fp_hists", "stack_fp_hists"),
+    ):
+        points = record.pop(stacked, None)
+        if points:
+            record[key] = [*(record.get(key) or []), *points]
+    for p in [
+        record.get("candidate") or {},
+        *(record.get("prv_candidates") or []),
+        *(record.get("fp_hists") or []),
+    ]:
+        if p.get("cadence"):
+            p.setdefault("lane", _lane(p["cadence"]))
+    return record
+
+
 def _to_standard(survey, record):
+    record = _add_stacks(record)
     convert = _TO_STANDARD.get(survey)
     return convert(record) if convert else record
 
@@ -516,6 +545,7 @@ def _boom_photometry_to_prv(photometry, forced=False):
                 "dec": p.get("dec"),
                 "programid": p.get("programid", 1),
                 "candid": p.get("candid"),
+                "lane": _lane(p.get("cadence")),
             }
         )
     return prv
@@ -1011,7 +1041,7 @@ class BOOMBROKER(BrokerAPI):
 
     parallel_ingestion = True  # shared Kafka consumer group
 
-    surveys = ["ZTF", "LSST", "DECAM", "ARGUS", "ASKAP", "ROMAN"]
+    surveys = ["ZTF", "LSST", "DECAM", "ARGUS", "ASKAP", "ROMAN", "JWST"]
     filter_kind = "pipeline"
     # cone_search returns BOOM's reference catalogs (Gaia/PS1/AllWISE, ...).
     cross_match_catalogs = True
@@ -1284,6 +1314,8 @@ class BOOMBROKER(BrokerAPI):
                     "prv_candidates": "$aux.prv_candidates",
                     "prv_nondetections": "$aux.prv_nondetections",
                     "fp_hists": "$aux.fp_hists",
+                    "stack_candidates": "$aux.stack_candidates",
+                    "stack_fp_hists": "$aux.stack_fp_hists",
                 }
             },
         ]

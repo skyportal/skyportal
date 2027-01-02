@@ -479,6 +479,36 @@ def test_boom_get_alert_decam_exposes_aperture_photometry(monkeypatch):
     assert data["candidate"]["sigmapsf"] == 0.0045
 
 
+def test_boom_get_alert_adds_the_points_of_stacks(monkeypatch):
+    """BOOM keeps the light curves of stacks apart; get_alert joins them to those
+    of single images, with the days they span as lane."""
+    record = {
+        "objectId": "JWST-8000001000000002",
+        "candidate": {"magpsf": 27.1, "cadence": None},
+        "prv_candidates": [{"jd": 1.0, "psfFlux": 50.0}],
+        "fp_hists": [{"jd": 2.0, "psfFlux": 40.0}],
+        "stack_candidates": [{"jd": 3.0, "psfFlux": 30.0, "cadence": 86400}],
+        "stack_fp_hists": [{"jd": 4.0, "psfFlux": 20.0, "cadence": 604800}],
+    }
+    calls = _capture_boom_request(monkeypatch, result=[record])
+    data = BOOMBROKER.get_alert(
+        _MockBroker({"survey": "ZTF"}),
+        "JWST-8000001000000002",
+        None,
+        permissions={"JWST": [1]},
+    )
+    assert calls[0]["json"]["catalog_name"] == "JWST_alerts"
+    lanes = {
+        key: [(p["jd"], p.get("lane")) for p in data[key]]
+        for key in ("prv_candidates", "fp_hists")
+    }
+    assert lanes == {
+        "prv_candidates": [(1.0, None), (3.0, "1d")],
+        "fp_hists": [(2.0, None), (4.0, "7d")],
+    }
+    assert "lane" not in data["candidate"]
+
+
 def test_boom_get_alert_drops_out_of_scope_history(monkeypatch):
     record = {
         "objectId": "ZTF20aapnxry",
@@ -806,6 +836,27 @@ def test_boom_normalize_routes_forced_photometry():
     assert len(d["fp_hists"]) == 1
 
 
+@pytest.mark.parametrize(
+    "cadence, lane",
+    [
+        (None, None),
+        (1, "1s"),
+        (60, "1m"),
+        (900, "15m"),
+        (3600, "1h"),
+        (86400, "1d"),
+        (604800, "7d"),
+        (2592000, "30d"),
+    ],
+)
+def test_boom_normalize_names_the_length_of_a_stack(cadence, lane):
+    point = {"flux": 500.0, "flux_err": 50.0, "jd": 2459000.5, "band": "romanF146"}
+    d = _normalize_boom_alert(
+        _boom_record([{**point, "origin": "Alert", "cadence": cadence}])
+    )
+    assert d["prv_candidates"][0]["lane"] == lane
+
+
 def test_boom_normalize_empty_photometry():
     """A record without photometry normalizes to an empty light curve rather than
     raising (the ingestion loop must not crash on a bare alert)."""
@@ -1086,11 +1137,37 @@ def test_build_photometry_groups_decam_on_the_instrument_filters():
     )
 
 
-def test_decam_survey_maps_to_the_decam_instrument():
+def test_build_photometry_groups_keeps_stacks_apart():
+    """Points of stacks have an origin of their own, and the forced ones still
+    count as forced photometry."""
+    from skyportal.utils.photometry import is_forced_photometry
+
+    point = {"band": "jwstF200W", "psfFlux": 50.0, "psfFluxErr": 5.0}
+    data = {
+        "prv_candidates": [
+            {**point, "jd": 2461000.5},
+            {**point, "jd": 2461001.5, "lane": "1d"},
+        ],
+        "fp_hists": [
+            {**point, "jd": 2461000.5},
+            {**point, "jd": 2461001.5, "lane": "1d"},
+        ],
+    }
+    g = build_photometry_groups(
+        "JWST-8000001000000002", "JWST", data, 7, {("JWST", 1): [3]}
+    )[("JWST", 1)]
+    assert g["filter"] == ["f200w"] * 4
+    assert g["origin"] == [None, "1d", "fp", "fp_stacked"]
+    assert [is_forced_photometry(o) for o in g["origin"]] == [False, False, True, True]
+
+
+def test_survey_maps_to_its_instrument():
     from skyportal.utils.survey import instrument_name, survey_from_instrument
 
     assert instrument_name("DECAM") == "DECam"
     assert survey_from_instrument("DECam") == "DECAM"
+    assert instrument_name("JWST") == "JWST_NIRCAM"
+    assert survey_from_instrument("JWST_NIRCAM") == "JWST"
     assert instrument_name("ZTF") == "ZTF"
     assert survey_from_instrument("ZTF") == "ZTF"
 
@@ -2199,6 +2276,28 @@ def test_orient_cutout_turns_roman_north_up(cd, mirrored):
     # rows grow upward on screen (imshow origin="lower")
     assert abs(north[0] - 65) <= 1 and abs(north[1] - 45) <= 1
     assert abs(east[0] - 45) <= 1 and abs(east[1] - 35) <= 1
+
+
+@pytest.mark.parametrize(
+    "survey, pixel, field_of_view", [("ROMAN", 0.11, 4.8), ("JWST", 0.031, 1.4)]
+)
+def test_thumbnail_field_of_view_comes_from_the_header(survey, pixel, field_of_view):
+    """A 63 pixel stamp is cropped to 44 when it is turned North up."""
+    import io
+
+    from astropy.io import fits
+
+    from skyportal.broker_apis._thumbnails import make_thumbnail
+
+    size = pixel / 3600
+    hdu = fits.ImageHDU(np.random.default_rng(1).normal(size=(63, 63)))
+    hdu.header.update(CD1_1=-size, CD1_2=0.0, CD2_1=0.0, CD2_2=size)
+    buff = io.BytesIO()
+    fits.HDUList([fits.PrimaryHDU(), hdu]).writeto(buff)
+    thumbnail = make_thumbnail(
+        "x", buff.getvalue(), "cutoutDifference", "sub", survey, jd=2461000.5
+    )
+    assert thumbnail["field_of_view"] == pytest.approx(field_of_view)
 
 
 def test_orient_cutout_leaves_roman_without_wcs_alone():

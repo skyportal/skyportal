@@ -1209,7 +1209,28 @@
   type: imager
   telescope_id: =JWST
   filters:
-    ["f070w", "f090w", "f115w", "f150w", "f200w", "f277w", "f356w", "f444w"]
+    [
+      "f070w",
+      "f090w",
+      "f115w",
+      "f140m",
+      "f150w",
+      "f162m",
+      "f182m",
+      "f200w",
+      "f210m",
+      "f250m",
+      "f277w",
+      "f300m",
+      "f335m",
+      "f356w",
+      "f360m",
+      "f410m",
+      "f430m",
+      "f444w",
+      "f460m",
+      "f480m",
+    ]
   tns_id: 185
 - name: JWST_NIRSPEC
   type: spectrograph

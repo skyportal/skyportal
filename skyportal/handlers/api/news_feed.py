@@ -2619,6 +2619,8 @@ def _friendly_obj_phrase(obj_id, tns_name=None, classification=None):
         prefix = "a ZTF"
     elif oid.upper().startswith("ROMAN"):
         prefix = "a Roman"
+    elif oid.upper().startswith("JWST"):
+        prefix = "a JWST"
     else:
         prefix = "a"
     if classification:
