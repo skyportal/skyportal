@@ -25,6 +25,26 @@ const BAND_COLOR_SCALE = {
     "F158",
     "F184",
     "F213",
+    "F070W",
+    "F090W",
+    "F115W",
+    "F150W",
+    "F200W",
+    "F277W",
+    "F356W",
+    "F444W",
+    "F140M",
+    "F162M",
+    "F182M",
+    "F210M",
+    "F250M",
+    "F300M",
+    "F335M",
+    "F360M",
+    "F410M",
+    "F430M",
+    "F460M",
+    "F480M",
   ],
   range: [
     "#7B2D8B",
@@ -48,8 +68,30 @@ const BAND_COLOR_SCALE = {
     "#FDD835",
     "#FB8C00",
     "#B71C1C",
+    "#3F51B5",
+    "#1E88E5",
+    "#00ACC1",
+    "#43A047",
+    "#FDD835",
+    "#FB8C00",
+    "#E53935",
+    "#B71C1C",
+    "#26A69A",
+    "#7CB342",
+    "#C0CA33",
+    "#FFB300",
+    "#F57C00",
+    "#F4511E",
+    "#D81B60",
+    "#AD1457",
+    "#8E24AA",
+    "#6D4C41",
+    "#5E35B1",
+    "#4E342E",
   ],
 };
+
+const OTHER_BAND_COLOR = "#9E9E9E";
 
 const bandColor = (values: any): any => {
   const color: any = {
@@ -59,11 +101,15 @@ const bandColor = (values: any): any => {
   };
   if (!Array.isArray(values)) return color;
   const bands = new Set(values.map((v: any) => v.band).filter(Boolean));
+  const { domain, range } = BAND_COLOR_SCALE;
+  const others = [...bands].filter((band) => !domain.includes(band));
+  // Vega does not draw points of a band that the scale has no color for.
+  color.scale = {
+    domain: [...domain, ...others],
+    range: [...range, ...others.map(() => OTHER_BAND_COLOR)],
+  };
   color.legend = {
-    values: [
-      ...BAND_COLOR_SCALE.domain.filter((band) => bands.has(band)),
-      ...[...bands].filter((band) => !BAND_COLOR_SCALE.domain.includes(band)),
-    ],
+    values: [...domain.filter((band) => bands.has(band)), ...others],
   };
   return color;
 };
@@ -161,6 +207,12 @@ const spec = (url: any, values: any, jd: any): any => {
             axis: { title: "mag" },
           },
           color,
+          // Stacks are hollow.
+          stroke: { ...color, legend: null },
+          fillOpacity: {
+            condition: { test: "datum.stacked", value: 0 },
+            value: 1,
+          },
           tooltip: [
             { field: "magAndErr", title: "mag", type: "nominal" },
             { field: "band", type: "nominal" },

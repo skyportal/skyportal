@@ -33,6 +33,36 @@ def test_is_forced_photometry_reads_every_forced_origin():
         assert not is_forced_photometry(origin), origin
 
 
+def test_fits_leave_out_stacks_next_to_single_images(monkeypatch):
+    from skyportal.handlers.api import analysis
+
+    columns = ["mjd", "filter", "instrument_name", "origin", "magerr"]
+    points = [
+        (1.0, "f200w", "JWST_NIRCAM", None, 0.1),
+        (2.0, "f200w", "JWST_NIRCAM", "fp", 0.1),
+        (3.0, "f200w", "JWST_NIRCAM", "fp_reduced", 0.1),
+        (4.0, "f200w", "JWST_NIRCAM", "1d", 0.1),
+        (5.0, "f200w", "JWST_NIRCAM", "30d", 0.1),
+        (6.0, "f200w", "JWST_NIRCAM", "fp_alert_stack", 0.1),
+        # Averages that stand in for the single images, and a survey of stacks only.
+        (7.0, "ztfg", "ZTF", "fp_stacked", 0.1),
+        (8.0, "argusbeta", "ARGUS", "1m", 0.1),
+        (9.0, "argusbeta", "ARGUS", "1d", 0.1),
+    ]
+    monkeypatch.setattr(
+        analysis, "serialize", lambda p, *_, **__: dict(zip(columns, p))
+    )
+
+    def dates(points):
+        csv = analysis._input_csv(
+            "photometry", points, {"allowed_export_columns": columns}, None, False, None
+        )
+        return sorted(float(line.split(",")[0]) for line in csv.splitlines()[1:])
+
+    assert dates(points) == [1.0, 2.0, 7.0, 8.0, 9.0]
+    assert dates(points[2:6]) == []
+
+
 def _sample_photometry_payload(altdata):
     return {
         "obj_id": "ztf-test",

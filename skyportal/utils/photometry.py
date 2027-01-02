@@ -1,6 +1,9 @@
+import re
+
 import numpy as np
 
 from skyportal.models.photometry import (
+    ALERT_STACK_ORIGIN,
     PHOT_ZP,
     REDUCED_IMAGE_ORIGIN,
     STACKED_ORIGIN,
@@ -16,6 +19,7 @@ FORCED_PHOTOMETRY_ORIGINS = frozenset(
         "forcedphot",
         REDUCED_IMAGE_ORIGIN,
         STACKED_ORIGIN,
+        ALERT_STACK_ORIGIN,
     }
 )
 
@@ -26,6 +30,12 @@ TOO_FEW_DETECTIONS = "Fewer than two detections"
 def is_forced_photometry(origin):
     """Whether a photometry point's origin marks it as forced photometry."""
     return str(origin or "").strip().lower() in FORCED_PHOTOMETRY_ORIGINS
+
+
+def is_stack_of_days(origin):
+    """Whether a point is from a survey's stack of whole days, such as "7d"."""
+    origin = str(origin or "")
+    return origin == ALERT_STACK_ORIGIN or bool(re.fullmatch(r"\d+d", origin))
 
 
 def mag2flux(mags):

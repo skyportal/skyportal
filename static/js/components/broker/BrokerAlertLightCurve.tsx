@@ -13,6 +13,8 @@ interface BrokerAlertLightCurveProps {
   candidates?: any[] | undefined;
 }
 
+const spansDays = (point: any) => /^\d+d$/.test(point.lane ?? "");
+
 /**
  * Fetch an alert's full object (candidate + prv_candidates) from the broker and
  * plot its light curve with fritz's alert vega plot.
@@ -41,7 +43,8 @@ const BrokerAlertLightCurve = ({
     const SNR = 3;
     const detections = (data.prv_candidates ?? []).map((d: any) => ({
       ...d,
-      origin: "alert",
+      origin: d.lane ?? "alert",
+      stacked: spansDays(d),
     }));
     const nonDetections = (data.prv_nondetections ?? []).map((d: any) => ({
       ...d,
@@ -50,7 +53,11 @@ const BrokerAlertLightCurve = ({
       origin: "alert",
     }));
     const fp = (data.fp_hists ?? []).map((d: any) => {
-      const point: any = { ...d, origin: "fp" };
+      const point: any = {
+        ...d,
+        origin: d.lane ? `fp ${d.lane}` : "fp",
+        stacked: spansDays(d),
+      };
       if (d.snr_psf > SNR) {
         point.magpsf = d.magpsf;
         point.sigmapsf = d.sigmapsf;

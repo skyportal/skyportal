@@ -21,6 +21,7 @@ ZP_PER_SURVEY = {
     "ARGUS": 8.9,
     "ASKAP": 8.9,
     "ROMAN": 8.9,
+    "JWST": 8.9,
 }
 
 # Surveys whose filters are not named <survey><band>. Keys are normalized bands,
@@ -46,6 +47,32 @@ BAND_TO_FILTER_PER_SURVEY = {
     "ROMAN": {
         band: band
         for band in ("f062", "f087", "f106", "f129", "f146", "f158", "f184", "f213")
+    },
+    # NIRCam's wide and medium bands.
+    "JWST": {
+        band: band
+        for band in (
+            "f070w",
+            "f090w",
+            "f115w",
+            "f140m",
+            "f150w",
+            "f162m",
+            "f182m",
+            "f200w",
+            "f210m",
+            "f250m",
+            "f277w",
+            "f300m",
+            "f335m",
+            "f356w",
+            "f360m",
+            "f410m",
+            "f430m",
+            "f444w",
+            "f460m",
+            "f480m",
+        )
     },
 }
 
@@ -81,7 +108,7 @@ def _normalize_band(band):
     """Collapse survey-prefixed band names to a bare filter letter so per-band
     criteria are provider-agnostic (``ztfg`` -> ``g``, ``g`` -> ``g``)."""
     b = str(band or "").lower()
-    for prefix in ("ztf", "lsst", "atlas", "winter", "decam", "argus", "roman"):
+    for prefix in ("ztf", "lsst", "atlas", "winter", "decam", "argus", "roman", "jwst"):
         if b.startswith(prefix) and len(b) > len(prefix):
             return b[len(prefix) :].lstrip("_")
     return b
@@ -230,6 +257,8 @@ def build_photometry_groups(object_id, survey, data, instrument_id, programid2st
     """
     import numpy as np
 
+    from ..models.photometry import ALERT_STACK_ORIGIN
+
     zp = ZP_PER_SURVEY.get(survey)
     if zp is None:
         raise ValueError(f"No zeropoint configured for survey '{survey}'.")
@@ -277,7 +306,8 @@ def build_photometry_groups(object_id, survey, data, instrument_id, programid2st
 
             programid = phot.get("programid", 1) if survey == "ZTF" else 1
             key = (survey, programid)
-            point_origin = phot.get("lane") or origin
+            lane = phot.get("lane")
+            point_origin = ALERT_STACK_ORIGIN if lane and origin else lane or origin
 
             epoch = (key, point_origin, round(jd - 2400000.5, 8), _normalize_band(band))
             if epoch in seen:

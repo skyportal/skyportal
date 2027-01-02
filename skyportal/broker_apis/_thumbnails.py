@@ -47,6 +47,9 @@ STAMP_SIZE = {"ZTF": 63}
 
 VARIABLE_STAMP_PIXEL_SCALE = {"LSST": 0.2}
 
+# Surveys whose stamps are turned North up with the CD matrix of their header.
+NORTH_UP_SURVEYS = {"ROMAN", "JWST"}
+
 
 def edge_padding(cutouts, survey):
     """Padding that restores a clipped stamp to full size, with the detection
@@ -124,7 +127,7 @@ def orient_cutout(data_array, survey, header):
                 )
             except Exception as e:
                 log(f"Failed to rotate LSST cutout: {e}")
-    if survey.upper() == "ROMAN":
+    if survey.upper() in NORTH_UP_SURVEYS:
         cd = cd_matrix(header)
         if cd is not None:
             # Fill masked pixels first, or the interpolation spreads them.
@@ -229,6 +232,9 @@ def make_thumbnail(
         round(min(data_array.shape) * pixel_scale, 1) if pixel_scale else None
     )
     data_array = clean_image_array(orient_cutout(data_array, survey, header))
+    if survey.upper() in NORTH_UP_SURVEYS and (cd := cd_matrix(header)) is not None:
+        pixel = 3600 * np.sqrt(abs(np.linalg.det(cd)))
+        field_of_view = round(min(data_array.shape) * pixel, 1)
     stretch = LinearStretch() if cutout_type == "cutoutDifference" else LogStretch()
     buff = render_cutout_png(
         data_array, stretch, CutoutInterval(data_array), cmap="bone"
