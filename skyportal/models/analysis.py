@@ -723,7 +723,12 @@ def _default_analysis_under_limit():
 
 
 def _detection_since_analysis():
-    from .photometry import REDUCED_IMAGE_ORIGIN, STACKED_ORIGIN, Photometry
+    from .photometry import (
+        ALERT_STACK_ORIGIN,
+        REDUCED_IMAGE_ORIGIN,
+        STACKED_ORIGIN,
+        Photometry,
+    )
 
     return sa.exists().where(
         Photometry.obj_id == ObjAnalysis.obj_id,
@@ -738,6 +743,7 @@ def _detection_since_analysis():
                 "alert_fp",
                 REDUCED_IMAGE_ORIGIN,
                 STACKED_ORIGIN,
+                ALERT_STACK_ORIGIN,
             ]
         ),
     )

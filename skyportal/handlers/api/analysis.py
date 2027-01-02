@@ -69,7 +69,9 @@ from ...utils.app import get_app_base_url
 from ...utils.extinction import calculate_extinction
 from ...utils.naive_datetime import utcnow_naive
 from ...utils.parse import get_page_and_n_per_page, str_to_bool
+from ...utils.photometry import is_stack_of_days
 from ...utils.summary_card import analysis_summary_card, served_card
+from ...utils.survey import instrument_name
 from ..base import BaseHandler, format_doc
 from .photometry import serialize
 
@@ -445,9 +447,13 @@ def _input_csv(
         ]
         df = pd.DataFrame(input_data)
         df = _add_predicted_mag_column(df)
-        # A fit cannot tell these total fluxes from difference fluxes.
         if not df.empty:
-            df = df[df["origin"] != REDUCED_IMAGE_ORIGIN]
+            # A fit cannot tell total fluxes from difference fluxes, and stacks repeat
+            # the light of the single images. Argus only has stacks.
+            repeats = df["origin"].map(is_stack_of_days) & (
+                df["instrument_name"] != instrument_name("ARGUS")
+            )
+            df = df[(df["origin"] != REDUCED_IMAGE_ORIGIN) & ~repeats]
 
         if input_filters is not None and input_filters.get("photometry") is not None:
             if len(input_filters.get("photometry").get("filters", [])) > 0:

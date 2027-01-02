@@ -21,6 +21,7 @@ from baselayer.app.models import (
     restricted,
 )
 from skyportal.models.photometry import (
+    ALERT_STACK_ORIGIN,
     PHOT_ZP,
     REDUCED_IMAGE_ORIGIN,
     STACKED_ORIGIN,
@@ -38,6 +39,7 @@ FORCED_ORIGINS = (
     "forcedphot",
     "alert_fp",
     STACKED_ORIGIN,
+    ALERT_STACK_ORIGIN,
 )
 
 

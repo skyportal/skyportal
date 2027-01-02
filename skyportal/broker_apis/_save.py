@@ -257,7 +257,7 @@ def build_photometry_groups(object_id, survey, data, instrument_id, programid2st
     """
     import numpy as np
 
-    from ..models.photometry import STACKED_ORIGIN
+    from ..models.photometry import ALERT_STACK_ORIGIN
 
     zp = ZP_PER_SURVEY.get(survey)
     if zp is None:
@@ -307,7 +307,7 @@ def build_photometry_groups(object_id, survey, data, instrument_id, programid2st
             programid = phot.get("programid", 1) if survey == "ZTF" else 1
             key = (survey, programid)
             lane = phot.get("lane")
-            point_origin = STACKED_ORIGIN if lane and origin else lane or origin
+            point_origin = ALERT_STACK_ORIGIN if lane and origin else lane or origin
 
             epoch = (key, point_origin, round(jd - 2400000.5, 8), _normalize_band(band))
             if epoch in seen:

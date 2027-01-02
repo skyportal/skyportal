@@ -1157,7 +1157,7 @@ def test_build_photometry_groups_keeps_stacks_apart():
         "JWST-8000001000000002", "JWST", data, 7, {("JWST", 1): [3]}
     )[("JWST", 1)]
     assert g["filter"] == ["f200w"] * 4
-    assert g["origin"] == [None, "1d", "fp", "fp_stacked"]
+    assert g["origin"] == [None, "1d", "fp", "fp_alert_stack"]
     assert [is_forced_photometry(o) for o in g["origin"]] == [False, False, True, True]
 
 
