@@ -1,10 +1,12 @@
 import { useState } from "react";
 import DeleteIcon from "@mui/icons-material/Delete";
+import CloseIcon from "@mui/icons-material/Close";
 import IconButton from "@mui/material/IconButton";
 import AddIcon from "@mui/icons-material/Add";
 import Dialog from "@mui/material/Dialog";
 import DialogTitle from "@mui/material/DialogTitle";
 import DialogContent from "@mui/material/DialogContent";
+import Typography from "@mui/material/Typography";
 
 import { showNotification } from "baselayer/components/Notifications";
 import { useAppDispatch } from "../../types/hooks";
@@ -15,6 +17,10 @@ import StyledDataGrid, {
 } from "../StyledDataGrid";
 import ConfirmDeletionDialog from "../ConfirmDeletionDialog";
 import NewDefaultSurveyEfficiency from "./NewDefaultSurveyEfficiency";
+import {
+  formatModelLabel,
+  formatOptionalParams,
+} from "./surveyEfficiencyConfig";
 import { useIsReadOnly } from "../../ducks/profile";
 
 interface DefaultSurveyEfficiencyTableProps {
@@ -75,7 +81,7 @@ const DefaultSurveyEfficiencyTable = ({
     {
       field: "defaultSurveyEfficiency",
       headerName: "Default Plan",
-      flex: 1,
+      flex: 1.2,
       minWidth: 160,
       filterable: false,
       valueGetter: (_value: any, row: any) =>
@@ -83,80 +89,79 @@ const DefaultSurveyEfficiencyTable = ({
     },
     {
       field: "modelName",
-      headerName: "Model Name",
+      headerName: "Model",
       flex: 1,
       minWidth: 130,
       filterable: false,
-      valueGetter: (_value: any, row: any) => row.payload?.modelName || "",
+      valueGetter: (_value: any, row: any) =>
+        formatModelLabel(row.payload?.modelName),
     },
     {
       field: "numInjections",
-      headerName: "Number of Injections",
-      flex: 1,
-      minWidth: 160,
+      headerName: "Injections",
+      flex: 0.8,
+      minWidth: 110,
       sortable: false,
       filterable: false,
       valueGetter: (_value: any, row: any) => row.payload?.numberInjections,
     },
     {
-      field: "maxPhase",
-      headerName: "Maximum Phase (days)",
-      flex: 1,
-      minWidth: 170,
-      sortable: false,
-      filterable: false,
-      valueGetter: (_value: any, row: any) => row.payload?.maximumPhase,
-    },
-    {
-      field: "minPhase",
-      headerName: "Minimum Phase (days)",
-      flex: 1,
-      minWidth: 170,
-      sortable: false,
-      filterable: false,
-      valueGetter: (_value: any, row: any) => row.payload?.minimumPhase,
-    },
-    {
       field: "numDetections",
-      headerName: "Number of Detections",
-      flex: 1,
-      minWidth: 170,
+      headerName: "Min Det.",
+      flex: 0.7,
+      minWidth: 95,
       sortable: false,
       filterable: false,
       valueGetter: (_value: any, row: any) => row.payload?.numberDetections,
     },
     {
       field: "detectionThreshold",
-      headerName: "Detection Threshold (sigma)",
-      flex: 1,
-      minWidth: 200,
+      headerName: "SNR (σ)",
+      flex: 0.7,
+      minWidth: 95,
       sortable: false,
       filterable: false,
       valueGetter: (_value: any, row: any) => row.payload?.detectionThreshold,
     },
     {
+      field: "phaseWindow",
+      headerName: "Phase Window (d)",
+      flex: 0.9,
+      minWidth: 135,
+      sortable: false,
+      filterable: false,
+      valueGetter: (_value: any, row: any) => {
+        const minP = row.payload?.minimumPhase ?? 0;
+        const maxP = row.payload?.maximumPhase;
+        return maxP != null ? `${minP} – ${maxP}` : "";
+      },
+    },
+    {
       field: "cumProb",
-      headerName: "Cumulative Probability",
-      flex: 1,
-      minWidth: 180,
+      headerName: "Cum. Prob.",
+      flex: 0.8,
+      minWidth: 105,
       sortable: false,
       filterable: false,
       valueGetter: (_value: any, row: any) => row.payload?.localizationCumprob,
     },
     {
       field: "injectionParameters",
-      headerName: "Optional Injection Parameters",
-      flex: 1,
-      minWidth: 210,
+      headerName: "Parameters",
+      flex: 1.3,
+      minWidth: 170,
       sortable: false,
       filterable: false,
       valueGetter: (_value: any, row: any) =>
-        row.payload?.optionalInjectionParameters,
+        formatOptionalParams(
+          row.payload?.modelName,
+          row.payload?.optionalInjectionParameters,
+        ) || "—",
     },
     {
       field: "delete",
       headerName: " ",
-      width: 90,
+      width: 72,
       sortable: false,
       filterable: false,
       renderCell: renderDelete,
@@ -189,9 +194,44 @@ const DefaultSurveyEfficiencyTable = ({
         slots={{ toolbar: CustomToolbar }}
         showToolbar
       />
-      <Dialog open={newDialogOpen} onClose={closeNewDialog} maxWidth="md">
-        <DialogTitle>New Default Survey Efficiency</DialogTitle>
-        <DialogContent dividers>
+      <Dialog
+        open={newDialogOpen}
+        onClose={closeNewDialog}
+        fullWidth
+        maxWidth="sm"
+        slotProps={{
+          paper: {
+            sx: {
+              borderRadius: 3,
+              bgcolor: (theme) =>
+                theme.palette.mode === "light"
+                  ? "common.white"
+                  : "background.paper",
+            },
+          },
+        }}
+      >
+        <DialogTitle
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            py: 1.75,
+          }}
+        >
+          <Typography variant="h6" component="span" sx={{ fontWeight: 600 }}>
+            New Default Survey Efficiency
+          </Typography>
+          <IconButton
+            size="small"
+            aria-label="Close"
+            onClick={closeNewDialog}
+            sx={{ color: "text.secondary" }}
+          >
+            <CloseIcon fontSize="small" />
+          </IconButton>
+        </DialogTitle>
+        <DialogContent dividers sx={{ py: 2.5 }}>
           <NewDefaultSurveyEfficiency onClose={closeNewDialog} />
         </DialogContent>
       </Dialog>

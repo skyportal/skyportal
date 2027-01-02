@@ -11,6 +11,7 @@
  * form data as query params.
  */
 import { skyportalApi } from "../api/skyportalApi";
+import { invalidateOnMessage } from "../api/wsInvalidation";
 import type { RouteData } from "../types/routeSchemaMap";
 
 export const surveyEfficiencyObservationPlansApi = skyportalApi.injectEndpoints(
@@ -21,6 +22,13 @@ export const surveyEfficiencyObservationPlansApi = skyportalApi.injectEndpoints(
         void
       >({
         query: () => "api/survey_efficiency/observation_plan",
+        providesTags: ["SurveyEfficiencyObservationPlan"],
+      }),
+      getObservationPlanSurveyEfficiency: build.query<
+        RouteData<"GET /api/observation_plan/{observation_plan_request_id}/survey_efficiency">,
+        number | string
+      >({
+        query: (id) => `api/observation_plan/${id}/survey_efficiency`,
         providesTags: ["SurveyEfficiencyObservationPlan"],
       }),
       submitSurveyEfficiencyObservationPlan: build.mutation<
@@ -48,8 +56,13 @@ export const surveyEfficiencyObservationPlansApi = skyportalApi.injectEndpoints(
   },
 );
 
+invalidateOnMessage("skyportal/REFRESH_GCNEVENT_SURVEY_EFFICIENCY", () => [
+  "SurveyEfficiencyObservationPlan",
+]);
+
 export const {
   useGetSurveyEfficiencyObservationPlansQuery,
+  useGetObservationPlanSurveyEfficiencyQuery,
   useSubmitSurveyEfficiencyObservationPlanMutation,
   useDeleteSurveyEfficiencyObservationPlanMutation,
 } = surveyEfficiencyObservationPlansApi;

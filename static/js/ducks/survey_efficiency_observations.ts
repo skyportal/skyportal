@@ -34,7 +34,7 @@ export const surveyEfficiencyObservationsApi = skyportalApi.injectEndpoints({
         method: "GET",
         params: data,
       }),
-      invalidatesTags: ["SurveyEfficiencyObservation"],
+      invalidatesTags: ["SurveyEfficiencyObservation", "GcnEvent"],
     }),
     deleteSurveyEfficiencyObservations: build.mutation<
       unknown,
@@ -44,7 +44,7 @@ export const surveyEfficiencyObservationsApi = skyportalApi.injectEndpoints({
         url: `api/observation/simsurvey/${id}`,
         method: "DELETE",
       }),
-      invalidatesTags: ["SurveyEfficiencyObservation"],
+      invalidatesTags: ["SurveyEfficiencyObservation", "GcnEvent"],
     }),
   }),
 });

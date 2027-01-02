@@ -39,6 +39,8 @@ def _run_simsurvey_until_plan(monkeypatch, observations):
     session = SimpleNamespace(
         scalars=lambda _stmt: SimpleNamespace(first=lambda: next(records)),
         close=close,
+        rollback=lambda: None,
+        commit=lambda: None,
     )
     captured = {}
     errors = []
